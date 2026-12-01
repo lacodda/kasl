@@ -131,7 +131,7 @@ impl Pauses {
     /// Protected pauses never participate in merging: they were stated by the
     /// user with explicit bounds, so absorbing them into a neighbour (or
     /// absorbing a neighbour into them) would falsify what the user recorded.
-    fn merge_consecutive_pauses(pauses: Vec<Pause>, max_gap_secs: i64) -> Vec<Pause> {
+    pub(crate) fn merge_consecutive_pauses(pauses: Vec<Pause>, max_gap_secs: i64) -> Vec<Pause> {
         let mut merged: Vec<Pause> = Vec::with_capacity(pauses.len());
 
         for pause in pauses {

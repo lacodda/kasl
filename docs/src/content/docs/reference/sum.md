@@ -10,7 +10,7 @@ The `sum` command shows a month's working hours - this one unless another is ask
 kasl sum [OPTIONS]
 ```
 
-- `--month <YYYY-MM>`: Another month than this one.
+- `--month <YYYY-MM>`: Another month than this one - one kasl recorded, or brought in by [`import`](/reference/import/).
 - `-l, --last`: The month before this one. Not accepted with `--month`.
 - `--json`: Print the month as one JSON document instead of the table - see [JSON output](#json-output).
 
@@ -88,4 +88,5 @@ none.
 - [`watch`](/reference/watch/) - Monitor activity that feeds into the summary
 - [`pauses`](/reference/pauses/) - Record absences that affect productivity
 - [`export`](/reference/export/) - Export monthly summary data
+- [`import`](/reference/import/) - Bring in past months from Toggl Track or Clockify
 - [`setup`](/reference/setup/) - Configure the reporting API

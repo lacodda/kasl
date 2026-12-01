@@ -38,7 +38,7 @@ What does not go through it: credentials. The agent token and the passwords stay
 
 | Tool | What it answers | The same document as |
 | --- | --- | --- |
-| `day` | One day: when the workday began and ended, the intervals between pauses, work time, productivity, the day's tasks, the inbox counts | `kasl report --json` |
+| `day` | One day: when the workday began and ended, the intervals between pauses, work time, productivity, the day's tasks, the inbox counts, and the tracker it was imported from, if it was | `kasl report --json` |
 | `pauses` | A day's pauses, each with its length and whether it was recorded by hand, and their total | `kasl pauses list --json` |
 | `week` | Monday to Sunday: each day's work time and productivity, company rest days, the total and the average | - |
 | `month` | A month, the same way | `kasl sum --json` |

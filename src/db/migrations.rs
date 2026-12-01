@@ -605,6 +605,28 @@ impl MigrationManager {
             }
             Ok(())
         });
+
+        // Version 22: days imported from another tracker.
+        //
+        // `kasl import` writes the history of Toggl Track or Clockify into
+        // the tables the watcher writes, so every report reads it. Each
+        // imported workday names its import, so a day kasl watched and a day
+        // another tracker measured can always be told apart (ADR 0018); a
+        // day kasl recorded itself has no import.
+        self.add_migration(22, "imported_days", |tx| {
+            tx.execute(crate::db::imports::SCHEMA_IMPORTS, [])?;
+            // Asked first, so a second run of this migration (a rollback,
+            // `kasl migrations`) finds the column there and goes on.
+            let has_column: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info('workdays') WHERE name = 'import_id')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !has_column {
+                tx.execute("ALTER TABLE workdays ADD COLUMN import_id INTEGER REFERENCES imports(id)", [])?;
+            }
+            Ok(())
+        });
     }
 
     /// Registers a single migration in the migration system.

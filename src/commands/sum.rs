@@ -36,7 +36,7 @@ use clap::Args;
 /// Command-line arguments for the monthly summary command.
 #[derive(Debug, Args)]
 pub struct SumArgs {
-    /// Another month than this one, YYYY-MM
+    /// Another month than this one, YYYY-MM: one recorded, or brought in by `kasl import`
     #[arg(long, value_name = "YYYY-MM")]
     month: Option<String>,
 

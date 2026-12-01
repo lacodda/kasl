@@ -108,6 +108,18 @@ kasl demo sum            # the month, day by day
 kasl demo inbox          # the issues waiting
 ```
 
+### Bring your history along
+
+Coming from Toggl Track or Clockify? Export the detailed report as CSV and
+[`kasl import`](/reference/import/) it: its finished days become kasl's own,
+so your first week has weeks to be compared with.
+
+```bash
+kasl import toggl-detailed.csv --dry-run   # see the days first
+kasl import toggl-detailed.csv             # and bring them in
+kasl sum --last                            # last month, day by day
+```
+
 ## Initial Configuration
 
 ### Interactive Setup

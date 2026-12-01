@@ -24,6 +24,7 @@ kasl provides a comprehensive set of commands for work activity tracking, task m
 ### Data Management
 
 - **[`export`](/reference/export/)** - Export data to various formats
+- **[`import`](/reference/import/)** - Bring in the history of Toggl Track or Clockify from a CSV export
 - **[`pauses`](/reference/pauses/)** - View pauses and record ones the monitor missed
 - **[`undo`](/reference/undo/)** - Put back what the last remove command took away: a task, a pause, a tag or a template
 

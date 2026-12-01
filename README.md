@@ -228,7 +228,7 @@ Both installers take the newest release by default; set `KASL_VERSION` to a tag 
 
 ## Quick start
 
-Nothing recorded yet? `kasl demo report`, `kasl demo sum`, `kasl demo inbox` - any command after `kasl demo` runs on eight invented weeks, kept apart from your own records.
+Nothing recorded yet? `kasl demo report`, `kasl demo sum`, `kasl demo inbox` - any command after `kasl demo` runs on eight invented weeks, kept apart from your own records. Coming from Toggl Track or Clockify? `kasl import export.csv` brings your past weeks in.
 
 ```bash
 kasl setup                # first-run wizard: monitor settings, integrations, credentials

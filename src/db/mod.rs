@@ -39,6 +39,9 @@ pub mod db;
 /// Versioned schema migrations.
 pub mod migrations;
 
+/// Imports of another tracker's history, and the days each one wrote.
+pub mod imports;
+
 /// Local inbox of assigned open Jira issues.
 pub mod inbox;
 

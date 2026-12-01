@@ -152,6 +152,9 @@ pub struct Day {
     pub dropped: Dropped,
     pub tasks: Vec<Task>,
     pub inbox: InboxCounts,
+    /// The tracker the day was imported from - `toggl` or `clockify` - or
+    /// `null` for a day kasl recorded itself.
+    pub imported_from: Option<&'static str>,
 }
 
 /// Where today stands right now: `kasl status`.

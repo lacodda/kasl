@@ -55,8 +55,8 @@ pub struct ReportArgs {
 
     /// The day to report on instead of today
     ///
-    /// Any recorded day. With `--send` it sends that day; with `--month`,
-    /// the month it falls in.
+    /// Any recorded day, or one brought in by `kasl import`. With `--send`
+    /// it sends that day; with `--month`, the month it falls in.
     #[arg(long, short, conflicts_with = "last", help = "The day to report on instead of today (YYYY-MM-DD or 'today')")]
     date: Option<String>,
 
@@ -210,6 +210,12 @@ fn display_daily_report(date: DateTime<Local>, json: bool) -> Result<()> {
     };
 
     View::report(workday, &day.intervals, &day.work, &day.productivity.unwrap_or_default(), &day.tasks)?;
+
+    // A day another tracker measured says so: its pauses are the gaps
+    // between that tracker's entries, not what a watcher saw.
+    if let Some(source) = day.imported_from {
+        msg_info!(format!("Imported from {}: the pauses are the gaps between its entries.", source.name()));
+    }
 
     // Information about filtered short intervals
     if let Some(info) = &day.dropped {

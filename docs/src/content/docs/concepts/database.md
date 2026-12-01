@@ -33,9 +33,12 @@ CREATE TABLE workdays (
     date DATE NOT NULL UNIQUE,
     start TIMESTAMP NOT NULL,
     end TIMESTAMP,
-    notes TEXT
+    notes TEXT,
+    import_id INTEGER REFERENCES imports(id)
 );
 ```
+
+`import_id` names the [import](#imports) a day came from; it is `NULL` for a day kasl recorded itself.
 
 #### `pauses`
 Stores break periods during work sessions:
@@ -203,6 +206,23 @@ CREATE TABLE trash (
 
 See [ADR 0013](https://github.com/lacodda/kasl/blob/main/docs/adr/0013-removed-rows-go-to-a-trash.md) for why a removed row moves here instead of being marked in place.
 
+#### `imports`
+Each run of [`kasl import`](/reference/import/) that wrote days - the history of Toggl Track or Clockify:
+```sql
+CREATE TABLE imports (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    file TEXT NOT NULL,
+    imported_at TIMESTAMP NOT NULL
+);
+```
+
+- `source` is the tracker: `toggl` or `clockify`.
+- `file` is the name of the file read, without its folder.
+- The days themselves are ordinary rows of `workdays`, `pauses` and `tasks`; each imported workday names its import in `workdays.import_id`, so a day is always either recorded by kasl or imported, never a mix.
+
+See [ADR 0018](https://github.com/lacodda/kasl/blob/main/docs/adr/0018-imported-days-are-days-of-their-own.md) for why imported days live in the same tables, and how their pauses are made.
+
 #### `server_pulse`
 The watcher's last [pulse](/reference/server/#kasl-server-pulse) and how it went, so `kasl server status` - a different process - can report on it:
 ```sql
@@ -282,6 +302,7 @@ Schema history, in order:
 19. `the_inbox_belongs_to_no_one_source` - renames `jira_inbox`, `jira_statuses` and `jira_priorities` to `inbox`, `inbox_statuses` and `inbox_priorities`, adds `source` (every existing row is Jira's), renames `tasks.jira_key` to `issue_key`, and makes the indexes again under names without `jira`
 20. `tags_belong_to_the_task` - rebuilds `task_tags` so a link names the task's chain (`tasks.task_id`) instead of one day's row, and adds the trigger that takes a chain's tags away with its last row
 21. `the_trash` - `trash` and its index, and drops `tasks.deleted_at` with its index
+22. `imported_days` - `imports`, and `import_id` on `workdays`
 
 Each migration runs inside a transaction; a failure rolls back that migration.
 

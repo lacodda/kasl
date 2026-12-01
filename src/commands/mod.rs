@@ -16,6 +16,7 @@ pub mod autostart;
 pub mod config;
 pub mod demo;
 pub mod export;
+pub mod import;
 pub mod inbox;
 pub mod init;
 pub mod mcp;
@@ -133,6 +134,15 @@ enum Commands {
     /// formats for external analysis or backup purposes.
     #[command(about = "Export data to various formats")]
     Export(export::ExportArgs),
+
+    /// Bring in the history of Toggl Track or Clockify
+    ///
+    /// Reads a detailed report saved as CSV and writes its finished days as
+    /// kasl's own: workdays, the gaps between entries as pauses, and tasks
+    /// tagged with their projects. Days kasl already holds stay as they are,
+    /// so running it twice adds nothing.
+    #[command(about = "Bring in the history of Toggl Track or Clockify from a CSV export")]
+    Import(import::ImportArgs),
 
     /// Manage reusable task templates
     ///
@@ -386,6 +396,7 @@ impl Cli {
             Commands::Standup(args) => standup::cmd(args),
             Commands::Report(args) => report::cmd(args).await,
             Commands::Export(args) => export::cmd(args).await,
+            Commands::Import(args) => import::cmd(args),
             Commands::Template(args) => template::cmd(args),
             Commands::Tag(args) => tag::cmd(args).await,
             Commands::SelfUpdate => {

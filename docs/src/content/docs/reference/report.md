@@ -14,7 +14,7 @@ kasl report [OPTIONS]
 
 - `--send`: Close the day and send it to every channel it goes to: SiServer when it is configured, and every [plugin](/reference/plugin/) that hears `report_ready` - see [Sending](#sending).
 - `-l, --last`: Generate the report for the previous day instead of today.
-- `-d, --date <DATE>`: Generate the report for another day, `YYYY-MM-DD` or `today`. With `--send` it sends that day; with `--month`, the month it falls in. Not accepted with `--last`.
+- `-d, --date <DATE>`: Generate the report for another day, `YYYY-MM-DD` or `today` - a day kasl recorded, or one brought in by [`import`](/reference/import/). With `--send` it sends that day; with `--month`, the month it falls in. Not accepted with `--last`.
 - `--month`: Submit a monthly summary report to the configured API instead of a daily one.
 - `--show`: Print the payload `--send` would post, and post nothing. Requires `--send`; not accepted with `--month`.
 - `--json`: Print the day as one JSON document instead of the table - see [JSON output](#json-output). With `--send --show`, the payload as JSON. Not accepted with `--month`, nor with `--send` alone: sending prints what happened to the request, not data.
@@ -35,7 +35,7 @@ kasl report --last
 # Generate yesterday's report and send it
 kasl report --last --send
 
-# Any other day
+# Any other day, one kasl recorded or one imported
 kasl report --date 2026-11-03
 
 # Submit the monthly summary report
@@ -252,7 +252,8 @@ every kasl document keeps are in
       "issue_key": null
     }
   ],
-  "inbox": { "total": 3, "fresh": 1, "taken": 1 }
+  "inbox": { "total": 3, "fresh": 1, "taken": 1 },
+  "imported_from": null
 }
 ```
 
@@ -266,6 +267,17 @@ every kasl document keeps are in
 | `dropped` | The short intervals left out, and how long they were together. |
 | `tasks` | The day's tasks, in the shape [`task list --json`](/reference/task/#json-output) prints. |
 | `inbox` | What the closing line counts: issues waiting, of them new, of them taken. |
+| `imported_from` | The tracker the day was [imported](/reference/import/) from - `toggl` or `clockify` - or `null` for a day kasl recorded itself. |
+
+## An imported day
+
+A day brought in by [`import`](/reference/import/) is reported like any other, and says where it came from under the tasks:
+
+```
+ℹ️ Imported from Toggl Track: the pauses are the gaps between its entries.
+```
+
+Its pauses are the gaps between the other tracker's entries, judged by the thresholds every day is judged by - the long ones slice the day, the short ones count against its productivity.
 
 ## Related commands
 
@@ -273,5 +285,6 @@ every kasl document keeps are in
 - [`task`](/reference/task/) - Manage tasks included in reports
 - [`pauses`](/reference/pauses/) - Record absences reflected in reports
 - [`sum`](/reference/sum/) - Generate monthly summaries
+- [`import`](/reference/import/) - Bring in the days of Toggl Track or Clockify
 - [`inbox`](/reference/inbox/) - The issues counted at the end of the report
 - [`server`](/reference/server/) - The team server, and what it stores about you

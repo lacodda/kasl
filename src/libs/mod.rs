@@ -29,6 +29,7 @@ pub mod day_upload;
 pub mod demo;
 pub mod export;
 pub mod formatter;
+pub mod import;
 pub mod inbox;
 pub mod inbox_filter;
 pub mod inbox_rules;

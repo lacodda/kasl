@@ -423,12 +423,14 @@ pub struct DayReport {
     pub dropped: Option<ShortIntervalsInfo>,
     pub tasks: Vec<crate::libs::task::Task>,
     pub inbox: crate::db::inbox::InboxCounts,
+    /// The tracker the day was imported from; `None` for a day kasl recorded itself.
+    pub imported_from: Option<crate::libs::import::Source>,
 }
 
 impl DayReport {
     /// Reads the day as `kasl report` shows it.
     pub fn read(date: NaiveDate) -> Result<DayReport> {
-        use crate::db::{inbox::Inbox, tasks::Tasks, workdays::Workdays};
+        use crate::db::{db::Db, imports, inbox::Inbox, tasks::Tasks, workdays::Workdays};
         use crate::libs::{config::Config, task::TaskFilter};
 
         let tasks = Tasks::new()?.fetch(TaskFilter::Date(date))?;
@@ -445,8 +447,10 @@ impl DayReport {
                 dropped: None,
                 tasks,
                 inbox,
+                imported_from: None,
             });
         };
+        let imported_from = imports::source_of(&Db::new()?.conn, date)?;
 
         let day = DayWork::of(&workday, &Config::read()?.monitor.unwrap_or_default())?;
 
@@ -461,6 +465,7 @@ impl DayReport {
             tasks,
             inbox,
             workday: Some(workday),
+            imported_from,
         })
     }
 
@@ -487,6 +492,7 @@ impl DayReport {
                 .unwrap_or_default(),
             tasks: self.tasks.iter().map(json::Task::from).collect(),
             inbox: self.inbox.into(),
+            imported_from: self.imported_from.map(|source| source.key()),
         }
     }
 }

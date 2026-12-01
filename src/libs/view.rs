@@ -265,6 +265,37 @@ impl View {
         Ok(())
     }
 
+    /// The days an import would write, one row each: `kasl import --dry-run`.
+    ///
+    /// WORK is what `kasl report` will count on the day once it is written.
+    pub fn import_days(plan: &crate::libs::import::plan::Plan, monitor: &crate::libs::config::MonitorConfig) -> Result<()> {
+        let mut tasks_on: HashMap<NaiveDate, usize> = HashMap::new();
+        for at in plan.tasks.iter().flat_map(|task| &task.rows) {
+            *tasks_on.entry(at.date()).or_default() += 1;
+        }
+
+        let mut table = Table::new();
+        let titles = row!["DATE", "START", "END", "WORK", "PAUSES", "TASKS"];
+        for day in &plan.days {
+            // A day ending past midnight says so, as `kasl report` would read it.
+            let end = if day.end.date() == day.date {
+                day.end.format("%H:%M").to_string()
+            } else {
+                day.end.format("%H:%M (+1)").to_string()
+            };
+            table.add_row(row![
+                day.date.format("%a %Y-%m-%d"),
+                day.start.format("%H:%M"),
+                end,
+                format_duration(&day.work(monitor)),
+                day.pauses.len(),
+                tasks_on.get(&day.date).copied().unwrap_or_default()
+            ]);
+        }
+        output::print_table(titles, table);
+        Ok(())
+    }
+
     /// Displays a formatted table of task templates for reusable task creation.
     ///
     /// # Examples

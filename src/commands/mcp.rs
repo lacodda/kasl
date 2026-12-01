@@ -209,7 +209,7 @@ fn tools() -> Vec<Value> {
         tool(
             "day",
             "One day",
-            "One day as `kasl report --json` prints it: when the workday began and ended (null for a day nothing was recorded on), the work intervals between pauses with short ones left out, their sum as work_seconds, productivity and whether it is below the configured minimum, the day's tasks, and the inbox counts.",
+            "One day as `kasl report --json` prints it: when the workday began and ended (null for a day nothing was recorded on), the work intervals between pauses with short ones left out, their sum as work_seconds, productivity and whether it is below the configured minimum, the day's tasks, the inbox counts, and imported_from - the tracker the day was brought in from by `kasl import`, or null.",
             json!({ "date": date_arg("The day, YYYY-MM-DD; today when omitted") }),
             &[],
             Reach::Local,
