@@ -49,7 +49,7 @@ owner = "lacodda"
 # Runtime dependencies
 [dependencies]
 # Error handling
-anyhow = "1.0.104"    # Flexible error handling
+anyhow = "1.0.105"    # Flexible error handling
 
 # Logging and tracing
 tracing = "0.1.44"                                                            # Structured logging
@@ -64,7 +64,7 @@ cbc = { version = "0.2.1", features = ["alloc"] } # CBC block mode with padding
 chrono = { version = "0.4.45", features = ["serde"] } # Date and time library; serde for the kasl-server payload
 
 # Command-line interface
-clap = { version = "4.6.7", features = ["derive"] } # CLI argument parsing
+clap = { version = "4.6.10", features = ["derive"] } # CLI argument parsing
 dialoguer = "0.12.0"                                 # Interactive prompts
 
 # Data presentation
@@ -84,7 +84,7 @@ serde_json = "1.0.154"
 # schema an editor checks against and the struct kasl reads cannot disagree;
 # `kasl config` validates against that same schema.
 schemars = "1.2.3"
-jsonschema = { version = "0.61.2", default-features = false }
+jsonschema = { version = "0.64.0", default-features = false }
 
 # System and file operations
 tar = "0.4.46"         # TAR archive handling
@@ -95,25 +95,25 @@ encoding_rs = "0.8.44" # Text encoding conversion
 
 # Data export formats
 csv = "1.4.0"              # CSV reading/writing
-rust_xlsxwriter = "0.103.0" # Excel file generation
+rust_xlsxwriter = "0.105.0" # Excel file generation
 indicatif = "0.18.6"
 console = "0.16.6"       # Colour switch for indicatif and dialoguer, decided once by libs::output
 terminal_size = "0.4.4"
 unicode-width = "0.2.3"
-clap_complete = "4.6.11"
+clap_complete = "4.6.12"
 keyring = { version = "4.2.0", features = ["apple-native-keyring-store", "windows-native-keyring-store", "zbus-secret-service-keyring-store"] }
 # Plugins run as a process group (a job object on Windows), so stopping one at
 # its time limit stops whatever it started too - the same crate kilna uses.
-process-wrap = { version = "10.0.1", default-features = false, features = ["std", "job-object", "creation-flags", "process-group"] }
+process-wrap = { version = "11.0.0", default-features = false, features = ["std", "job-object", "creation-flags", "process-group"] }
 
 # Build-time dependencies
 [build-dependencies]
-toml = "1.2.1"    # TOML parsing for build script
+toml = "1.2.3"    # TOML parsing for build script
 winres = "0.1.12" # Windows resource embedding
 
 # Platform-specific dependencies for Unix systems
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31.3", features = ["process", "poll"] }
+nix = { version = "0.32.0", features = ["process", "poll"] }
 
 # Desktop toasts on Linux/macOS (XDG / NSUserNotification)
 [target.'cfg(not(windows))'.dependencies]
@@ -122,9 +122,6 @@ notify-rust = "4.19.0"
 # Platform-specific dependencies for Windows
 [target.'cfg(windows)'.dependencies]
 win-toast-notify = "0.1.6"
-# Only for the creation flag process-wrap takes in its own type: a plugin is
-# started without a console window of its own.
-windows = { version = "0.62.2", default-features = false, features = ["Win32_System_Threading"] }
 winapi = { version = "0.3", features = [
     "processthreadsapi",
     "winnt",

@@ -430,7 +430,7 @@ fn grouped(command: std::process::Command) -> CommandWrap {
     // which has no console to lend - is handed to it.
     #[cfg(windows)]
     {
-        wrapped.wrap(CreationFlags(windows::Win32::System::Threading::CREATE_NO_WINDOW));
+        wrapped.wrap(CreationFlags(winapi::um::winbase::CREATE_NO_WINDOW));
         wrapped.wrap(JobObject);
     }
     #[cfg(unix)]
