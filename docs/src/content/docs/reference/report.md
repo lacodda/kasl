@@ -14,6 +14,7 @@ kasl report [OPTIONS]
 
 - `--send`: Close the day and send it to every channel it goes to: SiServer when it is configured, and every [plugin](/reference/plugin/) that hears `report_ready` - see [Sending](#sending).
 - `-l, --last`: Generate the report for the previous day instead of today.
+- `-d, --date <DATE>`: Generate the report for another day, `YYYY-MM-DD` or `today`. With `--send` it sends that day; with `--month`, the month it falls in. Not accepted with `--last`.
 - `--month`: Submit a monthly summary report to the configured API instead of a daily one.
 - `--show`: Print the payload `--send` would post, and post nothing. Requires `--send`; not accepted with `--month`.
 - `--json`: Print the day as one JSON document instead of the table - see [JSON output](#json-output). With `--send --show`, the payload as JSON. Not accepted with `--month`, nor with `--send` alone: sending prints what happened to the request, not data.
@@ -33,6 +34,9 @@ kasl report --last
 
 # Generate yesterday's report and send it
 kasl report --last --send
+
+# Any other day
+kasl report --date 2026-11-03
 
 # Submit the monthly summary report
 kasl report --month

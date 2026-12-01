@@ -2,7 +2,7 @@
 title: "sum"
 ---
 
-The `sum` command shows the current month's working hours: one row per recorded day, plus totals and an average.
+The `sum` command shows a month's working hours - this one unless another is asked for: one row per recorded day, plus totals and an average.
 
 ## Usage
 
@@ -10,6 +10,8 @@ The `sum` command shows the current month's working hours: one row per recorded 
 kasl sum [OPTIONS]
 ```
 
+- `--month <YYYY-MM>`: Another month than this one.
+- `-l, --last`: The month before this one. Not accepted with `--month`.
 - `--json`: Print the month as one JSON document instead of the table - see [JSON output](#json-output).
 
 `sum` only shows the month. The month is sent with
@@ -25,6 +27,10 @@ kasl sum
 
 # The month as JSON, for a script
 kasl sum --json
+
+# Another month, and the one before this
+kasl sum --month 2026-10
+kasl sum --last
 
 # Submit the monthly report
 kasl report --month

@@ -10,6 +10,10 @@
 //!
 //! # The same month as JSON
 //! kasl sum --json
+//!
+//! # Another month, and the one before this
+//! kasl sum --month 2026-10
+//! kasl sum --last
 //! ```
 //!
 //! The month is sent with `kasl report --month`. `sum` had a `--send` flag
@@ -25,15 +29,36 @@ use crate::{
     },
     msg_print,
 };
-use anyhow::Result;
-use chrono::Local;
+use anyhow::{Result, bail};
+use chrono::{Datelike, Local, Months, NaiveDate};
 use clap::Args;
 
 /// Command-line arguments for the monthly summary command.
 #[derive(Debug, Args)]
 pub struct SumArgs {
+    /// Another month than this one, YYYY-MM
+    #[arg(long, value_name = "YYYY-MM")]
+    month: Option<String>,
+
+    /// The month before this one
+    #[arg(long, short, conflicts_with = "month")]
+    last: bool,
+
     #[command(flatten)]
     format: Format,
+}
+
+/// The first day of the month the flags name.
+fn first_day(args: &SumArgs, today: NaiveDate) -> Result<NaiveDate> {
+    let this_month = today.with_day(1).unwrap_or(today);
+    match (&args.month, args.last) {
+        (Some(text), _) => match NaiveDate::parse_from_str(&format!("{text}-01"), "%Y-%m-%d") {
+            Ok(first) => Ok(first),
+            Err(_) => bail!("--month is a month, YYYY-MM as 2026-10; got '{text}'"),
+        },
+        (None, true) => Ok(this_month - Months::new(1)),
+        (None, false) => Ok(this_month),
+    }
 }
 
 /// Generates and displays a comprehensive monthly working hours summary.
@@ -42,13 +67,13 @@ pub struct SumArgs {
 /// productivity calculations, rest day integration, and daily breakdowns.
 ///
 pub async fn cmd(args: SumArgs) -> Result<()> {
-    let now = Local::now();
-    let month = Summary::month(now.date_naive()).await?;
+    let first = first_day(&args, Local::now().date_naive())?;
+    let month = Summary::month(first).await?;
     if args.format.json {
         return output::print_json(&month.to_month_json());
     }
 
-    msg_print!(Message::WorkingHoursForMonth(now.format("%B, %Y").to_string()), true);
+    msg_print!(Message::WorkingHoursForMonth(first.format("%B, %Y").to_string()), true);
     let event_summary = (month.days, month.total, month.average).format_summary();
     View::sum(&event_summary)?;
     if let Some(average_productivity) = month.productivity {
@@ -56,4 +81,30 @@ pub async fn cmd(args: SumArgs) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(month: Option<&str>, last: bool) -> SumArgs {
+        SumArgs {
+            month: month.map(str::to_string),
+            last,
+            format: Format { json: false },
+        }
+    }
+
+    fn date(text: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
+    }
+
+    #[test]
+    fn the_flags_name_a_month_by_its_first_day() {
+        let today = date("2026-01-15");
+        assert_eq!(first_day(&args(None, false), today).unwrap(), date("2026-01-01"));
+        assert_eq!(first_day(&args(None, true), today).unwrap(), date("2025-12-01"));
+        assert_eq!(first_day(&args(Some("2025-10"), false), today).unwrap(), date("2025-10-01"));
+        assert!(first_day(&args(Some("October"), false), today).unwrap_err().to_string().contains("YYYY-MM"));
+    }
 }

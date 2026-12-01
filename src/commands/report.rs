@@ -14,7 +14,7 @@ use crate::{
     libs::{
         config::Config,
         day_end::{self, Closed},
-        formatter::format_duration,
+        formatter::{format_duration, parse_date},
         json,
         messages::Message,
         output::{self, Format},
@@ -25,7 +25,7 @@ use crate::{
     },
     msg_error, msg_error_anyhow, msg_info, msg_print,
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Duration, Local};
 use clap::Args;
 use serde_json::json;
@@ -52,6 +52,13 @@ pub struct ReportArgs {
     /// - Batch processing of historical reports
     #[arg(long, short, help = "Generate report for the last day")]
     last: bool,
+
+    /// The day to report on instead of today
+    ///
+    /// Any recorded day. With `--send` it sends that day; with `--month`,
+    /// the month it falls in.
+    #[arg(long, short, conflicts_with = "last", help = "The day to report on instead of today (YYYY-MM-DD or 'today')")]
+    date: Option<String>,
 
     /// Submit monthly summary report to configured API
     ///
@@ -113,12 +120,15 @@ impl ReportArgs {
 /// # Generate yesterday's report
 /// kasl report --last
 ///
+/// # Any other day
+/// kasl report --date 2026-11-03
+///
 /// # Submit monthly summary
 /// kasl report --month
 ///
 /// ```
 pub async fn cmd(args: ReportArgs) -> Result<()> {
-    let date = determine_report_date(args.last);
+    let date = determine_report_date(args.last, args.date.as_deref())?;
     let json = args.format.json;
 
     if args.show {
@@ -136,13 +146,21 @@ pub async fn cmd(args: ReportArgs) -> Result<()> {
     }
 }
 
-/// Determines the target date for report generation.
+/// The day the flags name: today, yesterday with `--last`, or the one `--date` gives.
 ///
-/// Calculates whether to generate a report for today or yesterday
-/// based on user preferences. This allows flexible reporting timing
-/// to accommodate different organizational workflows.
-fn determine_report_date(is_last_day: bool) -> DateTime<Local> {
-    if is_last_day { Local::now() - Duration::days(1) } else { Local::now() }
+/// Only the date of the moment is ever read; a day given by `--date` is
+/// taken at its noon, which every day has however its clock changes.
+fn determine_report_date(is_last_day: bool, date: Option<&str>) -> Result<DateTime<Local>> {
+    match date {
+        Some(text) => {
+            let day = parse_date(text).with_context(|| format!("--date is a day, YYYY-MM-DD as 2026-11-03; got '{text}'"))?;
+            day.and_hms_opt(12, 0, 0)
+                .and_then(|noon| noon.and_local_timezone(Local).earliest())
+                .with_context(|| format!("{day} has no noon on this machine's clock"))
+        }
+        None if is_last_day => Ok(Local::now() - Duration::days(1)),
+        None => Ok(Local::now()),
+    }
 }
 
 /// Handles the submission of monthly summary reports.
