@@ -170,8 +170,9 @@ fn source(headers: &[String]) -> Result<Source> {
 fn delimiter(text: &str) -> u8 {
     let header = text.lines().next().unwrap_or_default();
     // `max_by_key` keeps the last of equals, so the comma goes last to win a tie.
-    [b'\t', b';', b',']
-        .into_iter()
+    b"\t;,"
+        .iter()
+        .copied()
         .max_by_key(|separator| header.bytes().filter(|byte| byte == separator).count())
         .unwrap_or(b',')
 }

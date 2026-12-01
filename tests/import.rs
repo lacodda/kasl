@@ -100,7 +100,7 @@ fn an_export_becomes_days_the_reports_read_marked_as_imported() {
     assert_eq!(day["intervals"].as_array().unwrap().len(), 2, "{day:#}");
     assert_eq!(day["work_seconds"], 8 * 3600 - 45 * 60, "{day:#}");
     let productivity = day["productivity"].as_f64().unwrap();
-    assert!(productivity < 100.0 && productivity > 98.0, "{day:#}");
+    assert!((98.0..100.0).contains(&productivity), "{day:#}");
     let names: Vec<&str> = day["tasks"].as_array().unwrap().iter().map(|task| task["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["Fix the login form", "Code review"], "{day:#}");
 
