@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.26.0] - 2026-12-01
+
+### Bug Fixes
+- Stop panicking on a report sent in December
+
+### Features
+- Report any day with --date, sum any month with --month or --last
+- Bring in the history of Toggl Track and Clockify
+
+### style
+- Satisfy clippy on the separators and a range check
+
 ## [1.25.0] - 2026-11-25
 
 ### Build
