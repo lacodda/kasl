@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.27.0] - 2026-12-03
+
+### Features
+- Keep the watcher alive and check the whole setup
+
 ## [1.26.0] - 2026-12-01
 
 ### Bug Fixes
