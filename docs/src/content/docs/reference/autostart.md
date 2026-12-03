@@ -29,6 +29,19 @@ kasl autostart enable
 **Linux**: a systemd user unit, enabled for the current user. The unit file is
 written even where systemd is absent, so it takes effect on the next login.
 
+Windows and macOS start `kasl watch`, whose keeper starts the watcher again
+when it crashes. The systemd unit runs `kasl watch --foreground` and lets
+systemd do the keeping: `Restart=on-failure` ten seconds after a crash, and no
+more after five within ten minutes - the same limit kasl's own keeper keeps. A
+clean `kasl watch --stop` is not a failure, so it stays stopped until the next
+login. See [When the watcher crashes](/reference/watch/#when-the-watcher-crashes).
+
+An entry outlives the program it names. When that program is gone - a package
+manager's versioned directory removed by an upgrade, a copy deleted by hand -
+the entry starts nothing, and nothing says so. [`kasl doctor`](/reference/doctor/)
+reads the entry back and checks that what it starts still exists; running
+`enable` again rewrites it for the kasl you run.
+
 ## `kasl autostart disable`
 
 ```bash

@@ -391,6 +391,67 @@ impl Si {
         }
     }
 
+    /// Whether the session or password stored on this machine still signs in.
+    ///
+    /// Never prompts: the cached session is tried first, then the stored
+    /// password. Asked of the rest-date calendar, which only reads.
+    pub async fn check_sign_in(&mut self) -> super::SignIn {
+        use super::SignIn;
+        let Ok(path) = crate::libs::data_storage::DataStorage::new().get_path(SESSION_ID_FILE) else {
+            return SignIn::NothingStored;
+        };
+        let path = path.to_string_lossy().to_string();
+
+        if let Ok(session_id) = Self::read_session_id(&path) {
+            match self.probe(&session_id).await {
+                Ok(true) => return SignIn::Accepted(None),
+                Ok(false) => {
+                    let _ = self.delete_session_id();
+                }
+                Err(error) => return SignIn::Unreachable(error),
+            }
+        }
+
+        let Some(password) = self.secret().try_get_cached() else {
+            return SignIn::NothingStored;
+        };
+        if self.set_credentials(&password).is_err() {
+            return SignIn::NothingStored;
+        }
+        match self.login().await {
+            Ok(session_id) => {
+                let _ = Self::write_session_id(&path, &session_id);
+                match self.probe(&session_id).await {
+                    Ok(true) => SignIn::Accepted(None),
+                    Ok(false) => SignIn::Refused,
+                    Err(error) => SignIn::Unreachable(error),
+                }
+            }
+            Err(error) => SignIn::from_login_error(&error),
+        }
+    }
+
+    /// Whether SiServer honours a session: asks this year's rest dates with it.
+    async fn probe(&self, session_id: &str) -> std::result::Result<bool, String> {
+        let url = format!("{}/{}", self.config.api_url, REST_DATES_URL);
+        let year = chrono::Local::now().format("%Y").to_string();
+        let form = multipart::Form::new().text("year", year);
+        let cookie = HeaderValue::from_str(&format!("{}{}", COOKIE_KEY, session_id)).map_err(|error| format!("invalid session cookie: {error}"))?;
+        let res = self
+            .client
+            .post(url)
+            .header(COOKIE, cookie)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        match res.status() {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Ok(false),
+            status if status.is_success() => Ok(true),
+            status => Err(format!("SiServer answered {status}")),
+        }
+    }
+
     /// True when `date` is the month's last working day (weekends walked
     /// back; company holidays are not consulted).
     ///

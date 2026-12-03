@@ -289,6 +289,32 @@ impl Display for Message {
             Message::WatcherReceivedCtrlC => "Received Ctrl+C, shutting down gracefully...".to_string(),
             Message::WatcherCtrlCListenFailed(error) => format!("Failed to listen for Ctrl+C: {}", error),
             Message::WatcherSignalHandlingNotSupported => "Warning: Signal handling not supported on this platform".to_string(),
+            Message::WatcherOffNeverStarted => {
+                "The watcher has never run here, so nothing is being recorded - `kasl watch` starts it, `kasl autostart enable` starts it at every login."
+                    .to_string()
+            }
+            Message::WatcherOffStoppedByHand(at) => format!(
+                "The watcher has been stopped since {} (`kasl watch --stop`), so nothing is being recorded - `kasl watch` starts it again.",
+                at
+            ),
+            Message::WatcherOffCrashed(at) => format!(
+                "The watcher stopped at {} after a crash, and nothing has been recorded since - `kasl doctor` says why, `kasl watch` starts it again.",
+                at
+            ),
+            Message::DoctorChecking => "Looking at the watcher, the database, the config and the connections...".to_string(),
+            Message::DoctorAllGood => "Everything checks out.".to_string(),
+            Message::DoctorWarnings(count) => match count {
+                1 => "1 warning, nothing broken.".to_string(),
+                _ => format!("{} warnings, nothing broken.", count),
+            },
+            Message::DoctorProblems(count) => match count {
+                1 => "1 problem - the line marked above says what to run.".to_string(),
+                _ => format!("{} problems - the lines marked above say what to run.", count),
+            },
+            Message::WatcherOff => {
+                "The watcher is not running, so nothing is being recorded - `kasl watch` starts it, `kasl autostart enable` starts it at every login."
+                    .to_string()
+            }
             Message::DaemonModeNotSupported => "Daemon mode is not supported on this platform.".to_string(),
             Message::FailedToGetCurrentExecutable => "Failed to get the path of the current executable".to_string(),
             Message::FailedToCreateSigtermHandler => "Failed to create SIGTERM handler".to_string(),
@@ -611,7 +637,7 @@ The day is unchanged here and stays queued - `kasl server flush` sends it when t
             // === ERROR LOGGING ===
             Message::ErrorSendingEvents(error) => format!("[kasl] Error sending events: {}", error),
             Message::ErrorSendingMonthlyReport(error) => format!("[kasl] Error sending monthly report: {}", error),
-            Message::ErrorInRdevListener(error) => format!("Error in rdev listener: {:?}", error),
+            Message::ErrorInRdevListener(reason) => format!("The input listener stopped: {}", reason),
             Message::ErrorRequestingRestDates(error) => format!("Error requesting rest dates: {}", error),
 
             // === SPECIFIC UI MESSAGES ===

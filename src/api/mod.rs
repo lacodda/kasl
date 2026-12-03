@@ -29,6 +29,31 @@ pub use si::SiConfig;
 /// Authentication attempts before giving up on a password.
 const MAX_RETRY_COUNT: i32 = 3;
 
+/// Whether what this machine has stored for a service still signs in -
+/// asked without a prompt, so `kasl doctor` can ask it of every service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignIn {
+    /// Signed in; the account's name, when the service says it.
+    Accepted(Option<String>),
+    /// No session and no stored password: nothing to sign in with.
+    NothingStored,
+    /// The service refused the stored password.
+    Refused,
+    /// The service could not be reached, or answered with something else.
+    Unreachable(String),
+}
+
+impl SignIn {
+    /// How a failed sign-in reads: a refusal from the service, or a request
+    /// that never got an answer to judge.
+    pub fn from_login_error(error: &anyhow::Error) -> SignIn {
+        match error.downcast_ref::<reqwest::Error>() {
+            Some(error) if error.is_connect() || error.is_timeout() || error.is_request() => SignIn::Unreachable(error.to_string()),
+            _ => SignIn::Refused,
+        }
+    }
+}
+
 /// Session lifecycle shared by every API client: cache the session id on
 /// disk, prompt for the password only when needed, retry a bounded number
 /// of times.

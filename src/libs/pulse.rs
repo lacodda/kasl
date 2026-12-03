@@ -83,6 +83,10 @@ const SILENCE_GRACE_SECONDS: i64 = 30;
 /// to fix the clock before that happens.
 const SKEW_WORTH_MENTIONING_SECONDS: i64 = 10;
 
+/// How far ahead of the server's clock a pulse may be stamped before the
+/// server refuses it: kasl-server's `MAX_CLOCK_SKEW_SECONDS`.
+const SERVER_REFUSES_AHEAD_SECONDS: i64 = 60;
+
 /// What the watcher claims, from what it sees.
 ///
 /// "In a day" means today's workday is open: a day closed with `kasl end` is
@@ -437,12 +441,23 @@ pub fn describe(enabled: bool, record: Option<&PulseRecord>, now: DateTime<Utc>)
     }
 
     if let Some(skew) = record.clock_skew_seconds
-        && skew.abs() >= SKEW_WORTH_MENTIONING_SECONDS
+        && clock_is_off(skew)
     {
         lines.push(StatusLine::warning(Message::PulseClockSkew(skew)));
     }
 
     lines
+}
+
+/// Whether a clock this far from the server's is worth a sentence.
+pub fn clock_is_off(skew_seconds: i64) -> bool {
+    skew_seconds.abs() >= SKEW_WORTH_MENTIONING_SECONDS
+}
+
+/// Whether the server refuses what a clock this far ahead stamps: a pulse
+/// more than a minute in the server's future (heartbeat, kasl-server 0.17).
+pub fn clock_is_refused(skew_seconds: i64) -> bool {
+    skew_seconds > SERVER_REFUSES_AHEAD_SECONDS
 }
 
 /// A span of seconds the way a person reads it: `42 s`, `6 min`, `2 h 5 min`,

@@ -55,6 +55,8 @@ Connected as Kirill Lakhtachev (agent 'laptop')
 
 Nothing is written until both checks pass. A half-written connection - an address saved with a token the server never accepted - would leave the agent looking configured while every upload failed.
 
+On the way, the first check also sets this machine's clock against the server's (see [The clock](#the-clock)), and says so when they are ten seconds or more apart - before the first pulse is refused for it.
+
 ### Where the token is kept
 
 In the operating system's credential store: Credential Manager on Windows, Keychain on macOS, the Secret Service on Linux - the same place as every other kasl credential (see [ADR 0001](https://github.com/lacodda/kasl/blob/main/docs/adr/0001-os-keyring.md)). The config file records the address only, so it stays safe to read, copy between machines, and paste into a bug report.
@@ -95,6 +97,12 @@ Each part can fail on its own, and each failure names its own fix - the server u
 The `server ... api ...` line is the pair that decides whether this agent and that server understand each other: the server's own version, and the API version it serves this agent under. Both come from the server rather than being assumed here, so when an upload is refused you can see which two versions are actually talking. Reaching that line at all means they are compatible - the checks above it are what `connect` enforces.
 
 The last line is [the pulse](#kasl-server-pulse). It is read from what the watcher recorded, not from the server, so it is printed whatever the checks above it found - a server that cannot be reached is exactly when "the last one went 20 min ago" is worth reading.
+
+### The clock
+
+The health check that asks whether the server answers also measures this machine's clock against the server's: the answer carries the server's time in its `Date` header, and kasl compares it with the middle of the request's round trip on its own clock. It needs neither the token nor the pulse, so it works from the first `connect`.
+
+Ten seconds apart or more, either way, `status` says so in a warning: every moment kasl records - a workday's start, a pause - is off by as much. More than a minute ahead matters to the server itself: it refuses a pulse stamped further than that in its future. The fix is the system's own time sync. The measurement is good to about a second plus half the round trip - plenty for a check that cares about ten. `--json` carries it as `clock_skew_seconds`, and [`kasl doctor`](/reference/doctor/) checks it among everything else.
 
 ## `kasl server push`
 
@@ -474,6 +482,7 @@ each; the conventions every kasl document keeps are in
   "user": "Ada Lovelace",
   "agent": "laptop",
   "problem": null,
+  "clock_skew_seconds": 1,
   "pulse": {
     "enabled": true,
     "sent_at": "2026-09-03T14:05:12",
@@ -489,6 +498,9 @@ The checks run in order and stop at the first that fails, so a later field is
 `null` when an earlier one stopped the walk - not asked, rather than failed:
 no `token` means the server was never asked, `reachable: false` means nobody
 was identified. `problem` is the failure in the words `status` prints for it.
+`clock_skew_seconds` is how far this machine's clock is from the server's,
+positive when this machine is ahead - see [The clock](#the-clock); `null`
+when the server was not reached or its answer carried no date.
 Not connected at all, everything but `connected: false` is `null`.
 
 `kasl server pulse --json` is the `pulse` object on its own. `state` is what

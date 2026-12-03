@@ -16,14 +16,26 @@ pub mod commands;
 pub mod db;
 pub mod libs;
 
+/// The two processes a background watcher is made of, started with a flag
+/// that is not part of the public command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Daemon {
+    /// `--daemon-run`: the keeper (see [`libs::keeper`]).
+    Keeper,
+    /// `--daemon-work`: the watcher, as the keeper's child.
+    Worker,
+}
+
 /// Runs the CLI: the shared entry point behind both the `kasl` and `ka` binaries.
 ///
 /// Parses the command line before anything else happens, because how the run
 /// prints - for a person, `--plain`, `--json` - decides what every later line
 /// looks like and where it goes, the debug log included. Then handles the
-/// internal `--daemon-run` mode used when the watcher spawns itself, and
-/// otherwise dispatches the parsed command - on the demo's records when the
-/// command line opens with `demo` (see [`libs::demo`]).
+/// internal `--daemon-run` and `--daemon-work` modes of the background
+/// watcher, and otherwise dispatches the parsed command - on the demo's
+/// records when the command line opens with `demo` (see [`libs::demo`]).
+/// A command that went well at a terminal ends with a line about the
+/// watcher when none is running (see [`libs::watcher_record`]).
 ///
 /// The error a command fails with is printed here, marked for the run's style
 /// (`❌` for a person, `error:` for `--plain` and `--json`), and turns into
@@ -45,9 +57,18 @@ pub fn run() -> std::process::ExitCode {
         args.remove(at);
         libs::demo::enter();
     }
-    let daemon = args.get(1).is_some_and(|arg| arg == "--daemon-run");
-    let cli = (!daemon).then(|| commands::Cli::from_args(&args));
-    let style = libs::output::init(cli.as_ref().is_some_and(|cli| cli.json()), cli.as_ref().is_some_and(|cli| cli.plain()));
+    let daemon = match args.get(1).map(String::as_str) {
+        Some("--daemon-run") => Some(Daemon::Keeper),
+        Some(libs::keeper::WORKER_FLAG) => Some(Daemon::Worker),
+        _ => None,
+    };
+    let cli = daemon.is_none().then(|| commands::Cli::from_args(&args));
+    // A daemon has nobody at a terminal: what it says goes to its keeper's
+    // crash record, plain - `error:` rather than an emoji.
+    let style = libs::output::init(
+        cli.as_ref().is_some_and(|cli| cli.json()),
+        daemon.is_some() || cli.as_ref().is_some_and(|cli| cli.plain()),
+    );
 
     // Tracing only in debug mode; otherwise log output would clutter normal
     // CLI usage. On stderr, so a debug run of `--json` still prints a
@@ -63,9 +84,14 @@ pub fn run() -> std::process::ExitCode {
     let outcome = tokio::runtime::Runtime::new().map_err(anyhow::Error::from).and_then(|runtime| {
         runtime.block_on(async {
             let Some(cli) = cli else {
-                return commands::watch::run_as_daemon().await;
+                return match daemon {
+                    Some(Daemon::Worker) => libs::daemon::run_worker().await,
+                    _ => libs::keeper::run().await,
+                };
             };
             cli.prepare()?;
+            // Read before the command runs: the command takes the parsed line.
+            let tell_about_the_watcher = cli.may_tell_about_the_watcher() && !style.json && std::io::IsTerminal::is_terminal(&std::io::stderr());
             // The update notice is for a person at a terminal. A script would
             // wait on GitHub before its answer, a pipe would carry the notice
             // as data, and a cron job would spend the day's one check where
@@ -74,7 +100,13 @@ pub fn run() -> std::process::ExitCode {
             if cli.may_check_for_updates() && !style.json && std::io::IsTerminal::is_terminal(&std::io::stdout()) {
                 libs::update::Updater::show_update_notification().await;
             }
-            cli.dispatch().await
+            cli.dispatch().await?;
+            // Last, so it is the line left on screen: a watcher that is not
+            // running is a day that is not being recorded.
+            if tell_about_the_watcher {
+                libs::watcher_record::tell_if_not_running();
+            }
+            Ok(())
         })
     });
 

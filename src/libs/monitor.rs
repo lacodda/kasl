@@ -81,15 +81,24 @@ pub struct Monitor {
     /// because a pause left open by a watcher that was killed mid-break stays
     /// open there long after the person came back.
     in_pause: Arc<AtomicBool>,
+
+    /// Why the input listener stopped, once it has.
+    ///
+    /// Written by the listener's thread as it ends - on an error from the
+    /// input layer or a panic - and read by the loop, which ends the watcher
+    /// with it: a watcher whose listener is gone hears no input and would
+    /// record one pause that never ends.
+    listener_stopped: Arc<Mutex<Option<String>>>,
 }
 
 impl Monitor {
     /// Opens the database handles and spawns the input listener thread.
     ///
     /// The listener updates `last_activity` on every keyboard/mouse event
-    /// and sets `activity_start` when a streak begins. Listener errors are
-    /// logged, not fatal - the loop keeps running without input data rather
-    /// than dying silently in the background.
+    /// and sets `activity_start` when a streak begins. A listener that stops
+    /// - an error from the input layer, a panic - ends [`Monitor::run`] with
+    /// the reason, so the watcher fails where it can be seen and started
+    /// again, instead of running on deaf.
     ///
     /// ```rust,no_run
     /// # async fn f() -> anyhow::Result<()> {
@@ -117,31 +126,47 @@ impl Monitor {
 
         let last_activity_clone = Arc::clone(&last_activity);
         let activity_start_clone = Arc::clone(&activity_start);
+        let listener_stopped = Arc::new(Mutex::new(None));
+        let listener_stopped_clone = Arc::clone(&listener_stopped);
 
         // The listener blocks its thread, so it gets its own.
         std::thread::spawn(move || {
-            if let Err(e) = listen(move |event| match event.event_type {
-                EventType::KeyPress(_)
-                | EventType::KeyRelease(_)
-                | EventType::ButtonPress(_)
-                | EventType::ButtonRelease(_)
-                | EventType::MouseMove { .. }
-                | EventType::Wheel { .. } => {
-                    {
-                        let mut last_activity = last_activity_clone.lock().unwrap();
-                        *last_activity = Instant::now();
-                    }
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                listen(move |event| match event.event_type {
+                    EventType::KeyPress(_)
+                    | EventType::KeyRelease(_)
+                    | EventType::ButtonPress(_)
+                    | EventType::ButtonRelease(_)
+                    | EventType::MouseMove { .. }
+                    | EventType::Wheel { .. } => {
+                        {
+                            let mut last_activity = last_activity_clone.lock().unwrap();
+                            *last_activity = Instant::now();
+                        }
 
-                    {
-                        let mut activity_start = activity_start_clone.lock().unwrap();
-                        // First input after quiet starts the sustained-activity streak.
-                        if activity_start.is_none() {
-                            *activity_start = Some(Instant::now());
+                        {
+                            let mut activity_start = activity_start_clone.lock().unwrap();
+                            // First input after quiet starts the sustained-activity streak.
+                            if activity_start.is_none() {
+                                *activity_start = Some(Instant::now());
+                            }
                         }
                     }
-                }
-            }) {
-                msg_error!(Message::ErrorInRdevListener(format!("{:?}", e)));
+                })
+            }));
+            let reason = match outcome {
+                Ok(Ok(())) => "it returned".to_string(),
+                Ok(Err(error)) => format!("{error:?}"),
+                Err(panic) => panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|text| text.to_string()))
+                    .map(|message| format!("it panicked: {message}"))
+                    .unwrap_or_else(|| "it panicked".to_string()),
+            };
+            msg_error!(Message::ErrorInRdevListener(reason.clone()));
+            if let Ok(mut stopped) = listener_stopped_clone.lock() {
+                *stopped = Some(reason);
             }
         });
 
@@ -153,6 +178,7 @@ impl Monitor {
             activity_start,
             state: State::Active,
             in_pause: Arc::new(AtomicBool::new(false)),
+            listener_stopped,
         })
     }
 
@@ -161,7 +187,8 @@ impl Monitor {
     /// Each tick checks for recent input and dispatches on (state, activity):
     /// Active+quiet may open a pause, InPause+input closes it, Active+input
     /// keeps the workday going. Database errors inside a tick are logged and
-    /// the loop continues - a transient lock must not kill the daemon.
+    /// the loop continues - a transient lock must not kill the daemon. The
+    /// input listener stopping ends the loop with an error naming why.
     ///
     /// `pause_threshold == 0` disables the loop entirely (returns at once).
     ///
@@ -196,6 +223,9 @@ impl Monitor {
         }
 
         loop {
+            if let Some(reason) = self.listener_stopped.lock().ok().and_then(|stopped| stopped.clone()) {
+                anyhow::bail!("the input listener stopped: {reason}");
+            }
             let activity_detected = self.detect_activity();
             let today = Local::now().date_naive();
 

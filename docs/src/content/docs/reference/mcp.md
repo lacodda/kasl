@@ -47,6 +47,7 @@ What does not go through it: credentials. The agent token and the passwords stay
 | `issue` | One issue in full and, with `why`, where its place in the list comes from | `kasl inbox show --json` |
 | `server_status` | Whether this machine's connection to the team server works | `kasl server status --json` |
 | `server_queue` | The days still owed to the team server | `kasl server queue --json` |
+| `doctor` | Whether this machine's kasl is in working order - the watcher, the database, the config, the connections, the plugins - and what to run where it is not | `kasl doctor --json` |
 
 ### Arguments
 
@@ -87,7 +88,7 @@ A day reads the same in all three: the `work_seconds` a week or a month gives a 
 
 ### What stays on the machine
 
-`inbox` and `issue` read the table the watcher keeps in sync and never ask Jira, so they answer at once, as fresh as the last sync. Three tools reach a server: `server_status` asks the team server, and `week` and `month` ask the company calendar for rest days when the reporting API is configured. Each tool says which it is (`openWorldHint` in its annotations), and every tool is marked read-only (`readOnlyHint`).
+`inbox` and `issue` read the table the watcher keeps in sync and never ask Jira, so they answer at once, as fresh as the last sync. Four tools reach a server: `server_status` asks the team server, `doctor` asks Jira, SiServer and the team server whether they still take what is stored, and `week` and `month` ask the company calendar for rest days when the reporting API is configured. Each tool says which it is (`openWorldHint` in its annotations), and every tool is marked read-only (`readOnlyHint`).
 
 ## Errors
 
@@ -108,3 +109,4 @@ Anything the server writes on stdout is a protocol message, so nothing else goes
 - [`task`](/reference/task/) - Tasks, and the commands that change them
 - [`inbox`](/reference/inbox/) - The inbox's filters, which `inbox` takes by the same names
 - [`server`](/reference/server/) - The team server connection behind `server_status` and `server_queue`
+- [`doctor`](/reference/doctor/) - The checklist behind the `doctor` tool

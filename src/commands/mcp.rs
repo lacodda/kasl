@@ -20,7 +20,7 @@
 //! of MCP is a handful of methods. The loop is async because two of the reads
 //! reach a server - the connection's status, the company's calendar.
 
-use crate::commands::{inbox, pauses::DayPauses, server};
+use crate::commands::{doctor, inbox, pauses::DayPauses, server};
 use crate::db::{inbox::Include, tasks::Tasks};
 use crate::libs::{json, messages::Message, output, report::DayReport, summary::Summary, task::TaskFilter};
 use crate::msg_error_anyhow;
@@ -145,7 +145,7 @@ fn initialize() -> Value {
     lists a day's absences; `tasks` lists tasks by day, tag or id. `inbox` lists the assigned Jira \
     issues as the local table holds them, cut and ordered like `kasl inbox list`, and `issue` reads \
     one whole. `server_status` asks the team server whether this machine's connection works; \
-    `server_queue` lists the days still owed to it. Every tool answers with the JSON document the \
+    `server_queue` lists the days still owed to it. `doctor` says whether this machine's kasl is in     working order - the watcher, the database, the config, the connections - and what to run where it is not. Every tool answers with the JSON document the \
     matching `kasl ... --json` command prints: moments are local time YYYY-MM-DDTHH:MM:SS, \
     durations whole seconds in fields ending in _seconds, percentages 0-100. Nothing here changes \
     the record; the kasl command line does that.",
@@ -305,6 +305,14 @@ fn tools() -> Vec<Value> {
             &[],
             Reach::Local,
         ),
+        tool(
+            "doctor",
+            "Whether kasl is in working order",
+            "Whether this machine's kasl works, as `kasl doctor --json` prints it: a checklist of the watcher (running, started at login, its last crash in its own words), the database (opens, schema, integrity), the config, the connections (Jira and SiServer still sign in with what is stored, the team server answers, takes the token and agrees on the time, days waiting to go up, the pulse) and the plugins. Each check has a state - ok, info, warning, problem - and, where something needs doing, the command to run. Asks the configured services; prompts for nothing.",
+            json!({}),
+            &[],
+            Reach::Network,
+        ),
     ]
 }
 
@@ -426,6 +434,10 @@ async fn run_tool(name: String, args: Map<String, Value>) -> Result<Value> {
         "server_queue" => {
             args.only(&[])?;
             to_value(server::queue_document()?)?
+        }
+        "doctor" => {
+            args.only(&[])?;
+            to_value(doctor::document().await?)?
         }
         other => {
             let known: Vec<String> = tools().iter().filter_map(|t| t["name"].as_str().map(str::to_string)).collect();
@@ -660,7 +672,18 @@ mod tests {
     #[test]
     fn the_stage_serves_every_reading_the_plan_promised() {
         let names: Vec<String> = tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-        for promised in ["day", "week", "month", "pauses", "tasks", "inbox", "issue", "server_status", "server_queue"] {
+        for promised in [
+            "day",
+            "week",
+            "month",
+            "pauses",
+            "tasks",
+            "inbox",
+            "issue",
+            "server_status",
+            "server_queue",
+            "doctor",
+        ] {
             assert!(names.contains(&promised.to_string()), "{promised} is missing from {names:?}");
         }
     }
@@ -700,7 +723,7 @@ mod tests {
     fn only_the_tools_that_ask_a_server_say_they_reach_past_the_machine() {
         for tool in tools() {
             let name = tool["name"].as_str().unwrap();
-            let reaches = matches!(name, "week" | "month" | "server_status");
+            let reaches = matches!(name, "week" | "month" | "server_status" | "doctor");
             assert_eq!(tool["annotations"]["openWorldHint"], reaches, "{name}");
         }
     }

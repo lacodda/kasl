@@ -14,10 +14,65 @@ If this machine is connected to a team server and you have turned on [the pulse]
 kasl watch [OPTIONS]
 ```
 
-- `--foreground`: Run in the current terminal instead of as a background daemon, with real-time feedback about detected activity, pause events, and workday state changes. Useful for testing configuration changes.
-- `-s, --stop`: Stop the running background watcher, closing its database connections cleanly.
+- `--foreground`: Run in the current terminal instead of as a background daemon, with real-time feedback about detected activity, pause events, and workday state changes. Useful for testing configuration changes, and for a service manager that keeps the watcher itself - see [When the watcher crashes](#when-the-watcher-crashes).
+- `-s, --stop`: Stop the running watcher - in the background or in the foreground - and note that it was stopped on purpose.
 
 Running `kasl watch` with no options starts the background daemon - the normal way to use it day to day.
+
+## When the watcher is not running
+
+A watcher that is not running is a day that is not being recorded, and it
+would otherwise show only in the evening's report. So every command you run at
+a terminal ends with one line when no watcher runs, saying why:
+
+```text
+⚠️ The watcher stopped at 11:02 after a crash, and nothing has been recorded since - `kasl doctor` says why, `kasl watch` starts it again.
+```
+
+The line names what happened last: the watcher has never run here, a person
+stopped it with `kasl watch --stop` (and since when), it stopped after a
+crash, or it simply is not running - the session ended, or it was killed. It
+goes to stderr, after the command's own output, and only when the command went
+well. It is not printed where the watcher is the subject already - `watch`,
+[`status`](/reference/status/) (whose line says `watch off`),
+[`doctor`](/reference/doctor/), `autostart`, `self-update` - nor where nobody
+reads it: with `--json`, off a terminal (a script, a pipe, a scheduled job),
+by the MCP server, or in a [demo](/reference/demo/).
+
+## When the watcher crashes
+
+The background watcher is two processes. `kasl watch` starts a small
+**keeper**, and the keeper runs the watcher itself as its child: the monitor,
+the inbox poller, the toast buttons, the pulse. When the watcher ends with a
+failure - a panic, an error, a signal - the keeper writes the crash down with
+the watcher's last words, and starts it again: five seconds later the first
+time, then after 15, 30 and 60 seconds. A watcher that crashes five times
+within ten minutes is not started again - a broken setup is not helped by
+being hurried - and the commands you run say so until you fix the cause and
+run `kasl watch`.
+
+The keeper does nothing else: no database, no config, no network, so there is
+little in it to crash. The watcher lives on a pipe from its keeper and leaves
+when the keeper does, however it ends - `kasl watch --stop` stops both, and a
+keeper killed from Task Manager leaves no watcher behind recording on its own.
+
+A watcher with a dead part is restarted whole: the input listener stopping
+(the OS refused it input, or it panicked), or the inbox poller, the toast
+mailbox or the pulse panicking, ends the watcher with a failure rather than
+leaving it half-working. A watcher whose listener has gone hears no input,
+and used to record one pause that never ended.
+
+`kasl watch --foreground` has no keeper: whoever started it keeps it. That is
+how the systemd unit [`kasl autostart enable`](/reference/autostart/) writes
+on Linux works - systemd starts the foreground watcher again after a failure,
+and leaves a clean `kasl watch --stop` alone. A foreground watcher writes its
+own crash down, so `kasl doctor` shows it either way.
+
+The crashes are kept in `kasl-watch.json` in the data directory - the last 20,
+each with when, how it ended and its last words - beside when the watcher last
+started and when it was last stopped by hand. A file, not a table: a database
+that cannot be opened is one of the things that kills a watcher.
+[`kasl doctor`](/reference/doctor/) reads it and shows the last crash.
 
 ## One watcher at a time
 
@@ -56,3 +111,4 @@ RUST_LOG=kasl=debug kasl watch --foreground
 - [`report`](/reference/report/) - View the day built from monitored activity
 - [`pauses`](/reference/pauses/) - Record an absence the monitor missed
 - [`setup`](/reference/setup/) - Configure monitoring thresholds
+- [`doctor`](/reference/doctor/) - Whether the watcher runs, starts at login, and how it last crashed

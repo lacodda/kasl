@@ -29,6 +29,7 @@ use crate::msg_info;
 use anyhow::Result;
 #[cfg(target_os = "windows")]
 use std::env;
+use std::path::PathBuf;
 
 /// Windows-specific autostart implementation module.
 #[cfg(target_os = "windows")]
@@ -156,6 +157,29 @@ mod windows {
 
         // Task exists if query command succeeds
         Ok(output.status.success())
+    }
+
+    /// The scheduled task's command line, when there is one.
+    pub fn task_entry() -> Result<Option<super::Entry>> {
+        let output = Command::new("schtasks")
+            .args(["/Query", "/TN", TASK_NAME, "/XML"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let xml = decode_windows_output(&output.stdout);
+        let element = |name: &str| {
+            let open = format!("<{name}>");
+            let start = xml.find(&open)? + open.len();
+            let end = start + xml[start..].find(&format!("</{name}>"))?;
+            Some(super::xml_unescape(xml[start..end].trim()))
+        };
+        let command = [element("Command"), element("Arguments")].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        Ok(Some(super::Entry {
+            via: "Task Scheduler",
+            command,
+        }))
     }
 
     /// Checks if the current process is running with administrative privileges.
@@ -293,21 +317,27 @@ mod unix {
             fs::create_dir_all(parent)?;
         }
 
-        // Type=simple: `kasl watch` daemonises itself, but as a user unit it is
-        // simplest to let systemd own the process it spawns.
-        // WantedBy=default.target ties it to the user session, not to boot.
+        // Type=simple with `watch --foreground`: systemd owns the watcher's
+        // process and is its keeper, so a crash (a failed exit) is started
+        // again after RestartSec, while `kasl watch --stop` - a clean exit -
+        // is left alone. Five crashes in ten minutes and systemd stops
+        // trying, as kasl's own keeper does. WantedBy=default.target ties it
+        // to the user session, not to boot.
         let unit = format!(
             "[Unit]
-             Description=kasl activity monitoring
-             After=graphical-session.target
+Description=kasl activity monitoring
+After=graphical-session.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
 
-             [Service]
-             Type=simple
-             ExecStart={exe} watch --foreground
-             Restart=on-failure
+[Service]
+Type=simple
+ExecStart={exe} watch --foreground
+Restart=on-failure
+RestartSec=10
 
-             [Install]
-             WantedBy=default.target
+[Install]
+WantedBy=default.target
 ",
             exe = exe_path()?
         );
@@ -394,6 +424,36 @@ mod unix {
     #[cfg(not(target_os = "macos"))]
     pub fn is_enabled() -> Result<bool> {
         Ok(unit_path().map(|path| path.exists()).unwrap_or(false))
+    }
+
+    /// The LaunchAgent's command line: its `ProgramArguments`, joined.
+    #[cfg(target_os = "macos")]
+    pub fn entry() -> Result<Option<super::Entry>> {
+        let Ok(plist) = fs::read_to_string(plist_path()?) else {
+            return Ok(None);
+        };
+        Ok(Some(super::Entry {
+            via: "a LaunchAgent",
+            command: super::plist_arguments(&plist).join(" "),
+        }))
+    }
+
+    /// The systemd unit's `ExecStart`.
+    #[cfg(not(target_os = "macos"))]
+    pub fn entry() -> Result<Option<super::Entry>> {
+        let Ok(unit) = fs::read_to_string(unit_path()?) else {
+            return Ok(None);
+        };
+        let command = unit
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("ExecStart="))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        Ok(Some(super::Entry {
+            via: "a systemd user unit",
+            command,
+        }))
     }
 
     /// Autostart here is per-user, so elevation is never required.
@@ -565,6 +625,101 @@ pub fn is_enabled() -> Result<bool> {
     return unix::is_enabled();
 }
 
+/// What starts kasl at login: how it is registered, and the command line it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// How it is registered: `Task Scheduler`, `the Run key`, `a LaunchAgent`,
+    /// `a systemd user unit`.
+    pub via: &'static str,
+    /// The command line it runs.
+    pub command: String,
+}
+
+impl Entry {
+    /// The executable the command line starts: its first word, or the
+    /// quoted path it opens with.
+    pub fn executable(&self) -> Option<PathBuf> {
+        first_word(&self.command).map(PathBuf::from)
+    }
+}
+
+/// What starts kasl at login, read back from where `enable` wrote it; `None` when nothing does.
+///
+/// Read rather than assumed: an entry outlives the binary it names - a
+/// package manager's versioned directory removed by the next upgrade, a
+/// copy deleted by hand - and then starts nothing at all, silently.
+pub fn entry() -> Result<Option<Entry>> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(entry) = windows::task_entry()? {
+            return Ok(Some(entry));
+        }
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let output = Command::new("reg")
+            .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "Kasl"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        Ok(run_key_command(&windows::decode_windows_output(&output.stdout)).map(|command| Entry { via: "the Run key", command }))
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    return unix::entry();
+}
+
+/// The command a `reg query` of the Run value prints, after its type.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn run_key_command(output: &str) -> Option<String> {
+    output
+        .lines()
+        .find_map(|line| line.split_once("REG_SZ").or_else(|| line.split_once("REG_EXPAND_SZ")))
+        .map(|(_, command)| command.trim().to_string())
+        .filter(|command| !command.is_empty())
+}
+
+/// The first word of a command line, or the path in the quotes it opens with.
+fn first_word(command: &str) -> Option<&str> {
+    let command = command.trim();
+    let word = match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next()?,
+        None => command.split_whitespace().next()?,
+    };
+    (!word.is_empty()).then_some(word)
+}
+
+/// The text of a plist's `ProgramArguments` array.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn plist_arguments(plist: &str) -> Vec<String> {
+    let Some(start) = plist.find("<key>ProgramArguments</key>") else {
+        return Vec::new();
+    };
+    let rest = &plist[start..];
+    let Some(end) = rest.find("</array>") else {
+        return Vec::new();
+    };
+    rest[..end]
+        .split("<string>")
+        .skip(1)
+        .filter_map(|piece| piece.split("</string>").next())
+        .map(xml_unescape)
+        .map(|argument| if argument.contains(' ') { format!("\"{argument}\"") } else { argument })
+        .collect()
+}
+
+/// XML's five entities back to their characters.
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+fn xml_unescape(text: &str) -> String {
+    text.replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 /// Gets the current autostart status as a human-readable string.
 ///
 /// # Examples
@@ -582,5 +737,53 @@ pub fn status() -> Result<String> {
     match is_enabled()? {
         true => Ok("enabled".to_string()),
         false => Ok("disabled".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_executable_is_the_quoted_path_or_the_first_word() {
+        let quoted = Entry {
+            via: "the Run key",
+            command: r#""C:\Program Files\kasl\kasl.exe" watch"#.to_string(),
+        };
+        assert_eq!(quoted.executable(), Some(PathBuf::from(r"C:\Program Files\kasl\kasl.exe")));
+        let bare = Entry {
+            via: "a systemd user unit",
+            command: "/home/me/.cargo/bin/kasl watch --foreground".to_string(),
+        };
+        assert_eq!(bare.executable(), Some(PathBuf::from("/home/me/.cargo/bin/kasl")));
+        let empty = Entry {
+            via: "a systemd user unit",
+            command: String::new(),
+        };
+        assert_eq!(empty.executable(), None);
+    }
+
+    #[test]
+    fn the_run_key_command_follows_its_type() {
+        let output =
+            "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\r\n    Kasl    REG_SZ    \"C:\\Users\\me\\kasl.exe\" watch\r\n\r\n";
+        assert_eq!(run_key_command(output).as_deref(), Some(r#""C:\Users\me\kasl.exe" watch"#));
+        assert_eq!(run_key_command("ERROR: not found"), None);
+    }
+
+    #[test]
+    fn a_launch_agent_is_read_back_from_its_arguments() {
+        let plist = "<dict>\n<key>Label</key>\n<string>com.lacodda.kasl</string>\n<key>ProgramArguments</key>\n<array>\n<string>/Applications/My Tools/kasl</string>\n<string>watch</string>\n</array>\n</dict>";
+        assert_eq!(plist_arguments(plist), vec!["\"/Applications/My Tools/kasl\"".to_string(), "watch".to_string()]);
+        let entry = Entry {
+            via: "a LaunchAgent",
+            command: plist_arguments(plist).join(" "),
+        };
+        assert_eq!(entry.executable(), Some(PathBuf::from("/Applications/My Tools/kasl")));
+    }
+
+    #[test]
+    fn xml_entities_are_read_as_their_characters() {
+        assert_eq!(xml_unescape("&quot;C:\\a &amp; b\\kasl.exe&quot;"), "\"C:\\a & b\\kasl.exe\"");
     }
 }

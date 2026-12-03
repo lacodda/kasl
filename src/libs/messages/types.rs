@@ -258,7 +258,18 @@ pub enum Message {
     WatcherReceivedCtrlC,
     WatcherCtrlCListenFailed(String), // error
     WatcherSignalHandlingNotSupported,
+    WatcherOffNeverStarted,
+    WatcherOffStoppedByHand(String), // when, as a person reads it
+    WatcherOffCrashed(String),       // when, as a person reads it
+    WatcherOff,
     DaemonModeNotSupported,
+
+    // === DOCTOR MESSAGES ===
+    DoctorChecking,
+    DoctorAllGood,
+    DoctorWarnings(usize), // how many
+    DoctorProblems(usize), // how many
+
     FailedToGetCurrentExecutable,
     FailedToCreateSigtermHandler,
     FailedToCreateSigintHandler,

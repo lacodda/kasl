@@ -47,6 +47,8 @@ const SEARCH_URL: &str = "rest/api/2/search";
 
 const ISSUE_URL: &str = "rest/api/2/issue";
 
+const MYSELF_URL: &str = "rest/api/2/myself";
+
 /// How long one Jira request may take before it is abandoned.
 ///
 /// The watcher drains toast buttons and polls on the same runtime; a request
@@ -609,6 +611,68 @@ impl Jira {
             }
             Err(_) => Ok(None),
         }
+    }
+
+    /// Whether the session or password stored on this machine still signs in.
+    ///
+    /// Never prompts: the cached session is tried first, then the stored
+    /// password - a session Jira has let lapse is renewed on the way, as any
+    /// command would. Asked of `GET myself`, which changes nothing.
+    pub async fn check_sign_in(&mut self) -> super::SignIn {
+        use super::SignIn;
+        let Ok(path) = crate::libs::data_storage::DataStorage::new().get_path(SESSION_ID_FILE) else {
+            return SignIn::NothingStored;
+        };
+        let path = path.to_string_lossy().to_string();
+
+        if let Ok(session_id) = Self::read_session_id(&path) {
+            match self.myself(&session_id).await {
+                Ok(Some(name)) => return SignIn::Accepted(Some(name).filter(|name| !name.is_empty())),
+                Ok(None) => {
+                    let _ = self.delete_session_id();
+                }
+                Err(error) => return SignIn::Unreachable(error),
+            }
+        }
+
+        let Some(password) = self.secret().try_get_cached() else {
+            return SignIn::NothingStored;
+        };
+        if self.set_credentials(&password).is_err() {
+            return SignIn::NothingStored;
+        }
+        match self.login().await {
+            Ok(session_id) => {
+                let _ = Self::write_session_id(&path, &session_id);
+                match self.myself(&session_id).await {
+                    Ok(Some(name)) => SignIn::Accepted(Some(name).filter(|name| !name.is_empty())),
+                    Ok(None) => SignIn::Refused,
+                    Err(error) => SignIn::Unreachable(error),
+                }
+            }
+            Err(error) => SignIn::from_login_error(&error),
+        }
+    }
+
+    /// The account a session belongs to, by its display name (empty when
+    /// Jira gives none); `None` when Jira does not honour the session.
+    async fn myself(&self, session_id: &str) -> std::result::Result<Option<String>, String> {
+        #[derive(Deserialize)]
+        struct Myself {
+            #[serde(rename = "displayName", default)]
+            display_name: Option<String>,
+        }
+        let url = format!("{}/{}", self.config.api_url.trim_end_matches('/'), MYSELF_URL);
+        let cookie = HeaderValue::from_str(session_id).map_err(|error| format!("invalid session cookie: {error}"))?;
+        let res = self.client.get(&url).header(COOKIE, cookie).send().await.map_err(|error| error.to_string())?;
+        if res.status() == StatusCode::UNAUTHORIZED || session_is_anonymous(res.headers()) {
+            return Ok(None);
+        }
+        if !res.status().is_success() {
+            return Err(format!("Jira answered {}", res.status()));
+        }
+        let myself: Myself = res.json().await.map_err(|error| format!("Jira answered, but not with an account: {error}"))?;
+        Ok(Some(myself.display_name.unwrap_or_default()))
     }
 
     /// A session for `mode`, or an error naming how to get one.

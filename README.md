@@ -120,6 +120,11 @@ Monthly work productivity: 95.4%
 - **A workday that records itself.** The daemon starts the day on sustained
   activity rather than the first stray keypress, and closes pauses when you
   come back, so the productivity figure means something.
+- **A watcher that does not die quietly.** A keeper starts the watcher again
+  when it crashes and writes down why; every command says so when nothing is
+  recording. `kasl doctor` checks the watcher, the database, the config, the
+  Jira and SiServer sign-ins and the team server - its token and whether the
+  clocks agree - and names the command to run for each line that needs one.
 - **Tasks you do not have to remember.** Today's GitLab commits and resolved
   Jira issues arrive as candidates, deduplicated against what you already
   logged; the issues and merge requests waiting on you in Jira and GitLab

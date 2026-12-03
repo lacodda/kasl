@@ -703,8 +703,40 @@ pub struct ServerStatus {
     pub agent: Option<String>,
     /// The first check that failed, in its words.
     pub problem: Option<String>,
+    /// How far this machine's clock is from the server's, positive when this
+    /// machine is ahead; `null` when the server was not reached or sent no date.
+    pub clock_skew_seconds: Option<i64>,
     /// `null` when not connected.
     pub pulse: Option<Pulse>,
+}
+
+/// One line of `kasl doctor`.
+#[derive(Debug, Clone, Serialize)]
+pub struct DoctorCheck {
+    /// The part of the checklist: `watcher`, `database`, `config`, `jira`,
+    /// `si`, `server`, `plugins`.
+    pub section: &'static str,
+    /// What was checked, as a stable word for scripts: `running`,
+    /// `autostart`, `crashes`, `integrity`, `sign_in`, `clock`, ...
+    pub check: &'static str,
+    /// `ok`, `info`, `warning` or `problem`.
+    pub state: &'static str,
+    pub message: String,
+    /// More than the line holds: a crash's last words, every problem in the config.
+    pub detail: Option<String>,
+    /// What to run, or what to change.
+    pub fix: Option<String>,
+}
+
+/// Whether this machine's kasl is in working order: `kasl doctor`.
+#[derive(Debug, Clone, Serialize)]
+pub struct Doctor {
+    pub version: String,
+    pub data_dir: String,
+    /// Lines that are a problem; the exit code is 1 when there is any.
+    pub problems: usize,
+    pub warnings: usize,
+    pub checks: Vec<DoctorCheck>,
 }
 
 /// One kind of data the server stores.

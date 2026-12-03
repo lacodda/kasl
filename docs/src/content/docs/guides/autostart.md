@@ -38,7 +38,9 @@ immediately with `launchctl`, so autostart takes effect without logging out.
 
 `RunAtLoad` is set; `KeepAlive` deliberately is not. Stopping the daemon by hand
 with `kasl watch --stop` stays stopped - launchd will not restart it behind your
-back, and will pick it up again at the next login.
+back, and will pick it up again at the next login. A watcher that crashes is
+started again by its own keeper (see [When the watcher crashes](/reference/watch/#when-the-watcher-crashes)),
+which is what `kasl watch` starts on every platform.
 
 ### Linux
 
@@ -59,10 +61,19 @@ The unit is a **user** unit tied to `default.target`, not a system service. The
 daemon watches one person's input and needs their session; it has no business
 running as root or before anyone logs in.
 
+The unit runs `kasl watch --foreground`, so systemd itself keeps the watcher:
+`Restart=on-failure` with `RestartSec=10` starts it again after a crash, and
+`StartLimitBurst=5` in `StartLimitIntervalSec=600` stops trying after five
+crashes in ten minutes. A unit written by kasl before 1.27 lacks the pacing;
+`kasl autostart enable` writes the current one.
+
 ## Checking that it actually worked
 
-`kasl autostart status` confirms the registration exists. To confirm the daemon
-is running after a reboot, ask kasl for the day:
+`kasl autostart status` confirms the registration exists. `kasl doctor` goes
+further: it reads the entry back, checks that the program it starts is still
+there and is this kasl, and says whether a watcher is running now and how it
+last crashed. To confirm the daemon recorded the morning after a reboot, ask
+kasl for the day:
 
 ```bash
 kasl report

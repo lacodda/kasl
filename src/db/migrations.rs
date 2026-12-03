@@ -892,6 +892,13 @@ pub fn get_db_version(conn: &Connection) -> Result<u32> {
 pub fn needs_migration(conn: &Connection) -> Result<bool> {
     let manager = MigrationManager::new();
     let current = manager.get_current_version(conn)?;
-    let latest = manager.migrations.last().map(|m| m.version).unwrap_or(0);
-    Ok(current < latest)
+    Ok(current < latest_version())
+}
+
+/// The schema version this build of kasl writes: its last migration.
+///
+/// A database above it was written by a newer kasl, and this one cannot be
+/// trusted to read it.
+pub fn latest_version() -> u32 {
+    MigrationManager::new().migrations.last().map(|m| m.version).unwrap_or(0)
 }

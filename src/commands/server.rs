@@ -20,7 +20,7 @@
 //! machine's days under a colleague's name. The server is asked who it thinks
 //! is connecting, and the answer is printed.
 
-use crate::api::kasl_server::{AGENT_TOKEN_PROMPT, AGENT_TOKEN_SECRET, KaslServer, UploadError, normalize_url};
+use crate::api::kasl_server::{AGENT_TOKEN_PROMPT, AGENT_TOKEN_SECRET, Health, KaslServer, UploadError, normalize_url};
 use crate::db::server_outbox::ServerOutbox;
 use crate::db::server_pulse::ServerPulse;
 use crate::db::workdays::Workdays;
@@ -234,6 +234,11 @@ async fn connect(args: ConnectArgs) -> Result<()> {
         // saying now rather than at the first upload.
         msg_warning!(Message::KaslServerDatabaseUnhealthy(health.database.clone()));
     }
+    if let Some(skew) = health.clock_skew_seconds.filter(|skew| pulse::clock_is_off(*skew)) {
+        // Before the token: a clock a minute ahead has every pulse refused,
+        // and the cause is on this machine, not on the server.
+        msg_warning!(Message::PulseClockSkew(skew));
+    }
 
     let secret = Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT);
     let token: String = Password::with_theme(&ColorfulTheme::default())
@@ -278,12 +283,14 @@ async fn status(json: bool) -> Result<()> {
 
     let check = check_connection(&server_config).await?;
     msg_info!(Message::KaslServerConfigured(server_config.url.clone()));
+    // The clock measured just now beats the one the last pulse recorded.
+    let clock_measured = check.clock_skew_seconds().is_some();
     report_connection(&server_config, check);
 
     // Last, and whatever the connection checks found: the pulse's record is
     // local, and a server that cannot be reached is exactly when "the last
     // one went 20 min ago" is worth reading.
-    report_pulse(server_config.pulse)
+    report_pulse(server_config.pulse, clock_measured)
 }
 
 /// The connection as `kasl server status --json` prints it and the MCP
@@ -301,6 +308,7 @@ pub(crate) async fn status_document() -> Result<json::ServerStatus> {
             user: None,
             agent: None,
             problem: None,
+            clock_skew_seconds: None,
             pulse: None,
         });
     };
@@ -312,7 +320,11 @@ pub(crate) async fn status_document() -> Result<json::ServerStatus> {
         url: Some(server_config.url.clone()),
         token: Some(check.token),
         reachable: check.health.as_ref().map(Result::is_ok),
-        server_version: check.health.as_ref().and_then(|health| health.as_ref().ok().cloned()),
+        server_version: check
+            .health
+            .as_ref()
+            .and_then(|health| health.as_ref().ok().map(|health| health.version.clone())),
+        clock_skew_seconds: check.clock_skew_seconds(),
         api_version: identity.map(|identity| identity.api_version.clone()),
         user: identity.map(|identity| identity.user_name.clone()),
         agent: identity.map(|identity| identity.agent_name.clone()),
@@ -325,16 +337,21 @@ pub(crate) async fn status_document() -> Result<json::ServerStatus> {
 ///
 /// Each check runs only when the one before it passed, so a later field is
 /// `None` when an earlier check stopped the walk - not asked, rather than failed.
-struct ConnectionCheck {
+pub(crate) struct ConnectionCheck {
     /// Whether the agent token is in the keyring.
-    token: bool,
-    /// The server's version from its health check, or why it did not answer.
-    health: Option<Result<String, String>>,
+    pub(crate) token: bool,
+    /// The server's health report, or why it did not answer.
+    pub(crate) health: Option<Result<Health, String>>,
     /// Whose token it is, or why the server refused it.
-    identity: Option<Result<crate::api::kasl_server::AgentIdentity, String>>,
+    pub(crate) identity: Option<Result<crate::api::kasl_server::AgentIdentity, String>>,
 }
 
 impl ConnectionCheck {
+    /// How far this machine's clock is from the server's, when the server answered with a date.
+    pub(crate) fn clock_skew_seconds(&self) -> Option<i64> {
+        self.health.as_ref()?.as_ref().ok()?.clock_skew_seconds
+    }
+
     /// The first check that failed, in the words `status` prints for it.
     fn problem(&self) -> Option<Message> {
         if !self.token {
@@ -351,7 +368,7 @@ impl ConnectionCheck {
 }
 
 /// Runs the connection checks, stopping at the first that fails.
-async fn check_connection(server_config: &KaslServerConfig) -> Result<ConnectionCheck> {
+pub(crate) async fn check_connection(server_config: &KaslServerConfig) -> Result<ConnectionCheck> {
     let secret = Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT);
     let Some(token) = secret.try_get_cached() else {
         return Ok(ConnectionCheck {
@@ -362,7 +379,7 @@ async fn check_connection(server_config: &KaslServerConfig) -> Result<Connection
     };
 
     let client = KaslServer::new(server_config)?;
-    let health = client.health().await.map(|health| health.version).map_err(|error| error.to_string());
+    let health = client.health().await.map_err(|error| format!("{error:#}"));
     if health.is_err() {
         return Ok(ConnectionCheck {
             token: true,
@@ -388,10 +405,15 @@ fn report_connection(server_config: &KaslServerConfig, check: ConnectionCheck) {
     }
 
     match check.health {
-        Some(Ok(version)) => msg_info!(Message::KaslServerReached {
-            url: server_config.url.clone(),
-            version,
-        }),
+        Some(Ok(health)) => {
+            msg_info!(Message::KaslServerReached {
+                url: server_config.url.clone(),
+                version: health.version,
+            });
+            if let Some(skew) = health.clock_skew_seconds.filter(|skew| pulse::clock_is_off(*skew)) {
+                msg_warning!(Message::PulseClockSkew(skew));
+            }
+        }
         Some(Err(error)) => {
             msg_warning!(Message::KaslServerUnreachable(error));
             return;
@@ -422,9 +444,16 @@ fn report_connection(server_config: &KaslServerConfig, check: ConnectionCheck) {
 }
 
 /// Prints how the pulse is going, from what the watcher last recorded.
-fn report_pulse(enabled: bool) -> Result<()> {
+///
+/// `clock_measured`: the clock was just measured against the server, so the
+/// one the last pulse recorded is not repeated beside it.
+fn report_pulse(enabled: bool, clock_measured: bool) -> Result<()> {
     let record = if enabled { ServerPulse::new()?.last()? } else { None };
-    for line in pulse::describe(enabled, record.as_ref(), Utc::now()) {
+    let lines = pulse::describe(enabled, record.as_ref(), Utc::now());
+    for line in lines
+        .into_iter()
+        .filter(|line| !(clock_measured && matches!(line.message, Message::PulseClockSkew(_))))
+    {
         if line.warning {
             msg_warning!(line.message);
         } else {
@@ -556,7 +585,7 @@ fn pulse_show(json: bool) -> Result<()> {
     if json {
         return output::print_json(&pulse_json(server.pulse)?);
     }
-    report_pulse(server.pulse)
+    report_pulse(server.pulse, false)
 }
 
 /// Prints what the connected server stores about this person.

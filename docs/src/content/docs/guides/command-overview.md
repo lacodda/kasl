@@ -18,6 +18,7 @@ kasl provides a comprehensive set of commands for work activity tracking, task m
 - **[`report`](/reference/report/)** - Generate and submit reports
 - **[`sum`](/reference/sum/)** - View monthly summaries
 - **[`status`](/reference/status/)** - One line for a shell prompt or a status bar: today's work, the watcher, the inbox
+- **[`doctor`](/reference/doctor/)** - Whether this machine's kasl is in working order - the watcher, the database, the config, the connections - and what to run where it is not
 - **[`standup`](/reference/standup/)** - The day or the week as markdown, for a standup or a daily note
 - **[`end`](/reference/end/)** - Close today's workday by hand
 

@@ -1,15 +1,24 @@
-//! Background process management for `kasl watch`: spawn detached,
-//! track by PID file, stop, and the daemon's own signal-handled entry
-//! point, which runs the monitor with its siblings - the Jira inbox poller,
-//! the toast mailbox and the kasl-server pulse.
+//! Background process management for `kasl watch`: spawn detached, track by
+//! PID file, stop, and the watcher itself - the monitor with its siblings,
+//! the Jira inbox poller, the toast mailbox and the kasl-server pulse.
+//!
+//! A watcher runs one of two ways, and both register the same way (the lock,
+//! the PID file, the start in the watcher's record) and run the same
+//! [`run_watcher`]:
+//!
+//! - **in the background** - `kasl watch` starts a keeper detached
+//!   ([`crate::libs::keeper`]), which runs the watcher as its child
+//!   ([`run_worker`]) and starts it again when it crashes;
+//! - **in the foreground** - `kasl watch --foreground` ([`run_foreground`]),
+//!   for debugging, and for a service manager that does the keeping itself
+//!   (the systemd unit `kasl autostart enable` writes on Linux).
 //!
 //! ```rust,no_run
-//! # async fn f() -> anyhow::Result<()> {
+//! # fn main() -> anyhow::Result<()> {
 //! use kasl::libs::daemon;
 //!
 //! daemon::spawn()?;                           // Start background monitoring
 //! daemon::stop()?;                            // Stop background monitoring
-//! daemon::run_with_signal_handling().await?;  // Run with signal handling
 //! # Ok(())
 //! # }
 //! ```
@@ -18,8 +27,11 @@ use crate::libs::config::Config;
 use crate::libs::data_storage::DataStorage;
 use crate::libs::messages::Message;
 use crate::libs::monitor::Monitor;
-use crate::{msg_bail_anyhow, msg_error, msg_error_anyhow, msg_info, msg_warning};
-use anyhow::Result;
+use crate::libs::watcher_record::{self, Crash};
+use crate::{msg_bail_anyhow, msg_error_anyhow, msg_info, msg_print, msg_warning};
+use anyhow::{Result, anyhow};
+use std::future::Future;
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 use tracing::{debug, info, instrument, warn};
@@ -67,153 +79,207 @@ fn recorded_pid() -> Option<String> {
     std::fs::read_to_string(path).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-/// The daemon entry point: runs the monitor and the Jira inbox poller,
-/// shutting both down on SIGTERM/SIGINT (Ctrl+C on Windows) and removing
-/// the PID file on the way out.
-#[instrument]
-pub async fn run_with_signal_handling() -> Result<()> {
-    info!("Starting daemon with signal handling");
+/// A watcher's registration: its PID in the PID file, its start in the
+/// watcher's record. Taken by whoever holds [`WatcherLock`]; the PID file is
+/// removed again when it is dropped.
+///
+/// Written by the lock's holder rather than only by whoever spawned it:
+/// when two starts race, the spawner's write may name the loser.
+#[derive(Debug)]
+pub struct Registration {
+    pid_path: PathBuf,
+}
 
-    // A second watcher leaves quietly: the one holding the lock is already
-    // doing this job, and the PID file is its to own - not touched here.
-    let Some(_lock) = WatcherLock::acquire()? else {
-        info!(
-            "Another watcher holds the lock (PID {}); exiting",
-            recorded_pid().unwrap_or_else(|| "?".to_string())
-        );
-        return Ok(());
-    };
-    // Written here, by the winner, rather than only by whoever spawned it:
-    // when two starts race, the spawner's write may name the loser.
-    let pid_path = DataStorage::new().get_path(PID_FILE)?;
-    std::fs::write(&pid_path, std::process::id().to_string())?;
+impl Registration {
+    /// Writes this process into the PID file and its start into the record;
+    /// a stop by hand, if there was one, is over.
+    pub fn take() -> Result<Self> {
+        let registration = Self {
+            pid_path: DataStorage::new().get_path(PID_FILE)?,
+        };
+        registration.renew()?;
+        if let Err(error) = watcher_record::started(watcher_record::now()) {
+            // The record explains an absence; failing to write it must not
+            // keep the watcher from recording the day.
+            warn!("The watcher's start could not be written down: {error:#}");
+        }
+        Ok(registration)
+    }
 
-    // Set up a channel to handle shutdown signals
-    // This allows coordinated shutdown between signal handlers and the monitor
-    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+    /// Writes the PID file again, so its time is now: when the watcher that
+    /// runs from here on started (see [`running_since`]).
+    pub fn renew(&self) -> Result<()> {
+        std::fs::write(&self.pid_path, std::process::id().to_string())?;
+        Ok(())
+    }
+}
 
-    // Spawn the signal handler in a separate task
-    // This ensures signal handling doesn't block the main monitoring loop
+impl Drop for Registration {
+    fn drop(&mut self) {
+        // Only a file that still names this process: a watcher started since
+        // owns the file now.
+        if recorded_pid().as_deref() == Some(std::process::id().to_string().as_str()) {
+            let _ = std::fs::remove_file(&self.pid_path);
+        }
+    }
+}
+
+/// Resolves when this process is asked to stop: SIGTERM or SIGINT on Unix,
+/// Ctrl+C or the console closing on Windows.
+///
+/// A signal that cannot be listened for is never a reason to stop: the
+/// future then waits for ever, and the watcher keeps recording.
+pub async fn shutdown_signal() {
     #[cfg(unix)]
     {
-        tokio::spawn(async move {
-            use tokio::signal::unix::{SignalKind, signal};
-
-            // Set up handlers for standard Unix termination signals
-            let mut sigterm = signal(SignalKind::terminate()).unwrap_or_else(|_| panic!("{}", Message::FailedToCreateSigtermHandler));
-            let mut sigint = signal(SignalKind::interrupt()).unwrap_or_else(|_| panic!("{}", Message::FailedToCreateSigintHandler));
-
-            // Wait for any termination signal
-            tokio::select! {
-                _ = sigterm.recv() => {
-                    msg_info!(Message::WatcherReceivedSigterm);
-                }
-                _ = sigint.recv() => {
-                    msg_info!(Message::WatcherReceivedSigint);
+        use tokio::signal::unix::{SignalKind, signal};
+        match (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) {
+            (Ok(mut sigterm), Ok(mut sigint)) => {
+                tokio::select! {
+                    _ = sigterm.recv() => info!("{}", Message::WatcherReceivedSigterm),
+                    _ = sigint.recv() => info!("{}", Message::WatcherReceivedSigint),
                 }
             }
-
-            // Signal the main loop to shut down gracefully
-            let _ = shutdown_tx.send(());
-        });
+            (Err(error), _) | (_, Err(error)) => {
+                warn!("Cannot listen for SIGTERM/SIGINT: {error}");
+                std::future::pending::<()>().await;
+            }
+        }
     }
 
     #[cfg(windows)]
     {
-        tokio::spawn(async move {
-            // Handle Windows console events
-            match tokio::signal::ctrl_c().await {
-                Ok(()) => {
-                    msg_info!(Message::WatcherReceivedCtrlC);
-                }
-                Err(e) => {
-                    msg_error!(Message::WatcherCtrlCListenFailed(e.to_string()));
-                }
+        match tokio::signal::ctrl_c().await {
+            Ok(()) => info!("{}", Message::WatcherReceivedCtrlC),
+            Err(error) => {
+                warn!("{}", Message::WatcherCtrlCListenFailed(error.to_string()));
+                std::future::pending::<()>().await;
             }
-
-            // Signal the main loop to shut down gracefully
-            let _ = shutdown_tx.send(());
-        });
+        }
     }
 
     #[cfg(not(any(unix, windows)))]
     {
-        // For other platforms, just run without signal handling
-        // This ensures the application still works on unsupported platforms
-        msg_warning!(Message::WatcherSignalHandlingNotSupported);
+        warn!("{}", Message::WatcherSignalHandlingNotSupported);
+        std::future::pending::<()>().await;
     }
+}
 
-    // Built here rather than inside its task, so the pulse can be handed the
-    // monitor's view of whether this is a pause before the loop starts.
-    let mut monitor = match new_monitor() {
-        Ok(monitor) => monitor,
-        Err(e) => {
-            // Reported and cleaned up the way a monitor failing inside its
-            // task is, so a bad config does not leave a PID file behind.
-            msg_error!(Message::MonitorError(e.to_string()));
-            let _ = std::fs::remove_file(&pid_path);
-            return Ok(());
+/// The watcher itself: the monitor and its siblings, until `stop` resolves
+/// or a part of it fails.
+///
+/// Every part runs for as long as the watcher does, so any of them ending is
+/// a failure - a panic in the inbox poller would otherwise leave a watcher
+/// that records the day and never syncs again, and nobody would know. The
+/// watcher then ends whole, with the part's own words, and whoever keeps it
+/// starts it again whole.
+pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
+    let mut monitor = new_monitor()?;
+    let mut pulse = tokio::spawn(crate::libs::pulse::run(monitor.pause_flag()));
+    let mut monitor_task = tokio::spawn(async move { monitor.run().await });
+    // Poll the inbox on its own cadence, independent of the monitor.
+    let mut inbox = tokio::spawn(crate::libs::inbox::run_poller());
+    // Toast buttons are answered on their own, much faster cadence: this is
+    // the task that makes the watcher the one that receives a click.
+    let mut mailbox = tokio::spawn(crate::libs::inbox::run_mailbox_watcher());
+
+    let outcome = tokio::select! {
+        result = &mut monitor_task => match result {
+            Ok(Ok(())) => {
+                msg_info!(Message::MonitorExitedNormally);
+                Ok(())
+            }
+            Ok(Err(error)) => Err(error.context("the monitor stopped")),
+            Err(error) => Err(part_ended("monitor", error)),
+        },
+        result = &mut inbox => Err(part_ended("inbox poller", result.err())),
+        result = &mut mailbox => Err(part_ended("toast mailbox", result.err())),
+        result = &mut pulse => Err(part_ended("pulse", result.err())),
+        _ = stop => {
+            msg_info!(Message::MonitorShuttingDown);
+            Ok(())
         }
     };
-    let pulse_handle = tokio::spawn(crate::libs::pulse::run(monitor.pause_flag()));
 
-    // Run the monitor in a separate task
-    // This allows concurrent execution with signal handling
-    let monitor_handle = tokio::spawn(async move {
-        match monitor.run().await {
-            Ok(()) => Ok(()),
-            Err(e) => Err(Message::MonitorError(e.to_string())),
+    monitor_task.abort();
+    inbox.abort();
+    mailbox.abort();
+    pulse.abort();
+    outcome
+}
+
+/// The error a part of the watcher ending is, with its panic's message when it panicked.
+fn part_ended(part: &str, error: impl Into<Option<tokio::task::JoinError>>) -> anyhow::Error {
+    match error.into() {
+        Some(error) if error.is_panic() => {
+            let payload = error.into_panic();
+            let message = payload
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&str>().copied())
+                .unwrap_or("no message");
+            anyhow!("the {part} panicked: {message}")
         }
-    });
+        Some(error) => anyhow!("the {part} ended: {error}"),
+        None => anyhow!("the {part} ended, and it is meant to run for as long as the watcher does"),
+    }
+}
 
-    // Poll Jira inbox in a sibling task (independent cadence from activity monitor)
-    let inbox_handle = tokio::spawn(async move {
-        crate::libs::inbox::run_poller().await;
+/// The watcher as the keeper's child: `kasl --daemon-work`.
+///
+/// It leaves when its keeper does: the keeper holds this process's stdin
+/// open and never writes to it, so the end of stdin is the keeper gone -
+/// stopped by `kasl watch --stop`, or killed. A failure ends it with an
+/// error on stderr and a failed exit, which the keeper reads as a crash.
+#[instrument]
+pub async fn run_worker() -> Result<()> {
+    let (keeper_gone, keeper_gone_rx) = tokio::sync::oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let mut sink = [0u8; 64];
+        let mut stdin = std::io::stdin();
+        while matches!(stdin.read(&mut sink), Ok(read) if read > 0) {}
+        let _ = keeper_gone.send(());
     });
-
-    // Toast buttons are answered on their own, much faster cadence: this is
-    // the task that makes the daemon the one that receives a click.
-    let mailbox_handle = tokio::spawn(async move {
-        crate::libs::inbox::run_mailbox_watcher().await;
-    });
-
-    // Wait for either the monitor to finish or a shutdown signal
-    // This provides coordinated shutdown between different components
-    tokio::select! {
-        result = monitor_handle => {
-            // Monitor task completed (either successfully or with error)
-            inbox_handle.abort();
-            mailbox_handle.abort();
-            pulse_handle.abort();
-            match result {
-                Ok(Ok(())) => msg_info!(Message::MonitorExitedNormally),
-                Ok(Err(e)) => msg_error!(Message::MonitorError(e.to_string())),
-                Err(e) => msg_error!(Message::MonitorTaskPanicked(e.to_string())),
-            }
+    let stop = async move {
+        tokio::select! {
+            _ = keeper_gone_rx => debug!("The keeper is gone; leaving"),
+            _ = shutdown_signal() => {}
         }
-        _ = shutdown_rx => {
-            // Received shutdown signal
-            inbox_handle.abort();
-            mailbox_handle.abort();
-            pulse_handle.abort();
-            msg_info!(Message::MonitorShuttingDown);
-            // The monitor will be dropped when this function exits
+    };
+    run_watcher(stop).await
+}
+
+/// The watcher in this terminal: `kasl watch --foreground`.
+///
+/// Registered like a background one, so `kasl status`, `kasl doctor` and
+/// `kasl watch --stop` see it. Nobody keeps it, so it writes its own crash
+/// down - for a service manager that starts it again, the record is where
+/// `kasl doctor` finds why.
+#[instrument]
+pub async fn run_foreground() -> Result<()> {
+    // A foreground watcher beside a background one would poll Jira and
+    // toast twice; the one already running is stopped first on purpose.
+    let Some(_lock) = WatcherLock::acquire()? else {
+        msg_bail_anyhow!(Message::WatcherAlreadyRunning);
+    };
+    let _registration = Registration::take()?;
+    msg_print!(Message::WatcherStartingForeground);
+
+    let outcome = run_watcher(shutdown_signal()).await;
+    if let Err(error) = &outcome {
+        let crash = Crash::new(watcher_record::now(), "ended with an error", &format!("error: {error:#}"), false);
+        if let Err(record_error) = watcher_record::crashed(crash) {
+            warn!("The crash could not be written down: {record_error:#}");
         }
     }
-
-    // Clean up PID file on exit
-    // This ensures the PID file doesn't become stale
-    if pid_path.exists() {
-        let _ = std::fs::remove_file(&pid_path);
-    }
-
-    Ok(())
+    outcome
 }
 
 /// Builds the monitor from the config, with defaults for missing sections.
 fn new_monitor() -> Result<Monitor> {
-    let config = Config::read()?;
-    Monitor::new(config.monitor.unwrap_or_default())
+    let config = Config::read().map_err(|error| error.context("cannot read the config"))?;
+    Monitor::new(config.monitor.unwrap_or_default()).map_err(|error| error.context("cannot start the monitor"))
 }
 
 /// Re-launches the current executable detached (`--daemon-run`), first
@@ -369,6 +435,14 @@ pub fn is_running() -> bool {
 
     // Check if process is actually running
     is_kasl_process(pid)
+}
+
+/// The PID of the running watcher; `None` when no watcher runs.
+pub fn running_pid() -> Option<u32> {
+    if !is_running() {
+        return None;
+    }
+    recorded_pid()?.parse().ok()
 }
 
 /// When the running watcher started, local time; `None` when no watcher runs.

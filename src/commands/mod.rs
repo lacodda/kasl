@@ -15,6 +15,7 @@
 pub mod autostart;
 pub mod config;
 pub mod demo;
+pub mod doctor;
 pub mod export;
 pub mod import;
 pub mod inbox;
@@ -93,6 +94,16 @@ enum Commands {
     /// and daily breakdowns for the current month.
     #[command(about = "Get summary")]
     Sum(sum::SumArgs),
+
+    /// Whether this machine's kasl is in working order
+    ///
+    /// Looks at the watcher (running, started at login, its last crash), the
+    /// database (opens, schema, integrity), the config, the connections
+    /// (Jira and SiServer still sign in, the team server answers, takes the
+    /// token and agrees on the time) and the plugins - and names what to run
+    /// for every line that needs it. Exit code 1 when anything is a problem.
+    #[command(about = "Check the watcher, the database, the config and the connections, and say what to fix")]
+    Doctor(doctor::DoctorArgs),
 
     /// One line for a shell prompt or a status bar
     ///
@@ -355,6 +366,31 @@ impl Cli {
         !matches!(self.command, Commands::Status(_) | Commands::ToastAction(_))
     }
 
+    /// Whether this run ends with a line about a watcher that is not running.
+    ///
+    /// Not where the watcher is the subject already: `watch` starts and stops
+    /// it, `status` and `doctor` say where it stands, `autostart` and
+    /// `self-update` start it themselves. Not where nobody reads the line -
+    /// the MCP server, a completion script, the courier behind a toast - and
+    /// not in a demo, whose days are invented and have no watcher at all.
+    pub fn may_tell_about_the_watcher(&self) -> bool {
+        if demo_lib::active() {
+            return false;
+        }
+        !matches!(
+            self.command,
+            Commands::Watch(_)
+                | Commands::Status(_)
+                | Commands::Doctor(_)
+                | Commands::Autostart(_)
+                | Commands::SelfUpdate
+                | Commands::Mcp
+                | Commands::Completions { .. }
+                | Commands::ToastAction(_)
+                | Commands::Demo(_)
+        )
+    }
+
     /// Executes the parsed command.
     ///
     /// # Examples
@@ -393,6 +429,7 @@ impl Cli {
             }
             Commands::Sum(args) => sum::cmd(args).await,
             Commands::Status(args) => status::cmd(args),
+            Commands::Doctor(args) => doctor::cmd(args).await,
             Commands::Standup(args) => standup::cmd(args),
             Commands::Report(args) => report::cmd(args).await,
             Commands::Export(args) => export::cmd(args).await,
@@ -448,6 +485,7 @@ impl Commands {
             Commands::Server(_) => Some("the demo's days are invented and go to no team server: run `kasl server` without `demo`"),
             Commands::SelfUpdate => Some("there is nothing of the demo's to update: run `kasl self-update` without `demo`"),
             Commands::ToastAction(_) => Some("the demo shows no toasts"),
+            Commands::Doctor(_) => Some("the doctor examines this machine's kasl, and the demo's days are invented: run `kasl doctor` without `demo`"),
             _ => None,
         }
     }

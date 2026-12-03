@@ -61,6 +61,36 @@ pub struct Health {
 
     /// Whether the server reached its database on this request.
     pub database: String,
+
+    /// How far this machine's clock is from the server's, in seconds,
+    /// positive when this machine is ahead - read off the answer's `Date`
+    /// header, so it needs no token and no pulse. `None` when the answer
+    /// carried no date.
+    #[serde(skip)]
+    pub clock_skew_seconds: Option<i64>,
+}
+
+/// How far this machine's clock is from the server's, in whole seconds,
+/// positive when this machine is ahead.
+///
+/// The server stamped its `Date` somewhere between `sent` and `received` by
+/// this machine's clock, so the middle of the two is compared with it. The
+/// header counts whole seconds and drops the fraction, so the server's
+/// moment is on average half a second past what it says. The answer is good
+/// to the round trip's half and a second - plenty for a check that cares
+/// about ten.
+pub fn clock_skew(sent: DateTime<Utc>, received: DateTime<Utc>, server_date: DateTime<Utc>) -> i64 {
+    let here = sent + (received - sent) / 2;
+    let there = server_date + chrono::Duration::milliseconds(500);
+    let millis = (here - there).num_milliseconds();
+    // Rounded half away from zero, so a clock a second and a half ahead is two.
+    (millis as f64 / 1000.0).round() as i64
+}
+
+/// The moment an HTTP `Date` header names (`Sun, 06 Nov 1994 08:49:37 GMT`).
+fn header_date(headers: &reqwest::header::HeaderMap) -> Option<DateTime<Utc>> {
+    let text = headers.get(reqwest::header::DATE)?.to_str().ok()?;
+    DateTime::parse_from_rfc2822(text).ok().map(|at| at.with_timezone(&Utc))
 }
 
 /// The identity behind a token, as `GET /api/v1/agent/whoami` reports it.
@@ -477,27 +507,36 @@ impl KaslServer {
     ///
     /// Unauthenticated: this is the call that tells a misspelled URL from a
     /// bad token, so it must not need the token to answer.
+    ///
+    /// The same request measures this machine's clock against the server's:
+    /// the server refuses a pulse stamped more than a minute ahead of its
+    /// own clock, and this is how to find that out before it does.
     pub async fn health(&self) -> Result<Health> {
         let url = format!("{}/health", self.base_url);
+        let sent = Utc::now();
         let response = self
             .client
             .get(&url)
             .send()
             .await
             .with_context(|| format!("cannot reach kasl-server at {}", self.base_url))?;
+        let received = Utc::now();
 
         let status = response.status();
         if !status.is_success() {
             bail!("{} answered {} instead of a health report", self.base_url, status);
         }
+        let server_date = header_date(response.headers());
 
         // A URL that points at something else entirely - a proxy, a parked
         // domain - answers 200 with a page. Insisting on the documented shape
         // keeps that from reading as a healthy server.
-        response
+        let mut health = response
             .json::<Health>()
             .await
-            .with_context(|| format!("{} answered, but not like a kasl-server", self.base_url))
+            .with_context(|| format!("{} answered, but not like a kasl-server", self.base_url))?;
+        health.clock_skew_seconds = server_date.map(|date| clock_skew(sent, received, date));
+        Ok(health)
     }
 
     /// Resolves the agent token to the person it reports for.
@@ -748,6 +787,42 @@ const BEGIN_CERTIFICATE: &[u8] = b"-----BEGIN CERTIFICATE-----";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn utc(text: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(text).unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn a_clock_in_step_with_the_server_is_no_seconds_off() {
+        // Sent and answered within the second the server's header names.
+        let skew = clock_skew(utc("2026-12-03T10:00:00.200Z"), utc("2026-12-03T10:00:00.800Z"), utc("2026-12-03T10:00:00Z"));
+        assert_eq!(skew, 0);
+    }
+
+    #[test]
+    fn a_clock_ahead_is_positive_and_one_behind_negative() {
+        let ahead = clock_skew(utc("2026-12-03T10:01:30.400Z"), utc("2026-12-03T10:01:30.600Z"), utc("2026-12-03T10:00:00Z"));
+        assert_eq!(ahead, 90);
+        let behind = clock_skew(utc("2026-12-03T09:59:40.400Z"), utc("2026-12-03T09:59:40.600Z"), utc("2026-12-03T10:00:00Z"));
+        assert_eq!(behind, -20);
+    }
+
+    #[test]
+    fn a_slow_answer_is_measured_from_its_middle() {
+        // Four seconds there and back: the server answered about two seconds in.
+        let skew = clock_skew(utc("2026-12-03T10:00:00Z"), utc("2026-12-03T10:00:04Z"), utc("2026-12-03T10:00:01Z"));
+        assert_eq!(skew, 1);
+    }
+
+    #[test]
+    fn the_date_header_is_read_as_http_writes_it() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(reqwest::header::DATE, "Thu, 03 Dec 2026 10:00:00 GMT".parse().unwrap());
+        assert_eq!(header_date(&headers), Some(utc("2026-12-03T10:00:00Z")));
+        headers.insert(reqwest::header::DATE, "yesterday".parse().unwrap());
+        assert_eq!(header_date(&headers), None);
+        assert_eq!(header_date(&reqwest::header::HeaderMap::new()), None);
+    }
 
     #[test]
     fn normalize_url_drops_a_trailing_slash() {

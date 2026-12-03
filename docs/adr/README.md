@@ -22,3 +22,4 @@ Technical decisions that shape kasl, in the order they were made. Format: Contex
 | [0016](0016-the-demo-is-a-data-directory.md) | The demo is a data directory of its own, entered by a word | accepted |
 | [0017](0017-anon-masks-where-records-are-printed.md) | `--anon` masks where records are printed, with stand-ins that hold still | accepted |
 | [0018](0018-imported-days-are-days-of-their-own.md) | Imported days are days of their own, judged by the watcher's rule | accepted |
+| [0019](0019-the-watcher-keeps-itself.md) | The watcher keeps itself, writes its crashes to a file, and `doctor` reads them | accepted |

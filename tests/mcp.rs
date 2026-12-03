@@ -229,7 +229,18 @@ fn a_session_lists_the_tools_and_stdout_carries_nothing_but_answers() {
         .collect();
     assert_eq!(
         names,
-        ["day", "pauses", "week", "month", "tasks", "inbox", "issue", "server_status", "server_queue"]
+        [
+            "day",
+            "pauses",
+            "week",
+            "month",
+            "tasks",
+            "inbox",
+            "issue",
+            "server_status",
+            "server_queue",
+            "doctor"
+        ]
     );
 
     // A first database is made on the first read; the migrations' notices

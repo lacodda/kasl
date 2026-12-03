@@ -6,6 +6,20 @@ sidebar:
 
 Common problems and how to check what is actually happening, rather than guessing.
 
+## Ask the doctor first
+
+```bash
+kasl doctor
+```
+
+[`kasl doctor`](/reference/doctor/) looks at everything at once - whether a
+watcher is running and why not, whether something starts it at login and
+that program still exists, its last crash in its own words, the database's
+integrity, the config, whether Jira and SiServer still take the stored
+password, and the team server's token and clock - and names the command to
+run for every line that needs one. Most of what follows is what to do once it
+has pointed at something.
+
 ## Enable debug logging first
 
 kasl has no log file. Diagnostic output goes through `tracing` to stderr, and is silent unless `RUST_LOG` or `KASL_DEBUG` is set:
@@ -26,9 +40,19 @@ Everything lives under one data directory:
 | macOS | `~/Library/Application Support/lacodda/kasl` |
 | Linux | `~/.local/share/lacodda/kasl` |
 
-Inside it: `kasl.db` (SQLite database), `config.json` (settings and API credentials), and session cookie files (`.jira_session_id`, `.si_session_id`) written after a successful login. The GitLab plugin authenticates with a personal access token on every request, so it has no session file.
+Inside it: `kasl.db` (SQLite database), `config.json` (settings and API credentials), `kasl-watch.json` (when the watcher started and stopped, and its crashes), and session cookie files (`.jira_session_id`, `.si_session_id`) written after a successful login. The GitLab plugin authenticates with a personal access token on every request, so it has no session file.
 
 ## Activity monitoring
+
+### The watcher keeps stopping
+
+The background watcher is started again by its keeper when it crashes, and
+each crash is written down with the watcher's last words in `kasl-watch.json`
+in the data directory. `kasl doctor` shows the last one. After five crashes
+in ten minutes the keeper stops trying - the cause is usually the same each
+time, a config that does not read or a database that does not open - and
+every command says the watcher stopped after a crash until `kasl watch`
+starts it again. See [When the watcher crashes](/reference/watch/#when-the-watcher-crashes).
 
 ### `kasl watch` does not detect a workday
 
