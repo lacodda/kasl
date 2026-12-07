@@ -38,8 +38,13 @@ jobs:
       # rotted to 160 failures; keeping them in CI is what stops that recurring.
       - name: Doctests
         run: cargo test --doc
+      # Clippy checks the debug build only. Code under cfg(debug_assertions)
+      # is not in this one, so an import only that code needs warns here and
+      # nowhere else (1.27.0 shipped with one). Warnings fail this build.
       - name: Build
         run: cargo build --release
+        env:
+          RUSTFLAGS: -D warnings
 
   # rust-version is a promise to anyone running `cargo install`. Without a job
   # that actually builds on it, the number silently rots the first time a new
