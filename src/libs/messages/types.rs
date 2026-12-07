@@ -8,8 +8,8 @@
 //! use kasl::libs::messages::types::Message;
 //! use kasl::{msg_info, msg_error, msg_success};
 //!
-//! msg_success!(Message::TaskCreated);
-//! msg_error!(Message::ConfigSaveError);
+//! msg_success!(Message::TaskUpdated);
+//! msg_error!(Message::TaskUpdateFailed);
 //! msg_info!(Message::MonitorStarted {
 //!     pause_threshold: 60,
 //!     poll_interval: 500,
@@ -32,7 +32,6 @@ pub enum Message {
     AutostartCheckingAlternative,
 
     // === TASK MESSAGES ===
-    TaskCreated,
     TaskUpdated,
     TaskNotFound,
     TaskUpdateFailed,
@@ -88,8 +87,6 @@ pub enum Message {
     ConfigSaved,
     ConfigDeleted(String),         // the file's path
     ConfigNothingToDelete(String), // the path where no file is
-    ConfigParseError,
-    ConfigSaveError,
     ConfigModuleJira,
     ConfigModuleSiServer,
     ConfigModuleMonitor,
@@ -221,7 +218,6 @@ pub enum Message {
     TagsAddedToTask(String),
 
     // === SHORT INTERVALS MESSAGES ===
-    ShortIntervalsDetected(usize, String), // count, total duration
     PromptMinWorkInterval,
 
     // === TIME ADJUSTMENT MESSAGES ===
@@ -238,8 +234,6 @@ pub enum Message {
     },
     MonitorExitedNormally,
     MonitorShuttingDown,
-    MonitorError(String),
-    MonitorTaskPanicked(String),
     PauseStarted,
     PauseEnded,
 
@@ -271,8 +265,6 @@ pub enum Message {
     DoctorProblems(usize), // how many
 
     FailedToGetCurrentExecutable,
-    FailedToCreateSigtermHandler,
-    FailedToCreateSigintHandler,
 
     // === UPDATE MESSAGES ===
     UpdateAvailable {
@@ -445,7 +437,6 @@ pub enum Message {
     NoIdSet,
 
     // === FILE SYSTEM MESSAGES ===
-    FileNotFound,
     InvalidPidFileContent,
 
     // === SYSTEM/PATH MESSAGES ===
@@ -533,10 +524,7 @@ pub enum Message {
     PromptAddIgnoreName,
 
     // === GENERAL MESSAGES ===
-    OperationCompleted,
     OperationCancelled,
-    InvalidInput,
-    PermissionDenied,
     DeprecatedCommand(&'static str, &'static str), // old name, new name
 
     // === ERROR LOGGING ===

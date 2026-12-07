@@ -7,7 +7,7 @@
 //! ```rust
 //! use kasl::libs::messages::types::Message;
 //!
-//! let message = Message::TaskCreated;
+//! let message = Message::TaskUpdated;
 //! println!("{}", message);
 //!
 //! let parameterized = Message::MonitorStarted {
@@ -30,8 +30,8 @@ impl Display for Message {
     /// use kasl::libs::messages::Message;
     ///
     /// // Automatic formatting through Display trait
-    /// let message = Message::TaskCreated;
-    /// println!("{}", message); // "Task created successfully"
+    /// let message = Message::TaskUpdated;
+    /// println!("{}", message); // "Task updated successfully"
     ///
     /// // With parameters
     /// let date_message = Message::WorkdayStarting("2025-01-15".to_string());
@@ -51,7 +51,6 @@ impl Display for Message {
             Message::AutostartCheckingAlternative => "Checking alternative autostart method...".to_string(),
 
             // === TASK MESSAGES ===
-            Message::TaskCreated => "Task created successfully".to_string(),
             Message::TaskUpdated => "Task updated successfully".to_string(),
             Message::TaskNotFound => "Task not found".to_string(),
             Message::TaskUpdateFailed => "Failed to update task".to_string(),
@@ -118,8 +117,6 @@ impl Display for Message {
             Message::ConfigSaved => "Configuration saved successfully".to_string(),
             Message::ConfigDeleted(path) => format!("Deleted {path}; every setting is back to its default"),
             Message::ConfigNothingToDelete(path) => format!("There is no config file at {path}; nothing to delete"),
-            Message::ConfigParseError => "Failed to parse configuration".to_string(),
-            Message::ConfigSaveError => "Failed to save configuration".to_string(),
             Message::ConfigModuleJira => "Jira settings".to_string(),
             Message::ConfigModuleSiServer => "SiServer settings".to_string(),
             Message::ConfigModuleMonitor => "Monitor settings".to_string(),
@@ -247,7 +244,6 @@ impl Display for Message {
             Message::TagsAddedToTask(tags) => format!("Tags added: {}", tags),
 
             // === SHORT INTERVALS MESSAGES ===
-            Message::ShortIntervalsDetected(count, duration) => format!("Found {} short work intervals (total: {})", count, duration),
             Message::PromptMinWorkInterval => "Minimum work interval (minutes)".to_string(),
 
             // === TIME ADJUSTMENT MESSAGES ===
@@ -269,8 +265,6 @@ impl Display for Message {
             }
             Message::MonitorExitedNormally => "Monitor exited normally".to_string(),
             Message::MonitorShuttingDown => "Shutting down monitor...".to_string(),
-            Message::MonitorError(error) => format!("Monitor error: {}", error),
-            Message::MonitorTaskPanicked(error) => format!("Monitor task panicked: {}", error),
             Message::PauseStarted => "Pause Start".to_string(),
             Message::PauseEnded => "Pause End".to_string(),
 
@@ -317,8 +311,6 @@ impl Display for Message {
             }
             Message::DaemonModeNotSupported => "Daemon mode is not supported on this platform.".to_string(),
             Message::FailedToGetCurrentExecutable => "Failed to get the path of the current executable".to_string(),
-            Message::FailedToCreateSigtermHandler => "Failed to create SIGTERM handler".to_string(),
-            Message::FailedToCreateSigintHandler => "Failed to create SIGINT handler".to_string(),
 
             // === UPDATE MESSAGES ===
             Message::UpdateAvailable { app_name, latest, command } => {
@@ -529,7 +521,6 @@ The day is unchanged here and stays queued - `kasl server flush` sends it when t
             Message::NoIdSet => "No ID set".to_string(),
 
             // === FILE SYSTEM MESSAGES ===
-            Message::FileNotFound => "File not found".to_string(),
             Message::InvalidPidFileContent => "Invalid PID file content".to_string(),
 
             // === SYSTEM/PATH MESSAGES ===
@@ -626,10 +617,7 @@ The day is unchanged here and stays queued - `kasl server flush` sends it when t
             Message::PromptAddIgnoreName => "Add ignore name (empty to finish)".to_string(),
 
             // === GENERAL MESSAGES ===
-            Message::OperationCompleted => "Operation completed successfully".to_string(),
             Message::OperationCancelled => "Operation cancelled".to_string(),
-            Message::InvalidInput => "Invalid input provided".to_string(),
-            Message::PermissionDenied => "Permission denied".to_string(),
             Message::DeprecatedCommand(old, new) => {
                 format!("`kasl {}` is now `kasl {}`. The old name still works but will be removed in 2.0.", old, new)
             }

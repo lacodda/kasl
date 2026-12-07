@@ -10,9 +10,9 @@
 //! use kasl::{msg_info, msg_error, msg_success, msg_warning};
 //! use kasl::libs::messages::types::Message;
 //!
-//! msg_info!(Message::TaskCreated);
+//! msg_info!(Message::TaskUpdated);
 //! msg_success!(Message::DailyReportSent("2025-01-15".to_string()));
-//! msg_error!(Message::ConfigSaveError);
+//! msg_error!(Message::TaskUpdateFailed);
 //!
 //! let count = 5;
 //! msg_info!(format!("Processing {} items", count));
@@ -78,7 +78,7 @@ macro_rules! msg_print {
 /// use kasl::msg_success;
 /// use kasl::libs::messages::types::Message;
 ///
-/// msg_success!(Message::TaskCreated);
+/// msg_success!(Message::TaskUpdated);
 /// ```
 ///
 /// ```rust
@@ -119,7 +119,7 @@ macro_rules! msg_success {
 /// use kasl::msg_error;
 /// use kasl::libs::messages::types::Message;
 ///
-/// msg_error!(Message::ConfigParseError, true);
+/// msg_error!(Message::TaskUpdateFailed, true);
 /// ```
 #[macro_export]
 macro_rules! msg_error {
@@ -243,7 +243,7 @@ macro_rules! msg_debug {
 /// # fn config_is_invalid() -> bool { false }
 /// fn validate_config() -> Result<()> {
 ///     if config_is_invalid() {
-///         return Err(msg_error_anyhow!(Message::ConfigParseError));
+///         return Err(msg_error_anyhow!(Message::ConfigProblemCount(1)));
 ///     }
 ///     Ok(())
 /// }
@@ -275,7 +275,7 @@ macro_rules! msg_error_anyhow {
 /// fn process_task(task_id: Option<i32>) -> Result<()> {
 ///     let id = match task_id {
 ///         Some(id) => id,
-///         None => msg_bail_anyhow!(Message::InvalidInput),
+///         None => msg_bail_anyhow!(Message::NoTaskIdsProvided),
 ///     };
 ///     let _ = id;
 ///     Ok(())
@@ -289,7 +289,7 @@ macro_rules! msg_error_anyhow {
 /// # fn user_has_permission() -> bool { true }
 /// fn secure_operation() -> Result<()> {
 ///     if !user_has_permission() {
-///         msg_bail_anyhow!(Message::PermissionDenied);
+///         msg_bail_anyhow!(Message::AutostartRequiresAdmin);
 ///     }
 ///     Ok(())
 /// }
@@ -302,7 +302,7 @@ macro_rules! msg_error_anyhow {
 /// # fn resource_exists(_path: &str) -> bool { true }
 /// fn access_resource(path: &str) -> Result<()> {
 ///     if !resource_exists(path) {
-///         msg_bail_anyhow!(Message::FileNotFound);
+///         msg_bail_anyhow!(Message::ConfigNothingToDelete(path.to_string()));
 ///     }
 ///     Ok(())
 /// }
