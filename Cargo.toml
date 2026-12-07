@@ -110,7 +110,12 @@ process-wrap = { version = "11.0.0", default-features = false, features = ["std"
 
 # Build-time dependencies
 [build-dependencies]
-toml = "1.2.3"    # TOML parsing for build script
+toml = "1.2.3" # TOML parsing for build script
+
+# build.rs embeds the icon under cfg(windows), which a build script reads off
+# the host; cargo matches build-dependency targets against the host too, so
+# winres is fetched exactly where it is used.
+[target.'cfg(windows)'.build-dependencies]
 winres = "0.1.12" # Windows resource embedding
 
 # Platform-specific dependencies for Unix systems
