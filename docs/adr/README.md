@@ -23,3 +23,4 @@ Technical decisions that shape kasl, in the order they were made. Format: Contex
 | [0017](0017-anon-masks-where-records-are-printed.md) | `--anon` masks where records are printed, with stand-ins that hold still | accepted |
 | [0018](0018-imported-days-are-days-of-their-own.md) | Imported days are days of their own, judged by the watcher's rule | accepted |
 | [0019](0019-the-watcher-keeps-itself.md) | The watcher keeps itself, writes its crashes to a file, and `doctor` reads them | accepted |
+| [0020](0020-a-message-says-its-words-where-it-is-declared.md) | A message says its words where it is declared | accepted |

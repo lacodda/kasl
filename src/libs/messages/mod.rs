@@ -17,7 +17,6 @@
 //! });
 //! ```
 
-pub mod display;
 pub mod macros;
 pub mod types;
 #[cfg(test)]
