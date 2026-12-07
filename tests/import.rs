@@ -6,7 +6,7 @@
 //! holds are left as they are, so a second run adds nothing; `--dry-run`
 //! writes nothing; and a team's report is refused until a person is named.
 
-use chrono::{Duration, Local, NaiveDate};
+use chrono::{Datelike, Duration, Local, NaiveDate};
 use serde_json::Value;
 use serial_test::serial;
 use std::path::{Path, PathBuf};
@@ -184,7 +184,10 @@ fn a_dry_run_shows_the_days_and_writes_nothing() {
 #[serial]
 fn a_clockify_team_report_is_imported_for_the_person_named() {
     let dir = sandbox();
-    let date = days_ago(5);
+    // A day after the 12th, so the date cannot be read day-first as well:
+    // five days ago on 7 December was 12/02/2026, a date of either order, and
+    // kasl rightly asked for --date-order instead of importing.
+    let date = (5..40).map(days_ago).find(|day| day.day() > 12).unwrap();
     let us = date.format("%m/%d/%Y").to_string();
     let header = "Project,Client,Description,Task,User,Group,Email,Tags,Billable,Start Date,Start Time,End Date,End Time,Duration (h),Duration (decimal),Billable Rate (USD),Billable Amount (USD)";
     let row = |user: &str, email: &str, description: &str, from: &str, to: &str| {
