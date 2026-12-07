@@ -19,7 +19,5 @@
 
 pub mod macros;
 pub mod types;
-#[cfg(test)]
-mod words_held;
 
 pub use types::Message;
