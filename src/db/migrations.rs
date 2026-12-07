@@ -19,7 +19,7 @@
 
 use crate::libs::messages::Message;
 use crate::libs::output::{self, Kind};
-use crate::{msg_debug, msg_error, msg_info, msg_success};
+use crate::{msg_debug, msg_error};
 use anyhow::Result;
 use rusqlite::{Connection, Transaction, params};
 
@@ -805,6 +805,9 @@ impl MigrationManager {
     /// ```
     #[cfg(debug_assertions)]
     pub fn rollback_to(&self, conn: &mut Connection, target_version: u32) -> Result<()> {
+        // Imported here: a release build has no rollback, and would warn.
+        use crate::{msg_info, msg_success};
+
         let current_version = self.get_current_version(conn)?;
 
         if target_version >= current_version {
