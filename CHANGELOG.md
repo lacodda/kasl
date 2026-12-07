@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.27.1] - 2026-12-07
+
+### Build
+- Depend on winres only on Windows hosts
+
+### CI
+- Fail the release build on a compiler warning
+
+### Refactoring
+- Drop the variants and helpers nothing uses
+- Keep each message's words on its variant
+- One body behind the msg_* macros
+- Import the rollback's macros where only a debug build has it
+
+### Testing
+- Hold every message's words before they move
+- Drop the copy that held the words through the move
+- Give the Clockify team report a date of one order
+
 ## [1.27.0] - 2026-12-03
 
 ### Features
