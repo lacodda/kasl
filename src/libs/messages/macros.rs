@@ -39,6 +39,29 @@ pub fn is_debug_mode() -> bool {
     *DEBUG_MODE.get_or_init(|| std::env::var("KASL_DEBUG").is_ok() || std::env::var("RUST_LOG").is_ok())
 }
 
+/// The body every printing macro shares: in debug mode the line goes to
+/// `tracing` at `$level`, beside the debug log; otherwise
+/// [`crate::libs::output::emit`] prints it as `$kind`. `true` pads it with
+/// blank lines. Called only by the `msg_*` macros below.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __msg_emit {
+    ($level:ident, $kind:ident, $msg:expr, false) => {
+        if $crate::libs::messages::macros::is_debug_mode() {
+            tracing::$level!("{}{}", $crate::libs::output::style().prefix($crate::libs::output::Kind::$kind), $msg);
+        } else {
+            $crate::libs::output::emit($crate::libs::output::Kind::$kind, &$msg, false);
+        }
+    };
+    ($level:ident, $kind:ident, $msg:expr, true) => {
+        if $crate::libs::messages::macros::is_debug_mode() {
+            tracing::$level!("\n{}{}\n", $crate::libs::output::style().prefix($crate::libs::output::Kind::$kind), $msg);
+        } else {
+            $crate::libs::output::emit($crate::libs::output::Kind::$kind, &$msg, true);
+        }
+    };
+}
+
 /// Prints the message with no prefix.
 ///
 /// ```rust
@@ -57,18 +80,10 @@ pub fn is_debug_mode() -> bool {
 #[macro_export]
 macro_rules! msg_print {
     ($msg:expr) => {
-        if $crate::libs::messages::macros::is_debug_mode() {
-            tracing::info!("{}{}", $crate::libs::output::style().prefix($crate::libs::output::Kind::Print), $msg);
-        } else {
-            $crate::libs::output::emit($crate::libs::output::Kind::Print, &$msg, false);
-        }
+        $crate::__msg_emit!(info, Print, $msg, false)
     };
     ($msg:expr, true) => {
-        if $crate::libs::messages::macros::is_debug_mode() {
-            tracing::info!("\n{}{}\n", $crate::libs::output::style().prefix($crate::libs::output::Kind::Print), $msg);
-        } else {
-            $crate::libs::output::emit($crate::libs::output::Kind::Print, &$msg, true);
-        }
+        $crate::__msg_emit!(info, Print, $msg, true)
     };
 }
 
@@ -90,18 +105,10 @@ macro_rules! msg_print {
 #[macro_export]
 macro_rules! msg_success {
     ($msg:expr) => {
-        if $crate::libs::messages::macros::is_debug_mode() {
-            tracing::info!("{}{}", $crate::libs::output::style().prefix($crate::libs::output::Kind::Success), $msg);
-        } else {
-            $crate::libs::output::emit($crate::libs::output::Kind::Success, &$msg, false);
-        }
+        $crate::__msg_emit!(info, Success, $msg, false)
     };
     ($msg:expr, true) => {
-        if $crate::libs::messages::macros::is_debug_mode() {
-            tracing::info!("\n{}{}\n", $crate::libs::output::style().prefix($crate::libs::output::Kind::Success), $msg);
-        } else {
-            $crate::libs::output::emit($crate::libs::output::Kind::Success, &$msg, true);
-        }
+        $crate::__msg_emit!(info, Success, $msg, true)
     };
 }
 
@@ -124,18 +131,10 @@ macro_rules! msg_success {
 #[macro_export]
 macro_rules! msg_error {
     ($msg:expr) => {
-        if $crate::libs::messages::macros::is_debug_mode() {
-            tracing::error!("{}{}", $crate::libs::output::style().prefix($crate::libs::output::Kind::Error), $msg);
-        } else {
-            $crate::libs::output::emit($crate::libs::output::Kind::Error, &$msg, false);
-        }
+        $crate::__msg_emit!(error, Error, $msg, false)
     };
     ($msg:expr, true) => {
-        if $crate::libs::messages::macros::is_debug_mode() {
-            tracing::error!("\n{}{}\n", $crate::libs::output::style().prefix($crate::libs::output::Kind::Error), $msg);
-        } else {
-            $crate::libs::output::emit($crate::libs::output::Kind::Error, &$msg, true);
-        }
+        $crate::__msg_emit!(error, Error, $msg, true)
     };
 }
 
@@ -157,18 +156,10 @@ macro_rules! msg_error {
 #[macro_export]
 macro_rules! msg_warning {
     ($msg:expr) => {
-        if $crate::libs::messages::macros::is_debug_mode() {
-            tracing::warn!("{}{}", $crate::libs::output::style().prefix($crate::libs::output::Kind::Warning), $msg);
-        } else {
-            $crate::libs::output::emit($crate::libs::output::Kind::Warning, &$msg, false);
-        }
+        $crate::__msg_emit!(warn, Warning, $msg, false)
     };
     ($msg:expr, true) => {
-        if $crate::libs::messages::macros::is_debug_mode() {
-            tracing::warn!("\n{}{}\n", $crate::libs::output::style().prefix($crate::libs::output::Kind::Warning), $msg);
-        } else {
-            $crate::libs::output::emit($crate::libs::output::Kind::Warning, &$msg, true);
-        }
+        $crate::__msg_emit!(warn, Warning, $msg, true)
     };
 }
 
@@ -190,18 +181,10 @@ macro_rules! msg_warning {
 #[macro_export]
 macro_rules! msg_info {
     ($msg:expr) => {
-        if $crate::libs::messages::macros::is_debug_mode() {
-            tracing::info!("{}{}", $crate::libs::output::style().prefix($crate::libs::output::Kind::Info), $msg);
-        } else {
-            $crate::libs::output::emit($crate::libs::output::Kind::Info, &$msg, false);
-        }
+        $crate::__msg_emit!(info, Info, $msg, false)
     };
     ($msg:expr, true) => {
-        if $crate::libs::messages::macros::is_debug_mode() {
-            tracing::info!("\n{}{}\n", $crate::libs::output::style().prefix($crate::libs::output::Kind::Info), $msg);
-        } else {
-            $crate::libs::output::emit($crate::libs::output::Kind::Info, &$msg, true);
-        }
+        $crate::__msg_emit!(info, Info, $msg, true)
     };
 }
 
