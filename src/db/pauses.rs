@@ -57,8 +57,7 @@ const SELECT_OPEN_PAUSE_SINCE: &str = "SELECT start FROM pauses WHERE end IS NUL
 /// last (see [`Pauses::get_daily_pauses`]), and duration filtering is
 /// performed in Rust after merging consecutive pauses, so no threshold is
 /// applied here.
-const SELECT_DAILY_PAUSES: &str =
-    "SELECT id, start, end, duration, protected, seen FROM pauses WHERE date(start) = date(?1) ORDER BY start ASC, id ASC";
+const SELECT_DAILY_PAUSES: &str = "SELECT id, start, end, duration, protected, seen FROM pauses WHERE date(start) = date(?1) ORDER BY start ASC, id ASC";
 
 /// Every open pause, oldest first, with the last moment it was seen.
 const SELECT_OPEN_PAUSES: &str = "SELECT id, start, seen FROM pauses WHERE end IS NULL ORDER BY start ASC, id ASC";
@@ -561,7 +560,9 @@ pub fn filter_pauses_to_workday(pauses: Vec<Pause>, workday: &Workday) -> Vec<Pa
 /// brought to the version that notes `seen` reads every open pause as never seen.
 pub fn left_open_in(conn: &Connection, live_since: Option<NaiveDateTime>) -> Result<Vec<LeftOpen>> {
     let has_seen: bool = conn
-        .query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('pauses') WHERE name = 'seen')", [], |row| row.get(0))
+        .query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('pauses') WHERE name = 'seen')", [], |row| {
+            row.get(0)
+        })
         .context("cannot read the pauses table")?;
     let sql = if has_seen {
         SELECT_OPEN_PAUSES
@@ -571,11 +572,7 @@ pub fn left_open_in(conn: &Connection, live_since: Option<NaiveDateTime>) -> Res
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt
         .query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, NaiveDateTime>(1)?,
-                row.get::<_, Option<NaiveDateTime>>(2)?,
-            ))
+            Ok((row.get::<_, i64>(0)?, row.get::<_, NaiveDateTime>(1)?, row.get::<_, Option<NaiveDateTime>>(2)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()
         .context("cannot read the open pauses")?;

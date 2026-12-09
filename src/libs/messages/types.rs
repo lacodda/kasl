@@ -1064,7 +1064,11 @@ The watcher keeps trying; `kasl server status` shows how it goes."
 /// Every summary that names how many of each kind leaves out the kinds there
 /// were none of, so this is where that rule lives.
 fn counted(counts: &[(u64, &str)]) -> Vec<String> {
-    counts.iter().filter(|(count, _)| *count > 0).map(|(count, what)| format!("{count} {what}")).collect()
+    counts
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| format!("{count} {what}"))
+        .collect()
 }
 
 /// `2 incomplete, 1 jira, 3 gitlab` - only the sources that found something.

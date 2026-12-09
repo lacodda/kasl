@@ -57,11 +57,8 @@ fn a_pause_stamped_in_the_watchers_first_second_is_its_own() {
 /// Writes the last moment a watcher was seen in the newest open pause.
 fn seen_at(pauses: &Pauses, at: chrono::NaiveDateTime) {
     let conn = pauses.conn.lock();
-    conn.execute(
-        "UPDATE pauses SET seen = ?1 WHERE end IS NULL",
-        [at.format("%Y-%m-%d %H:%M:%S").to_string()],
-    )
-    .unwrap();
+    conn.execute("UPDATE pauses SET seen = ?1 WHERE end IS NULL", [at.format("%Y-%m-%d %H:%M:%S").to_string()])
+        .unwrap();
 }
 
 #[test]
@@ -124,7 +121,9 @@ fn pauses_left_open_close_where_they_were_last_seen_and_the_running_watchers_sta
 
     let closed: Vec<(String, Option<String>, i64)> = {
         let conn = pauses.conn.lock();
-        let mut statement = conn.prepare("SELECT start, end, duration FROM pauses WHERE end IS NOT NULL ORDER BY start").unwrap();
+        let mut statement = conn
+            .prepare("SELECT start, end, duration FROM pauses WHERE end IS NOT NULL ORDER BY start")
+            .unwrap();
         statement
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
             .unwrap()

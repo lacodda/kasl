@@ -688,7 +688,11 @@ fn space_check(size: u64, free: u64) -> Check {
         .fix("kasl doctor --fix")
         .repair(Repair::Vacuum);
     }
-    Check::ok(DATABASE, "space", format!("{} of free space inside it - not worth a VACUUM", size_in_words(free)))
+    Check::ok(
+        DATABASE,
+        "space",
+        format!("{} of free space inside it - not worth a VACUUM", size_in_words(free)),
+    )
 }
 
 /// Pauses a watcher that stopped mid-pause left open; nothing when there are none.
@@ -882,7 +886,9 @@ fn sign_in_line(section: &'static str, service: &str, fix: &str, outcome: SignIn
         SignIn::NothingStored => Check::problem(section, "sign_in", format!("Not signed in to {service}: no session and no password stored"))
             .fix(fix)
             .repair(repair),
-        SignIn::Refused => Check::problem(section, "sign_in", format!("{service} refused the stored password")).fix(fix).repair(repair),
+        SignIn::Refused => Check::problem(section, "sign_in", format!("{service} refused the stored password"))
+            .fix(fix)
+            .repair(repair),
         SignIn::Unreachable(error) => Check::warning(section, "sign_in", format!("{service} could not be asked: {error}")),
     }
 }

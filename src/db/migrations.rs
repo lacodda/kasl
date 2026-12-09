@@ -639,11 +639,9 @@ impl MigrationManager {
         self.add_migration(23, "pauses_seen", |tx| {
             // Asked first, so a second run of this migration (a rollback,
             // `kasl migrations`) finds the column there and goes on.
-            let has_column: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM pragma_table_info('pauses') WHERE name = 'seen')",
-                [],
-                |row| row.get(0),
-            )?;
+            let has_column: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('pauses') WHERE name = 'seen')", [], |row| {
+                row.get(0)
+            })?;
             if !has_column {
                 tx.execute("ALTER TABLE pauses ADD COLUMN seen TIMESTAMP", [])?;
             }

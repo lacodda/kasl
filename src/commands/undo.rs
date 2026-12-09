@@ -16,10 +16,10 @@
 //! ```
 
 use crate::db::trash::{Kind, RETENTION_DAYS, Removal, Trash};
-use crate::libs::{day_delivery, json};
 use crate::libs::messages::Message;
 use crate::libs::output::{self, Format};
 use crate::libs::pulse::format_ago;
+use crate::libs::{day_delivery, json};
 use crate::{msg_info, msg_print, msg_success};
 use anyhow::Result;
 use chrono::{NaiveDate, Utc};
