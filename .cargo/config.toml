@@ -1,0 +1,10 @@
+# The Windows build links the C runtime statically. Linked dynamically, kasl
+# needs VCRUNTIME140.dll, which a clean Windows does not have until the Visual
+# C++ redistributable is installed: winget's validation refused the package
+# on it, and a zip, Scoop or install.ps1 user met the same "missing DLL". A
+# static runtime costs a few hundred KB and drops that dependency.
+#
+# RUSTFLAGS, when set, replaces this table: a workflow that sets it for
+# Windows (ci.yml, for -D warnings) carries this flag in it too.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

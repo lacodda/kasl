@@ -14,7 +14,7 @@ env:
   # carries the new one, and self-update brings it beside every kasl.
   # The tag below is the plugin repository's own: kasl's release bump leaves it.
   # historical versions
-  GITLAB_PLUGIN: v0.1.0
+  GITLAB_PLUGIN: v0.1.1
   # /historical versions
 
 jobs:
@@ -61,6 +61,13 @@ jobs:
           find bundled/unpacked -type f -name 'kasl-plugin-*' -exec cp {} bundled/bin/ \;
           ls -l bundled/bin
           [ -n "$(ls bundled/bin)" ] || { echo "no bundled plugin was unpacked" >&2; exit 1; }
+      # What goes in the Windows archive must start on a clean Windows, which
+      # has no VC++ redistributable: kasl and every plugin beside it link the
+      # C runtime statically (.cargo/config.toml).
+      - name: No Visual C++ runtime import
+        if: runner.os == 'Windows'
+        shell: bash
+        run: tools/no-vc-runtime.sh "target/${{ matrix.target }}/release/kasl.exe" bundled/bin/*.exe
       # All platforms ship tar.gz: kasl update and the npm wrapper of already
       # released versions expect that extension, so it must never change.
       # Windows ships the same directory as a zip as well: winget installs

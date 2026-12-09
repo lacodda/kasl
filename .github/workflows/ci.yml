@@ -41,10 +41,18 @@ jobs:
       # Clippy checks the debug build only. Code under cfg(debug_assertions)
       # is not in this one, so an import only that code needs warns here and
       # nowhere else (1.27.0 shipped with one). Warnings fail this build.
+      # RUSTFLAGS replaces the target's rustflags in .cargo/config.toml, so
+      # the Windows build carries its static C runtime here too.
       - name: Build
         run: cargo build --release
         env:
-          RUSTFLAGS: -D warnings
+          RUSTFLAGS: -D warnings ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+      # A clean Windows has no VC++ redistributable; the runner has one, so
+      # nothing else here would notice a kasl.exe that needs it.
+      - name: No Visual C++ runtime import
+        if: runner.os == 'Windows'
+        shell: bash
+        run: tools/no-vc-runtime.sh target/release/kasl.exe
 
   # rust-version is a promise to anyone running `cargo install`. Without a job
   # that actually builds on it, the number silently rots the first time a new
