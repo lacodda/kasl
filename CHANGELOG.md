@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.28.0] - 2026-12-09
+
+### Build
+- Link the C runtime statically on Windows
+
+### Documentation
+- Keep the README a shop window, the reference on the site
+- Describe pauses.seen and migration 23
+- Say that a pause going on now counts
+
+### Features
+- Count the pause going on now, and close the ones left open
+- Queue a day for the team server when a removal changes it
+- Say who can see your pay in the privacy manifest
+- Add --fix, and weigh the database's free space
+
+### Refactoring
+- Count the kinds of a summary in one place
+
+### style
+- Format the stage's code with rustfmt
+
 ## [1.27.1] - 2026-12-07
 
 ### Build
