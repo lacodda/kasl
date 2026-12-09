@@ -1053,19 +1053,19 @@ The watcher keeps trying; `kasl server status` shows how it goes."
 // The few messages whose text is more than one template are built here; the
 // variant names the function, so the wording is still one jump away.
 
+/// `2 taken, 1 snoozed` - each count with its word, only the ones above zero.
+///
+/// Every summary that names how many of each kind leaves out the kinds there
+/// were none of, so this is where that rule lives.
+fn counted(counts: &[(u64, &str)]) -> Vec<String> {
+    counts.iter().filter(|(count, _)| *count > 0).map(|(count, what)| format!("{count} {what}")).collect()
+}
+
 /// `2 incomplete, 1 jira, 3 gitlab` - only the sources that found something.
 fn discovery_summary(incomplete: usize, jira: usize, plugins: &[(String, usize)]) -> String {
-    let mut parts = Vec::new();
-    if incomplete > 0 {
-        parts.push(format!("{} incomplete", incomplete));
-    }
-    if jira > 0 {
-        parts.push(format!("{} jira", jira));
-    }
-    for (plugin, count) in plugins.iter().filter(|(_, count)| *count > 0) {
-        parts.push(format!("{} {}", count, plugin));
-    }
-    parts.join(", ")
+    let mut counts = vec![(incomplete as u64, "incomplete"), (jira as u64, "jira")];
+    counts.extend(plugins.iter().map(|(plugin, count)| (*count as u64, plugin.as_str())));
+    counted(&counts).join(", ")
 }
 
 /// One queued day: its date, how often it was tried, and the last error if any.
@@ -1094,19 +1094,12 @@ fn undo_item(id: i64, label: &str, date: Option<&str>, renumbered_from: Option<i
 
 /// What a triage pass decided, and how many issues it left alone.
 fn triage_summary(taken: usize, snoozed: usize, dismissed: usize, skipped: usize, left: usize) -> String {
-    let mut parts = Vec::new();
-    if taken > 0 {
-        parts.push(format!("{} taken", taken));
-    }
-    if snoozed > 0 {
-        parts.push(format!("{} snoozed", snoozed));
-    }
-    if dismissed > 0 {
-        parts.push(format!("{} dismissed", dismissed));
-    }
-    if skipped > 0 {
-        parts.push(format!("{} skipped", skipped));
-    }
+    let parts = counted(&[
+        (taken as u64, "taken"),
+        (snoozed as u64, "snoozed"),
+        (dismissed as u64, "dismissed"),
+        (skipped as u64, "skipped"),
+    ]);
     let what = if parts.is_empty() { "nothing decided".to_string() } else { parts.join(", ") };
     if left > 0 {
         format!("Triaged: {}; {} left untouched.", what, left)
@@ -1118,13 +1111,7 @@ fn triage_summary(taken: usize, snoozed: usize, dismissed: usize, skipped: usize
 /// `3 in the inbox (1 new, 2 taken)` - only the parts that carry information:
 /// "3 in the inbox" says enough when none are new and none are taken.
 fn inbox_summary(total: i64, fresh: i64, taken: i64) -> String {
-    let mut parts = Vec::new();
-    if fresh > 0 {
-        parts.push(format!("{} new", fresh));
-    }
-    if taken > 0 {
-        parts.push(format!("{} taken", taken));
-    }
+    let parts = counted(&[(fresh.max(0) as u64, "new"), (taken.max(0) as u64, "taken")]);
     let detail = if parts.is_empty() {
         String::new()
     } else {
