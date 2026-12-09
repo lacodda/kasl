@@ -49,11 +49,12 @@ CREATE TABLE pauses (
     end TIMESTAMP,
     duration INTEGER,
     protected INTEGER NOT NULL DEFAULT 0,
-    reason TEXT
+    reason TEXT,
+    seen TIMESTAMP
 );
 ```
 
-`protected` marks a pause entered by hand with `kasl pauses add --keep`. Protected pauses are exempt from both cleanup filters applied to detected pauses: the minimum-duration threshold and merging with an adjacent pause. `reason` is the optional note passed via `--reason`. See [`pauses`](/reference/pauses/) for the filtering and productivity rules.
+`end` is empty while a pause goes on. `seen` is when the watcher last noted it was still in that pause - once a minute while it lasts - so a pause a stopped watcher left open ends there; see [ADR 0021](https://github.com/lacodda/kasl/blob/main/docs/adr/0021-an-open-pause-ends-now-or-where-it-was-last-seen.md). `protected` marks a pause entered by hand with `kasl pauses add --keep`. Protected pauses are exempt from both cleanup filters applied to detected pauses: the minimum-duration threshold and merging with an adjacent pause. `reason` is the optional note passed via `--reason`. See [`pauses`](/reference/pauses/) for the filtering and productivity rules.
 
 #### `tasks`
 Stores task information and metadata:
@@ -303,6 +304,7 @@ Schema history, in order:
 20. `tags_belong_to_the_task` - rebuilds `task_tags` so a link names the task's chain (`tasks.task_id`) instead of one day's row, and adds the trigger that takes a chain's tags away with its last row
 21. `the_trash` - `trash` and its index, and drops `tasks.deleted_at` with its index
 22. `imported_days` - `imports`, and `import_id` on `workdays`
+23. `pauses_seen` - adds `seen` to `pauses`
 
 Each migration runs inside a transaction; a failure rolls back that migration.
 
