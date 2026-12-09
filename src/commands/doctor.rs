@@ -25,9 +25,9 @@
 //!
 //! `kasl doctor --fix` then does what the lines say, where kasl can: each line
 //! may carry a [`Repair`], every one on the list is applied, and the whole
-//! checklist runs again. A repair that needs the person's answer - a password,
-//! a plugin's settings - asks only on a terminal; one that needs someone else
-//! - a token the server's admin issues, a database damaged past its indexes -
+//! checklist runs again. A repair that needs the person's answer (a password,
+//! a plugin's settings) asks only on a terminal; one that needs someone else
+//! (a token the server's admin issues, a database damaged past its indexes)
 //! stays with its command.
 //!
 //! The exit code is 1 when anything is a problem, so a script can gate on
