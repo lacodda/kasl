@@ -19,23 +19,31 @@
 //! - **the plugins** - each one can be used and is set up.
 //!
 //! Every check runs whatever the ones before it found: the point is the whole
-//! picture. It looks and does not repair; each line that needs something done
-//! names the command. Nothing is sent but the questions themselves - a
-//! sign-in, a health check - and nothing is prompted for.
+//! picture. Plain `kasl doctor` looks and does not repair; each line that
+//! needs something done names the command. Nothing is sent but the questions
+//! themselves - a sign-in, a health check - and nothing is prompted for.
+//!
+//! `kasl doctor --fix` then does what the lines say, where kasl can: each line
+//! may carry a [`Repair`], every one on the list is applied, and the whole
+//! checklist runs again. A repair that needs the person's answer - a password,
+//! a plugin's settings - asks only on a terminal; one that needs someone else
+//! - a token the server's admin issues, a database damaged past its indexes -
+//! stays with its command.
 //!
 //! The exit code is 1 when anything is a problem, so a script can gate on
 //! it; warnings do not count.
 
-use crate::api::{SignIn, jira::Jira, si::Si};
-use crate::commands::server;
+use crate::api::{Session, SignIn, jira::Jira, si::Si};
+use crate::commands::{plugin as plugin_command, server};
 use crate::db::db::DB_FILE_NAME;
 use crate::db::migrations;
+use crate::db::pauses::Pauses;
 use crate::db::server_outbox::ServerOutbox;
 use crate::db::server_pulse::ServerPulse;
 use crate::libs::config::{Config, KaslServerConfig, keys, schema};
 use crate::libs::data_storage::DataStorage;
 use crate::libs::watcher_record::{self, Absence, Record, when};
-use crate::libs::{autostart, daemon, install, json, plugin, pulse};
+use crate::libs::{autostart, daemon, install, json, plugin, prompt, pulse};
 use crate::libs::{
     messages::Message,
     output::{self, Format},
@@ -49,6 +57,18 @@ use std::time::Duration;
 /// Command-line arguments for the doctor.
 #[derive(Debug, Args)]
 pub struct DoctorArgs {
+    /// Do what the checklist says, where kasl can, then look again
+    ///
+    /// Starts the watcher, writes the autostart entry again, closes pauses a
+    /// stopped watcher left open, gives back free space in the database,
+    /// rebuilds damaged indexes, sends the days waiting for the team server
+    /// and saves the config without the keys an older kasl wrote. A new
+    /// password or a plugin's settings are asked for on a terminal and
+    /// skipped elsewhere. What only someone else can do - a new server
+    /// token, a database damaged past its indexes - keeps its command.
+    #[arg(long)]
+    fix: bool,
+
     #[command(flatten)]
     format: Format,
 }
@@ -67,6 +87,12 @@ const JIRA: &str = "jira";
 const SI: &str = "si";
 const SERVER: &str = "server";
 const PLUGINS: &str = "plugins";
+
+/// How much free space in the database is worth a VACUUM: at least this much...
+const VACUUM_AT_BYTES: u64 = 1024 * 1024;
+
+/// ...and at least this share of the file.
+const VACUUM_AT_SHARE: f64 = 0.2;
 
 /// How a check came out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +129,8 @@ pub struct Check {
     pub detail: Option<String>,
     /// What to run, or what to change.
     pub fix: Option<String>,
+    /// What `kasl doctor --fix` does about it; `None` when that is not kasl's to do.
+    pub repair: Option<Repair>,
 }
 
 impl Check {
@@ -114,6 +142,7 @@ impl Check {
             message: message.into(),
             detail: None,
             fix: None,
+            repair: None,
         }
     }
 
@@ -138,6 +167,11 @@ impl Check {
         self
     }
 
+    fn repair(mut self, repair: Repair) -> Self {
+        self.repair = Some(repair);
+        self
+    }
+
     fn detail(mut self, detail: impl Into<String>) -> Self {
         let detail = detail.into();
         self.detail = (!detail.trim().is_empty()).then_some(detail);
@@ -152,21 +186,133 @@ impl Check {
             message: self.message.clone(),
             detail: self.detail.clone(),
             fix: self.fix.clone(),
+            repair: self.repair.as_ref().map(Repair::key),
         }
     }
 }
 
+/// What `kasl doctor --fix` does about a line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Repair {
+    /// Start the watcher: `kasl watch`.
+    StartWatcher,
+    /// Write the autostart entry again, for this kasl: `kasl autostart enable`.
+    EnableAutostart,
+    /// Close the pauses a stopped watcher left open, where it was last seen in them.
+    ClosePauses,
+    /// Give the database's free pages back to the disk.
+    Vacuum,
+    /// Rebuild every index from the rows of its table.
+    Reindex,
+    /// Save the config, which drops or renames the keys an older kasl wrote.
+    SaveConfig,
+    /// Sign in to Jira again, asking for the password.
+    SignInJira,
+    /// Sign in to SiServer again, asking for the password.
+    SignInSi,
+    /// Send the days waiting for the team server: `kasl server flush`.
+    FlushQueue,
+    /// Ask for a plugin's settings: `kasl plugin setup NAME`.
+    SetUpPlugin(String),
+}
+
+impl Repair {
+    /// The repair as a stable word, for `--json`.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Repair::StartWatcher => "start_watcher",
+            Repair::EnableAutostart => "enable_autostart",
+            Repair::ClosePauses => "close_pauses",
+            Repair::Vacuum => "vacuum",
+            Repair::Reindex => "reindex",
+            Repair::SaveConfig => "save_config",
+            Repair::SignInJira | Repair::SignInSi => "sign_in",
+            Repair::FlushQueue => "flush_queue",
+            Repair::SetUpPlugin(_) => "set_up_plugin",
+        }
+    }
+
+    /// What it does, as the heading `--fix` prints over it.
+    fn doing(&self) -> String {
+        match self {
+            Repair::StartWatcher => "Starting the watcher".to_string(),
+            Repair::EnableAutostart => "Writing the autostart entry again".to_string(),
+            Repair::ClosePauses => "Closing the pauses a stopped watcher left open".to_string(),
+            Repair::Vacuum => "Giving the database's free space back".to_string(),
+            Repair::Reindex => "Rebuilding the database's indexes".to_string(),
+            Repair::SaveConfig => "Saving the config without the keys an older kasl wrote".to_string(),
+            Repair::SignInJira => "Signing in to Jira".to_string(),
+            Repair::SignInSi => "Signing in to SiServer".to_string(),
+            Repair::FlushQueue => "Sending the days waiting for the team server".to_string(),
+            Repair::SetUpPlugin(name) => format!("Setting up the {name} plugin"),
+        }
+    }
+
+    /// Whether it asks the person something, and so needs a terminal.
+    fn asks(&self) -> bool {
+        matches!(self, Repair::SignInJira | Repair::SignInSi | Repair::SetUpPlugin(_))
+    }
+}
+
+/// How a repair went.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    Fixed(String),
+    /// Not tried: it needs something this run does not have.
+    Skipped(String),
+    Failed(String),
+}
+
+impl Outcome {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Outcome::Fixed(_) => "fixed",
+            Outcome::Skipped(_) => "skipped",
+            Outcome::Failed(_) => "failed",
+        }
+    }
+
+    fn message(&self) -> &str {
+        match self {
+            Outcome::Fixed(message) | Outcome::Skipped(message) | Outcome::Failed(message) => message,
+        }
+    }
+}
+
+/// One repair `--fix` made, on the line that asked for it.
+#[derive(Debug, Clone)]
+struct Done {
+    section: &'static str,
+    check: &'static str,
+    repair: Repair,
+    outcome: Outcome,
+}
+
 /// Runs every check, prints the checklist, and fails when anything is a problem.
+///
+/// With `--fix`, the repairs the lines carry are applied first, and the
+/// checklist printed is the one taken after them.
 pub async fn cmd(args: DoctorArgs) -> Result<()> {
-    let spinner = spinner();
-    let checks = checks().await;
-    spinner.finish_and_clear();
-    let document = document_of(&checks);
+    let looking = spinner(Message::DoctorChecking);
+    let mut checklist = checks().await;
+    looking.finish_and_clear();
+
+    let mut done = Vec::new();
+    if args.fix {
+        done = fix(&checklist, args.format.json).await;
+        if !done.is_empty() {
+            let looking = spinner(Message::DoctorCheckingAgain);
+            checklist = checks().await;
+            looking.finish_and_clear();
+        }
+    }
+    let mut document = document_of(&checklist);
+    document.repairs = done.iter().map(Done::to_json).collect();
 
     if args.format.json {
         output::print_json(&document)?;
     } else {
-        print(&checks, &document);
+        print(&checklist, &document);
     }
     if document.problems > 0 {
         // The checklist is the explanation; this is the line the exit code
@@ -189,6 +335,7 @@ fn document_of(checks: &[Check]) -> json::Doctor {
         problems: count(State::Problem),
         warnings: count(State::Warning),
         checks: checks.iter().map(Check::to_json).collect(),
+        repairs: Vec::new(),
     }
 }
 
@@ -229,6 +376,141 @@ pub async fn checks() -> Vec<Check> {
     checks
 }
 
+// --- fixing ---------------------------------------------------------------------------
+
+/// Applies every repair the checklist carries, once each, in the order of the lines.
+///
+/// Each one is said as it starts and as it ends, so a person watching sees
+/// what is being done while it is done; whatever the repair prints itself
+/// (the watcher's PID, each day sent) comes in between. With `--json` all of
+/// it goes to stderr, and the document carries the outcomes.
+async fn fix(checks: &[Check], json: bool) -> Vec<Done> {
+    let mut done: Vec<Done> = Vec::new();
+    for check in checks {
+        let Some(repair) = &check.repair else { continue };
+        if done.iter().any(|earlier| &earlier.repair == repair) {
+            continue;
+        }
+        if !json && done.is_empty() {
+            println!();
+        }
+        output::emit(output::Kind::Print, &format!("→ {}", repair.doing()), false);
+        let outcome = apply(repair).await;
+        let kind = match outcome {
+            Outcome::Fixed(_) => output::Kind::Success,
+            Outcome::Skipped(_) => output::Kind::Warning,
+            Outcome::Failed(_) => output::Kind::Error,
+        };
+        output::emit(kind, &outcome.message(), false);
+        done.push(Done {
+            section: check.section,
+            check: check.check,
+            repair: repair.clone(),
+            outcome,
+        });
+    }
+    if done.is_empty() {
+        output::emit(output::Kind::Info, &Message::DoctorNothingToFix, false);
+    } else {
+        let count = |state: &str| done.iter().filter(|line| line.outcome.as_str() == state).count();
+        output::emit(
+            output::Kind::Print,
+            &Message::DoctorFixed {
+                fixed: count("fixed"),
+                skipped: count("skipped"),
+                failed: count("failed"),
+            },
+            false,
+        );
+    }
+    done
+}
+
+/// Applies one repair; one that asks a question is skipped where nobody can answer.
+async fn apply(repair: &Repair) -> Outcome {
+    if repair.asks() && !prompt::is_interactive() {
+        return Outcome::Skipped("Skipped: it asks you something, and there is no terminal to ask in".to_string());
+    }
+    match run_repair(repair).await {
+        Ok(message) => Outcome::Fixed(message),
+        Err(error) => Outcome::Failed(format!("Failed: {error:#}")),
+    }
+}
+
+async fn run_repair(repair: &Repair) -> Result<String> {
+    match repair {
+        Repair::StartWatcher => {
+            daemon::spawn()?;
+            Ok("The watcher is running".to_string())
+        }
+        Repair::EnableAutostart => {
+            autostart::enable()?;
+            Ok("The watcher starts at login".to_string())
+        }
+        Repair::ClosePauses => {
+            let closed = Pauses::new()?.close_left_open(daemon::running_since())?;
+            let pauses = if closed == 1 { "pause" } else { "pauses" };
+            Ok(format!("Closed {closed} {pauses}, each where its watcher was last seen in it"))
+        }
+        Repair::Vacuum => {
+            let path = database_path()?;
+            let before = file_size(&path);
+            let conn = rusqlite::Connection::open(&path)?;
+            conn.busy_timeout(Duration::from_secs(10))?;
+            conn.execute_batch("VACUUM")?;
+            drop(conn);
+            let after = file_size(&path);
+            Ok(format!(
+                "Gave back {}: the database is {} now",
+                size_in_words(before.saturating_sub(after)),
+                size_in_words(after)
+            ))
+        }
+        Repair::Reindex => {
+            let conn = rusqlite::Connection::open(database_path()?)?;
+            conn.busy_timeout(Duration::from_secs(10))?;
+            conn.execute_batch("REINDEX")?;
+            Ok("Rebuilt every index from the rows of its table".to_string())
+        }
+        Repair::SaveConfig => {
+            Config::read()?.save()?;
+            Ok("Saved the config".to_string())
+        }
+        Repair::SignInJira => {
+            let config = Config::read()?;
+            let Some(jira) = &config.jira else { bail!("Jira is not set up") };
+            Jira::new(jira).get_session_id().await?;
+            Ok("Signed in to Jira".to_string())
+        }
+        Repair::SignInSi => {
+            let config = Config::read()?;
+            let Some(si) = &config.si else { bail!("SiServer is not set up") };
+            Si::new(si).get_session_id().await?;
+            Ok("Signed in to SiServer".to_string())
+        }
+        Repair::FlushQueue => {
+            server::flush().await?;
+            Ok("Sent the days the team server would take".to_string())
+        }
+        Repair::SetUpPlugin(name) => {
+            plugin_command::setup(name)?;
+            Ok(format!("{name} is set up"))
+        }
+    }
+}
+
+impl Done {
+    fn to_json(&self) -> json::DoctorRepair {
+        json::DoctorRepair {
+            section: self.section,
+            check: self.check,
+            repair: self.repair.key(),
+            outcome: self.outcome.as_str(),
+            message: self.outcome.message().to_string(),
+        }
+    }
+}
+
 // --- the watcher ----------------------------------------------------------------------
 
 fn watcher_checks(now: NaiveDateTime) -> Vec<Check> {
@@ -254,13 +536,18 @@ fn running_check(running: Option<(NaiveDateTime, u32)>, record: &Record, now: Na
         Absence::Ended => Check::problem(WATCHER, "running", format!("Not running - {nothing}")),
     }
     .fix("kasl watch")
+    .repair(Repair::StartWatcher)
 }
 
 /// Whether something starts the watcher at login, and whether what it starts still exists.
 fn autostart_check() -> Check {
     let entry = match autostart::entry() {
         Ok(Some(entry)) => entry,
-        Ok(None) => return Check::warning(WATCHER, "autostart", "Does not start at login").fix("kasl autostart enable"),
+        Ok(None) => {
+            return Check::warning(WATCHER, "autostart", "Does not start at login")
+                .fix("kasl autostart enable")
+                .repair(Repair::EnableAutostart);
+        }
         Err(error) => return Check::info(WATCHER, "autostart", format!("The autostart entry could not be read: {error:#}")),
     };
     let current = std::env::current_exe().ok();
@@ -271,13 +558,15 @@ fn autostart_check() -> Check {
             format!("Starts at login, through {}, a command that names no program", entry.via),
         )
         .detail(entry.command)
-        .fix("kasl autostart enable"),
+        .fix("kasl autostart enable")
+        .repair(Repair::EnableAutostart),
         Some(exe) if !exe.exists() => Check::problem(
             WATCHER,
             "autostart",
             format!("Starts at login, through {}, a kasl that is gone: {}", entry.via, exe.display()),
         )
-        .fix("kasl autostart enable"),
+        .fix("kasl autostart enable")
+        .repair(Repair::EnableAutostart),
         Some(exe) if current.as_deref().is_some_and(|current| !same_file(&exe, current)) => Check::warning(
             WATCHER,
             "autostart",
@@ -288,7 +577,8 @@ fn autostart_check() -> Check {
                 current.as_deref().map(Path::display).map(|path| path.to_string()).unwrap_or_default()
             ),
         )
-        .fix("kasl autostart enable"),
+        .fix("kasl autostart enable")
+        .repair(Repair::EnableAutostart),
         Some(_) => Check::ok(WATCHER, "autostart", format!("Starts at login, through {}", entry.via)),
     }
 }
@@ -334,15 +624,23 @@ fn crash_check(running: bool, record: &Record, now: NaiveDateTime) -> Check {
 
 // --- the database ---------------------------------------------------------------------
 
+fn database_path() -> Result<std::path::PathBuf> {
+    DataStorage::new().get_path(DB_FILE_NAME)
+}
+
+fn file_size(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)
+}
+
 fn database_checks() -> Vec<Check> {
-    let path = match DataStorage::new().get_path(DB_FILE_NAME) {
+    let path = match database_path() {
         Ok(path) => path,
         Err(error) => return vec![Check::problem(DATABASE, "file", format!("The data directory cannot be used: {error:#}"))],
     };
     if !path.exists() {
         return vec![Check::info(DATABASE, "file", "No database yet - the watcher makes one on its first day").fix("kasl watch")];
     }
-    let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+    let size = file_size(&path);
     // Read-only: the doctor looks, and a database newer than this kasl must
     // not be touched by it.
     let conn = match rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
@@ -361,7 +659,57 @@ fn database_checks() -> Vec<Check> {
         Ok(rows) => foreign_key_check(&rows),
         Err(error) => Check::warning(DATABASE, "foreign_keys", format!("The foreign-key check could not run: {error}")),
     });
+    let free = rows_of(&conn, "PRAGMA freelist_count")
+        .ok()
+        .zip(rows_of(&conn, "PRAGMA page_size").ok())
+        .and_then(|(pages, page_size)| Some(pages.first()?.parse::<u64>().ok()? * page_size.first()?.parse::<u64>().ok()?));
+    if let Some(free) = free {
+        checks.push(space_check(size, free));
+    }
+    match crate::db::pauses::left_open_in(&conn, daemon::running_since()) {
+        Ok(left) => checks.extend(left_open_check(left.len())),
+        Err(error) => checks.push(Check::warning(DATABASE, "pauses", format!("The open pauses could not be read: {error:#}"))),
+    }
     checks
+}
+
+/// How much of the file is free pages, and whether a VACUUM is worth it.
+fn space_check(size: u64, free: u64) -> Check {
+    if free >= VACUUM_AT_BYTES && free as f64 >= size as f64 * VACUUM_AT_SHARE {
+        return Check::info(
+            DATABASE,
+            "space",
+            format!(
+                "{} of the {} file is free space, which a VACUUM gives back",
+                size_in_words(free),
+                size_in_words(size)
+            ),
+        )
+        .fix("kasl doctor --fix")
+        .repair(Repair::Vacuum);
+    }
+    Check::ok(DATABASE, "space", format!("{} of free space inside it - not worth a VACUUM", size_in_words(free)))
+}
+
+/// Pauses a watcher that stopped mid-pause left open; nothing when there are none.
+fn left_open_check(count: usize) -> Option<Check> {
+    if count == 0 {
+        return None;
+    }
+    let pauses = if count == 1 {
+        "1 pause was".to_string()
+    } else {
+        format!("{count} pauses were")
+    };
+    Some(
+        Check::info(
+            DATABASE,
+            "pauses",
+            format!("{pauses} left open by a watcher that stopped mid-pause; reports read each as ending where it was last seen"),
+        )
+        .fix("kasl doctor --fix")
+        .repair(Repair::ClosePauses),
+    )
 }
 
 fn schema_check(version: u32, latest: u32) -> Check {
@@ -384,6 +732,21 @@ fn schema_check(version: u32, latest: u32) -> Check {
 fn integrity_check(rows: &[String]) -> Check {
     if rows.len() == 1 && rows[0] == "ok" {
         return Check::ok(DATABASE, "integrity", "Passes SQLite's integrity check");
+    }
+    // An index is built from its table's rows, so damage only there is
+    // rebuilt from what is intact, and no row is touched.
+    if rows.iter().all(|row| row.contains(" index ")) {
+        return Check::problem(
+            DATABASE,
+            "integrity",
+            format!(
+                "SQLite's integrity check found damaged indexes: {}",
+                rows.first().map(String::as_str).unwrap_or("no answer")
+            ),
+        )
+        .detail(rows.join("\n"))
+        .fix("kasl doctor --fix")
+        .repair(Repair::Reindex);
     }
     Check::problem(
         DATABASE,
@@ -482,10 +845,15 @@ fn config_checks() -> (Vec<Check>, Option<Config>) {
     if !findings.notices.is_empty() {
         let count = findings.notices.len();
         let keys = if count == 1 { "key an older kasl wrote" } else { "keys an older kasl wrote" };
-        checks.push(
-            Check::info(CONFIG, "legacy", format!("{count} {keys}; the next save drops or renames it"))
-                .detail(findings.notices.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")),
-        );
+        let line = Check::info(CONFIG, "legacy", format!("{count} {keys}; the next save drops or renames it"))
+            .detail(findings.notices.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"));
+        // A save writes only what kasl read, so it waits while some of the
+        // file is not read as written: that would be lost with the old keys.
+        checks.push(if findings.problems.is_empty() {
+            line.fix("kasl doctor --fix").repair(Repair::SaveConfig)
+        } else {
+            line
+        });
     }
     match Config::read() {
         Ok(config) => (checks, Some(config)),
@@ -507,11 +875,14 @@ async fn sign_in_check(section: &'static str, service: &str, fix: &str, asking: 
 }
 
 fn sign_in_line(section: &'static str, service: &str, fix: &str, outcome: SignIn) -> Check {
+    let repair = if section == SI { Repair::SignInSi } else { Repair::SignInJira };
     match outcome {
         SignIn::Accepted(Some(name)) => Check::ok(section, "sign_in", format!("Signed in to {service} as {name}")),
         SignIn::Accepted(None) => Check::ok(section, "sign_in", format!("Signed in to {service}")),
-        SignIn::NothingStored => Check::problem(section, "sign_in", format!("Not signed in to {service}: no session and no password stored")).fix(fix),
-        SignIn::Refused => Check::problem(section, "sign_in", format!("{service} refused the stored password")).fix(fix),
+        SignIn::NothingStored => Check::problem(section, "sign_in", format!("Not signed in to {service}: no session and no password stored"))
+            .fix(fix)
+            .repair(repair),
+        SignIn::Refused => Check::problem(section, "sign_in", format!("{service} refused the stored password")).fix(fix).repair(repair),
         SignIn::Unreachable(error) => Check::warning(section, "sign_in", format!("{service} could not be asked: {error}")),
     }
 }
@@ -559,7 +930,7 @@ async fn server_checks(server_config: &KaslServerConfig) -> Vec<Check> {
         Some(Err(error)) => checks.push(Check::problem(SERVER, "token", format!("The server refused the token: {error}")).fix("kasl server connect")),
         None => {}
     }
-    checks.push(queue_check());
+    checks.push(queue_check(matches!(check.identity, Some(Ok(_)))));
     checks.extend(pulse_check(server_config.pulse));
     checks
 }
@@ -590,8 +961,8 @@ pub fn clock_check(skew: Option<i64>) -> Check {
     }
 }
 
-/// The days waiting to go up to the server.
-fn queue_check() -> Check {
+/// The days waiting to go up to the server; `--fix` sends them when the token is accepted.
+fn queue_check(token_accepted: bool) -> Check {
     let owed = match ServerOutbox::new().and_then(|outbox| outbox.pending()) {
         Ok(owed) => owed,
         Err(error) => return Check::warning(SERVER, "queue", format!("The days waiting to go up could not be read: {error:#}")),
@@ -605,6 +976,9 @@ fn queue_check() -> Check {
         format!("{} days are", owed.len())
     };
     let mut line = Check::warning(SERVER, "queue", format!("{days} waiting to go up, the oldest {}", oldest.date)).fix("kasl server flush");
+    if token_accepted {
+        line = line.repair(Repair::FlushQueue);
+    }
     if let Some(error) = &oldest.last_error {
         line = line.detail(format!("last try: {error}"));
     }
@@ -651,7 +1025,8 @@ fn plugin_checks() -> Vec<Check> {
                         plugin.missing.iter().map(|key| format!("`{key}`")).collect::<Vec<_>>().join(", ")
                     ),
                 )
-                .fix(format!("kasl plugin setup {name}")),
+                .fix(format!("kasl plugin setup {name}"))
+                .repair(Repair::SetUpPlugin(name.clone())),
                 (Some(manifest), None) => Check::ok(PLUGINS, "plugin", format!("{name} {} is set up", manifest.version)),
             }
         })
@@ -736,7 +1111,7 @@ fn plain_lines(checks: &[Check]) -> Vec<String> {
 }
 
 /// A spinner on stderr while the questions are out; hidden where nobody watches.
-fn spinner() -> indicatif::ProgressBar {
+fn spinner(message: Message) -> indicatif::ProgressBar {
     let spinner = if output::style().animate() {
         indicatif::ProgressBar::new_spinner()
     } else {
@@ -748,7 +1123,7 @@ fn spinner() -> indicatif::ProgressBar {
             .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]),
     );
     spinner.enable_steady_tick(Duration::from_millis(80));
-    spinner.set_message(Message::DoctorChecking.to_string());
+    spinner.set_message(message.to_string());
     spinner
 }
 
@@ -806,6 +1181,21 @@ mod tests {
     }
 
     #[test]
+    fn every_missing_watcher_is_started_by_fix_and_a_running_one_is_left_alone() {
+        let now = at(3, 15, 0);
+        assert_eq!(running_check(Some((at(3, 8, 55), 4120)), &Record::default(), now).repair, None);
+        assert_eq!(running_check(None, &Record::default(), now).repair, Some(Repair::StartWatcher));
+        let stopped = Record {
+            started_at: Some(at(3, 9, 0)),
+            stopped_by_hand_at: Some(at(3, 12, 30)),
+            crashes: Vec::new(),
+        };
+        // The person runs --fix to have kasl in working order: a stop by hand
+        // is a warning with a fix like the others.
+        assert_eq!(running_check(None, &stopped, now).repair, Some(Repair::StartWatcher));
+    }
+
+    #[test]
     fn a_recent_crash_is_told_in_its_own_words() {
         let record = Record {
             started_at: Some(at(1, 9, 0)),
@@ -852,6 +1242,42 @@ mod tests {
     }
 
     #[test]
+    fn damage_only_in_indexes_is_rebuilt_and_damage_in_rows_is_left_to_a_person() {
+        let indexes = integrity_check(&[
+            "row 3 missing from index idx_tasks_date".to_string(),
+            "wrong # of entries in index idx_pauses_start".to_string(),
+        ]);
+        assert_eq!(indexes.state, State::Problem);
+        assert_eq!(indexes.repair, Some(Repair::Reindex));
+        assert!(indexes.message.contains("damaged indexes"), "{}", indexes.message);
+
+        let rows = integrity_check(&["row 3 missing from index idx_tasks".to_string(), "page 9: btree corrupt".to_string()]);
+        assert_eq!(rows.repair, None, "a damaged table is not rebuilt from itself");
+        assert!(rows.fix.as_deref().is_some_and(|fix| fix.contains(".recover")));
+    }
+
+    #[test]
+    fn free_space_is_worth_a_vacuum_from_a_megabyte_and_a_fifth_of_the_file() {
+        let mb = 1024 * 1024;
+        let worth = space_check(10 * mb, 3 * mb);
+        assert_eq!((worth.state, worth.repair.clone()), (State::Info, Some(Repair::Vacuum)));
+        assert_eq!(worth.message, "3.0 MB of the 10.0 MB file is free space, which a VACUUM gives back");
+        // A fifth of a small file is not worth it, nor a megabyte of a large one.
+        assert_eq!(space_check(2 * mb, mb / 2).repair, None);
+        assert_eq!(space_check(100 * mb, 5 * mb).repair, None);
+        assert_eq!(space_check(100 * mb, 5 * mb).state, State::Ok);
+    }
+
+    #[test]
+    fn pauses_left_open_are_a_line_only_when_there_are_some() {
+        assert_eq!(left_open_check(0), None);
+        let one = left_open_check(1).unwrap();
+        assert_eq!((one.state, one.repair), (State::Info, Some(Repair::ClosePauses)));
+        assert!(one.message.starts_with("1 pause was left open"), "{}", one.message);
+        assert!(left_open_check(3).unwrap().message.starts_with("3 pauses were"));
+    }
+
+    #[test]
     fn broken_references_are_counted_by_table() {
         assert_eq!(foreign_key_check(&[]).state, State::Ok);
         let broken = foreign_key_check(&["task_tags".to_string(), "task_tags".to_string(), "pauses".to_string()]);
@@ -883,12 +1309,12 @@ mod tests {
         let refused = sign_in_line(JIRA, "Jira", "kasl inbox sync", SignIn::Refused);
         assert_eq!(refused.state, State::Problem);
         assert_eq!(refused.fix.as_deref(), Some("kasl inbox sync"));
-        assert_eq!(sign_in_line(SI, "SiServer", "kasl sum", SignIn::NothingStored).state, State::Problem);
+        assert_eq!(refused.repair, Some(Repair::SignInJira));
+        let nothing = sign_in_line(SI, "SiServer", "kasl sum", SignIn::NothingStored);
+        assert_eq!((nothing.state, nothing.repair), (State::Problem, Some(Repair::SignInSi)));
         // A service that does not answer is not this machine's fault.
-        assert_eq!(
-            sign_in_line(SI, "SiServer", "kasl sum", SignIn::Unreachable("timed out".to_string())).state,
-            State::Warning
-        );
+        let unreachable = sign_in_line(SI, "SiServer", "kasl sum", SignIn::Unreachable("timed out".to_string()));
+        assert_eq!((unreachable.state, unreachable.repair), (State::Warning, None));
     }
 
     #[test]
@@ -902,6 +1328,27 @@ mod tests {
         let document = document_of(&checks);
         assert_eq!((document.problems, document.warnings), (1, 1));
         assert_eq!(document.checks[2].state, "problem");
+        assert!(document.repairs.is_empty());
+    }
+
+    #[test]
+    fn a_line_names_its_repair_in_json_by_a_stable_word() {
+        let line = Check::warning(WATCHER, "autostart", "Does not start at login").repair(Repair::EnableAutostart);
+        assert_eq!(line.to_json().repair, Some("enable_autostart"));
+        assert_eq!(Check::ok(WATCHER, "running", "Running").to_json().repair, None);
+        assert_eq!(Repair::SetUpPlugin("gitlab".to_string()).key(), "set_up_plugin");
+        assert_eq!(Repair::SignInSi.key(), Repair::SignInJira.key());
+    }
+
+    #[tokio::test]
+    async fn a_repair_that_asks_is_skipped_where_nobody_can_answer() {
+        // Tests run with no terminal on stdin.
+        if prompt::is_interactive() {
+            return;
+        }
+        let outcome = apply(&Repair::SetUpPlugin("gitlab".to_string())).await;
+        assert_eq!(outcome.as_str(), "skipped");
+        assert!(outcome.message().contains("no terminal"), "{}", outcome.message());
     }
 
     #[test]

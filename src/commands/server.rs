@@ -786,7 +786,7 @@ async fn push(args: PushArgs) -> Result<()> {
 }
 
 /// Sends everything the outbox still owes.
-async fn flush() -> Result<()> {
+pub(crate) async fn flush() -> Result<()> {
     // What is owed is checked before the connection is, because an empty queue
     // is nothing to do whatever the connection looks like. The other order
     // makes an hourly `kasl server flush` on an unconnected machine fail every

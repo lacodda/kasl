@@ -10,15 +10,19 @@ Common problems and how to check what is actually happening, rather than guessin
 
 ```bash
 kasl doctor
+kasl doctor --fix
 ```
 
 [`kasl doctor`](/reference/doctor/) looks at everything at once - whether a
 watcher is running and why not, whether something starts it at login and
 that program still exists, its last crash in its own words, the database's
-integrity, the config, whether Jira and SiServer still take the stored
-password, and the team server's token and clock - and names the command to
-run for every line that needs one. Most of what follows is what to do once it
-has pointed at something.
+integrity and free space, the config, whether Jira and SiServer still take the
+stored password, and the team server's token and clock - and names the command
+to run for every line that needs one. `kasl doctor --fix` then does what it
+can by itself: starts the watcher, writes the autostart entry again, gives the
+database's free space back, rebuilds damaged indexes, sends the days waiting
+for the server, and asks for a new password on a terminal. Most of what
+follows is what to do once it has pointed at something it cannot fix.
 
 ## Enable debug logging first
 

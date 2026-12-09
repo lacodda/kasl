@@ -206,7 +206,7 @@ fn setting_line(setting: &Setting, plugin: &Plugin) -> String {
 /// The current value is offered as the default, so Enter keeps it; a secret
 /// is never shown back, and an empty answer keeps the stored one. A value the
 /// person clears on purpose - an optional setting left empty - is removed.
-fn setup(name: &str) -> Result<()> {
+pub(crate) fn setup(name: &str) -> Result<()> {
     let plugin = plugin::find(name)?;
     let manifest = plugin.manifest()?.clone();
     if manifest.settings.is_empty() {

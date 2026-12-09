@@ -436,6 +436,12 @@ pub enum Message {
         }
     )]
     DoctorProblems(usize), // how many
+    #[display("Looking again...")]
+    DoctorCheckingAgain,
+    #[display("Nothing on the checklist is for kasl to fix by itself.")]
+    DoctorNothingToFix,
+    #[display("{}", doctor_fixed(*fixed, *skipped, *failed))]
+    DoctorFixed { fixed: usize, skipped: usize, failed: usize },
 
     #[display("Failed to get the path of the current executable")]
     FailedToGetCurrentExecutable,
@@ -1118,4 +1124,17 @@ fn inbox_summary(total: i64, fresh: i64, taken: i64) -> String {
         format!(" ({})", parts.join(", "))
     };
     format!("{} in the inbox{}", total, detail)
+}
+
+/// What `kasl doctor --fix` did: `Fixed 3; 1 left for you; 1 failed.`
+fn doctor_fixed(fixed: usize, skipped: usize, failed: usize) -> String {
+    let mut sentence = format!("Fixed {fixed}");
+    if skipped > 0 {
+        sentence.push_str(&format!("; {skipped} left for you"));
+    }
+    if failed > 0 {
+        sentence.push_str(&format!("; {failed} failed"));
+    }
+    sentence.push('.');
+    sentence
 }

@@ -1,10 +1,11 @@
 ---
 title: "doctor"
-description: Whether this machine's kasl is in working order - the watcher, the database, the config, the connections and the plugins - and what to run where it is not.
+description: Whether this machine's kasl is in working order - the watcher, the database, the config, the connections and the plugins - what to run where it is not, and with --fix, running it.
 ---
 
 The `doctor` command looks at everything kasl needs on this machine at once,
-and names the command to run for every line that needs one.
+and names the command to run for every line that needs one. With `--fix` it
+runs what it can itself, then looks again.
 
 A time tracker fails quietly. A watcher that died at lunch, a Jira password
 that expired over the weekend, a clock that drifted a minute ahead of the team
@@ -14,9 +15,11 @@ server - each shows only in the evening's report, as hours that are not there.
 ## Usage
 
 ```bash
-kasl doctor [--json]
+kasl doctor [--fix] [--json]
 ```
 
+- `--fix`: Do what the checklist says, where kasl can, then take the checklist
+  again - see [Fixing what it found](#fixing-what-it-found).
 - `--json`: Print the checklist as one JSON document - see [JSON output](#json-output).
 
 ```text
@@ -33,9 +36,10 @@ Watcher
 
 Database
   ✅ C:\Users\ada\AppData\Local\lacodda\kasl\kasl.db (2.4 MB)
-  ✅ Schema version 22, the one this kasl writes
+  ✅ Schema version 23, the one this kasl writes
   ✅ Passes SQLite's integrity check
   ✅ Every row points at rows that exist
+  ✅ 36 KB of free space inside it - not worth a VACUUM
 
 Config
   ✅ C:\Users\ada\AppData\Local\lacodda\kasl\config.json reads as written
@@ -59,9 +63,61 @@ Plugins
 
 Every check runs, whatever the ones before it found: the point is the whole
 picture, and a doctor that stopped at the first problem would hide the second
-one until the first was fixed. It looks and does not repair; nothing is
-prompted for, and nothing is sent but the questions themselves - a sign-in, a
-health check.
+one until the first was fixed. Without `--fix` it looks and does not repair;
+nothing is prompted for, and nothing is sent but the questions themselves - a
+sign-in, a health check.
+
+## Fixing what it found
+
+`kasl doctor --fix` takes the checklist, does what the lines say wherever kasl
+can do it, and takes the checklist again. It says each repair as it starts and
+how it went, then prints the checklist as it stands afterwards:
+
+```text
+$ kasl doctor --fix
+
+→ Starting the watcher
+✅ The watcher is running
+→ Writing the autostart entry again
+✅ The watcher starts at login
+→ Giving the database's free space back
+✅ Gave back 3.0 MB: the database is 7.0 MB now
+Fixed 3.
+
+Version X.Y.Z · data in C:\Users\ada\AppData\Local\lacodda\kasl
+
+Watcher
+  ✅ Running since 09:41 (PID 5132)
+  ✅ Starts at login, through the Task Scheduler
+  ...
+```
+
+What it does by itself:
+
+| Line | Repair |
+| --- | --- |
+| watcher **running** - not running, for any reason | starts it, as `kasl watch` does |
+| watcher **autostart** - missing, or naming a kasl that is gone or another one | writes the entry again for this kasl, as `kasl autostart enable` does |
+| database **pauses** - left open by a watcher that stopped mid-pause | closes each where its watcher was last seen in it |
+| database **space** - free pages worth giving back | `VACUUM` |
+| database **integrity** - damage only in indexes | `REINDEX`: an index is rebuilt from the rows of its table, which it does not touch |
+| config **legacy** - keys an older kasl wrote | saves the config, which drops or renames them |
+| kasl-server **queue** - days waiting to go up | sends them, as `kasl server flush` does, when the server takes the token |
+
+What needs your answer is asked for on a terminal and skipped elsewhere - in a
+script, a scheduled job, `--json` piped into a program:
+
+| Line | Repair |
+| --- | --- |
+| Jira or SiServer **sign_in** - a refused password, or none stored | asks for the password and signs in |
+| plugins **plugin** - a setting missing | asks for the plugin's settings, as `kasl plugin setup NAME` does |
+
+What only someone else can do keeps its command and is not touched: a server
+token (the server's administrator issues a new one), a clock that is off,
+damage in a table's rows, broken references, a database a newer kasl wrote.
+
+A watcher stopped by hand is started too: `--fix` is asked for to put kasl in
+working order. The exit code is the one the checklist taken afterwards earns.
 
 ## What it checks
 
@@ -89,11 +145,19 @@ health check.
 - **schema** - its schema version is the one this kasl writes. An older one is
   only information: kasl upgrades it the next time it opens it. A newer one is
   a problem - a newer kasl wrote it - and the fix is the update command.
-- **integrity** - SQLite's own `PRAGMA integrity_check`. Damage is a problem;
-  copy the file aside first, then restore a backup or salvage what reads with
+- **integrity** - SQLite's own `PRAGMA integrity_check`. Damage is a problem.
+  Damage only in indexes is rebuilt by `kasl doctor --fix`; elsewhere, copy
+  the file aside first, then restore a backup or salvage what reads with
   `sqlite3 kasl.db .recover`.
 - **foreign_keys** - every row points at rows that exist
   (`PRAGMA foreign_key_check`); broken references are counted by table.
+- **space** - how much of the file is free pages, left behind by what was
+  deleted. From 1 MB and a fifth of the file it is information, with a
+  `VACUUM` to give it back.
+- **pauses** - only when there are some: pauses a watcher that stopped in the
+  middle of one left open. They are information: every report already reads
+  each as ending where its watcher was last seen in it, and the next watcher
+  closes them when it starts.
 
 ### Config
 
@@ -167,7 +231,8 @@ header: `STATE`, `SECTION`, `CHECK`, `MESSAGE`, `FIX`.
       "state": "ok",
       "message": "Running since 08:55 (PID 4120)",
       "detail": null,
-      "fix": null
+      "fix": null,
+      "repair": null
     },
     {
       "section": "jira",
@@ -175,26 +240,37 @@ header: `STATE`, `SECTION`, `CHECK`, `MESSAGE`, `FIX`.
       "state": "problem",
       "message": "Jira refused the stored password",
       "detail": null,
-      "fix": "kasl inbox sync"
+      "fix": "kasl inbox sync",
+      "repair": "sign_in"
     }
-  ]
+  ],
+  "repairs": []
 }
 ```
 
 - `section`: `watcher`, `database`, `config`, `jira`, `si`, `server` or
   `plugins`.
 - `check`: what was checked, as a stable word: `running`, `autostart`,
-  `crashes`, `file`, `schema`, `integrity`, `foreign_keys`, `legacy`, `read`,
-  `sign_in`, `token`, `reachable`, `database`, `clock`, `queue`, `pulse`,
-  `plugin`.
+  `crashes`, `file`, `schema`, `integrity`, `foreign_keys`, `space`, `pauses`,
+  `legacy`, `read`, `sign_in`, `token`, `reachable`, `database`, `clock`,
+  `queue`, `pulse`, `plugin`.
 - `state`: `ok`, `info`, `warning` or `problem`.
 - `detail`: more than the line holds - a crash's last words, every problem in
   the config - or `null`.
 - `fix`: the command to run, or what to change, or `null`.
+- `repair`: what `--fix` does about the line, as a stable word -
+  `start_watcher`, `enable_autostart`, `close_pauses`, `vacuum`, `reindex`,
+  `save_config`, `sign_in`, `flush_queue`, `set_up_plugin` - or `null` when it
+  is not kasl's to do.
+- `repairs`: with `--fix`, what was done before the checks were taken again,
+  one `{section, check, repair, outcome, message}` per repair, `outcome` being
+  `fixed`, `skipped` (it asks for an answer and there is no terminal) or
+  `failed`; `[]` without `--fix`. What the repairs print themselves goes to
+  stderr, so stdout stays one document.
 
 The document is printed whatever the checks found, and the exit code is `1`
-when `problems` is above zero. The same document is the MCP server's
-[`doctor` tool](/reference/mcp/).
+when `problems` is above zero. The same document, without `--fix`, is the MCP
+server's [`doctor` tool](/reference/mcp/): it only looks.
 
 ## Related commands
 

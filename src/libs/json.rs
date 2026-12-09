@@ -726,6 +726,24 @@ pub struct DoctorCheck {
     pub detail: Option<String>,
     /// What to run, or what to change.
     pub fix: Option<String>,
+    /// What `kasl doctor --fix` does about it, as a stable word:
+    /// `start_watcher`, `enable_autostart`, `close_pauses`, `vacuum`,
+    /// `reindex`, `save_config`, `sign_in`, `flush_queue`, `set_up_plugin`;
+    /// `null` when it is not kasl's to do.
+    pub repair: Option<&'static str>,
+}
+
+/// One repair `kasl doctor --fix` made.
+#[derive(Debug, Clone, Serialize)]
+pub struct DoctorRepair {
+    /// The line that asked for it: its `section` and `check`.
+    pub section: &'static str,
+    pub check: &'static str,
+    /// The repair, as `DoctorCheck::repair` names it.
+    pub repair: &'static str,
+    /// `fixed`, `skipped` (it needs a terminal to ask in) or `failed`.
+    pub outcome: &'static str,
+    pub message: String,
 }
 
 /// Whether this machine's kasl is in working order: `kasl doctor`.
@@ -737,6 +755,8 @@ pub struct Doctor {
     pub problems: usize,
     pub warnings: usize,
     pub checks: Vec<DoctorCheck>,
+    /// What `--fix` did, before the checks were taken again; `[]` without it.
+    pub repairs: Vec<DoctorRepair>,
 }
 
 /// One kind of data the server stores.
