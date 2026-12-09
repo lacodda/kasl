@@ -68,6 +68,24 @@ and the tasks as markdown, ready to paste:
 kasl standup --last
 ```
 
+The next morning the standup is already written:
+
+```console
+$ kasl standup --last
+## Saturday, August 8, 2026
+
+Worked 7h 37m, 09:12-18:04.
+
+**Done**
+
+- PROJ-412 Fix session timeout on the settings page - stale cookie jar
+- Review PR #318: pause merging
+
+**In progress**
+
+- PROJ-419 Draft migration for protected pauses (60%) - backfill pending
+```
+
 ## During the day: the parts the monitor cannot see
 
 The monitor watches the keyboard and the mouse. An hour in a meeting room, a
@@ -137,6 +155,25 @@ kasl end
 ```bash
 kasl sum            # the month so far, day by day
 kasl report --month # file the monthly summary
+```
+
+The month accumulates one day at a time:
+
+```console
+$ kasl sum
+Working hours for August, 2026
+
++------------+-------+--------------+
+| DATE       | HOURS | PRODUCTIVITY |
++------------+-------+--------------+
+| 2026-08-07 | 08:04 | 94.7%        |
+| 2026-08-08 | 07:37 | 96.1%        |
+|            |       |              |
+| TOTAL      | 15:41 |              |
+| AVERAGE    | 07:50 |              |
++------------+-------+--------------+
+
+Monthly work productivity: 95.4%
 ```
 
 For a time sheet that wants hours rather than intervals, export the hourly

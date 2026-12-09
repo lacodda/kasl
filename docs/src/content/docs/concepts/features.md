@@ -194,6 +194,60 @@ See [Troubleshooting](/guides/troubleshooting/) for how to use this when somethi
 - Jira and SiServer passwords live in the OS keyring - Credential Manager on Windows, Keychain on macOS, Secret Service on Linux - under the service name `lacodda.kasl`. Nothing is encrypted with a key compiled into the binary; that scheme was removed in 1.0 (see [ADR 0001](https://github.com/lacodda/kasl/blob/main/docs/adr/0001-os-keyring.md)).
 - The GitLab plugin's token lives in the OS keyring as `plugin.gitlab.token`. The reporting server's `auth_token` is stored as plain text in `config.json`, because it is read by the unattended background daemon and has no interactive prompt to fall back to. Keep the data directory private.
 
+## A Watcher That Does Not Die Quietly
+
+A keeper starts the watcher again when it crashes and writes down why, and every command says so when nothing is recording. [`kasl doctor`](/reference/doctor/) checks the watcher, the database, the config, the Jira and SiServer sign-ins and the team server - its token and whether the clocks agree - and names the command to run for each line that needs one; `kasl doctor --fix` runs what kasl can run itself.
+
+The workday itself starts on sustained activity (`activity_threshold`) rather than the first stray keypress, and pauses close when you come back, so the productivity figure means something.
+
+## Triaging the Inbox
+
+Beyond `task find`, the issues and merge requests waiting on you in Jira and GitLab share one inbox. `kasl inbox triage` walks a slice of the backlog issue by issue, and snoozing puts an issue down until a date and brings it back by itself. Rules settle the rest once: pin what is High, hide Epics, tag work by project.
+
+A desktop notification about an inbox issue carries Take, Snooze and Dismiss, so most of the backlog is triaged without opening a terminal. This works on Windows and Linux; on macOS the notification API cannot report a click, so the buttons are left out rather than drawn dead.
+
+## Jira Kept in Step
+
+Taking an inbox issue can start it in Jira, finishing its task offers to close or comment on the issue, and an issue Jira resolves offers to finish the task. Moves go by Jira's status category, not by name, so a translated or custom workflow needs no setup.
+
+## The Day in Your Prompt
+
+[`kasl status`](/reference/status/) prints one line for a shell prompt or a status bar - `6h 40m | paused 12m | inbox 9 (3 new)`, or `watch off` when nothing is recording. [`kasl standup`](/reference/standup/) sums up the day or the week as markdown, for the standup or written into your daily note with `--append`. See [The day in your prompt](/guides/prompt-line/).
+
+## A Way Back
+
+`kasl undo` puts back the task, pause, tag or template the last remove command deleted - tags and all - for thirty days.
+
+## Honest Numbers
+
+kasl records absences rather than inventing them, and says so when a day falls below your reporting threshold. Reports go where they need to: one command files the day or the month to your corporate API, and exports cover CSV, JSON and Excel, hourly breakdown included.
+
+## What Leaves the Machine
+
+Both channels can be read before anything is sent. `kasl server manifest` prints what the team server stores about you, in that installation's own words, read from the server rather than described in the docs. `kasl report --send --show` prints the payload the corporate API would receive, field by field, and sends nothing.
+
+Passwords live in the OS keyring (see [Credentials and Secrets](#credentials-and-secrets)).
+
+## Nothing That Hangs
+
+Every prompt checks for a terminal first, so kasl under cron or under the daemon fails with the flag you needed instead of waiting for an answer nobody can give.
+
+## Plugins
+
+A program named `kasl-plugin-*` hears the day end and the report go out, runs on a day or an issue by hand, feeds the inbox beside Jira, or offers the day's tasks. `kasl plugin list` shows what is installed and what each needs. GitLab is one plugin, and it comes in the box. See [Plugins](/reference/plugin/).
+
+## Your Coding Assistant
+
+[`kasl mcp`](/reference/mcp/) serves the day, the week, tasks and the inbox to Claude Code or any MCP client: read-only, the same documents `--json` prints, connected by you and not by the installer.
+
+## A Team Server
+
+`kasl server connect` points this machine at a self-hosted [kasl-server](https://github.com/lacodda/kasl-server). A day that cannot be delivered is queued, and the next push carries the backlog with it. `kasl server pulse enable` lets the team dashboard show whether you are working right now - off until you turn it on. Connecting is optional and changes nothing locally. See [`server`](/reference/server/).
+
+## A Short Alias and Completions
+
+`ka` is installed beside `kasl` as a *link* to the same binary, so an update can never leave one behind (see [Getting started](/getting-started/)). Completions are available for bash, zsh, fish, PowerShell and elvish; see [`completions`](/reference/completions/).
+
 ## Cross-Platform Support
 
 kasl builds and runs on Windows 10+, macOS, and Linux, with no runtime dependencies beyond the OS keyring backend. Official release binaries target:
