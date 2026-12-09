@@ -669,6 +669,50 @@ async fn where_the_data_goes_is_read_and_its_absence_is_not_invented() {
 }
 
 #[tokio::test]
+async fn who_sees_the_pay_is_read_by_name_and_its_absence_is_not_invented() {
+    let server = MockServer::start().await;
+    let mut body = manifest_body("full");
+    body.as_object_mut().unwrap().insert(
+        "pay_visible_to".to_string(),
+        serde_json::json!(["Sam Whitfield, an administrator", "Ada Lovelace, finance"]),
+    );
+    Mock::given(method("GET"))
+        .and(path("/api/v1/privacy/agent"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+    let manifest = client_for(&server).privacy("token").await.unwrap();
+    assert_eq!(
+        manifest.pay_visible_to.as_deref(),
+        Some(&["Sam Whitfield, an administrator".to_string(), "Ada Lovelace, finance".to_string()][..])
+    );
+    let printed = serde_json::to_value(kasl::libs::json::Manifest::from(manifest)).unwrap();
+    assert_eq!(printed["pay_visible_to"][0], "Sam Whitfield, an administrator");
+
+    // Nobody but the person, said as an empty list...
+    let nobody = MockServer::start().await;
+    let mut body = manifest_body("full");
+    body.as_object_mut().unwrap().insert("pay_visible_to".to_string(), serde_json::json!([]));
+    Mock::given(method("GET"))
+        .and(path("/api/v1/privacy/agent"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&nobody)
+        .await;
+    assert_eq!(client_for(&nobody).privacy("token").await.unwrap().pay_visible_to, Some(vec![]));
+
+    // ...is not what a server older than 0.36 means by saying nothing.
+    let old = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/privacy/agent"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(manifest_body("full")))
+        .mount(&old)
+        .await;
+    let manifest = client_for(&old).privacy("token").await.unwrap();
+    assert_eq!(manifest.pay_visible_to, None);
+    assert!(serde_json::to_value(kasl::libs::json::Manifest::from(manifest)).unwrap()["pay_visible_to"].is_null());
+}
+
+#[tokio::test]
 async fn a_manifest_without_a_timestamp_is_still_read() {
     let server = MockServer::start().await;
     // A server that does not record when the level was set. The field being

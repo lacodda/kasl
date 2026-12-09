@@ -608,6 +608,10 @@ The day is unchanged here and stays queued - `kasl server flush` sends it when t
     KaslServerPrivacyBullet(String), // one line of a list the server sent
     #[display("Who can see it:")]
     KaslServerPrivacyVisibleHeading,
+    #[display("Who can see your pay:")]
+    KaslServerPrivacyPayHeading,
+    #[display("  Nobody but you.")]
+    KaslServerPrivacyPayNobody,
     #[display("Sent outside this server:")]
     KaslServerPrivacySentHeading,
     #[display("  Nothing about you is sent anywhere else. What is kept stays on this server.")]

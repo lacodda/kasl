@@ -630,6 +630,19 @@ async fn manifest(json: bool) -> Result<()> {
         msg_print!(Message::KaslServerPrivacyBullet(line));
     }
 
+    // Named person by person: the money lines under "What it stores" promise
+    // each one who can see pay is named here.
+    msg_print!(Message::KaslServerPrivacyPayHeading);
+    match manifest.pay_visible_to {
+        None => msg_print!(Message::KaslServerPrivacyNotSaid("0.36")),
+        Some(people) if people.is_empty() => msg_print!(Message::KaslServerPrivacyPayNobody),
+        Some(people) => {
+            for person in people {
+                msg_print!(Message::KaslServerPrivacyBullet(person));
+            }
+        }
+    }
+
     // Both lists are said even when empty: "nothing leaves" is a promise the
     // server made, and a section that appeared only when something did would
     // make its absence say nothing. A server too old to have the list says

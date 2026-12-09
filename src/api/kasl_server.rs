@@ -142,6 +142,12 @@ pub struct PrivacyManifest {
     /// Who can see a given person's data.
     pub visible_to: Vec<String>,
 
+    /// Who can see this person's pay, by name and role: the holders of the
+    /// finance privilege (kasl-server 0.36). An empty list says nobody but
+    /// the person; `None` from an older server, which does not say.
+    #[serde(default)]
+    pub pay_visible_to: Option<Vec<String>>,
+
     /// What leaves the server on its own, and where to: a chat channel that
     /// hears about alerts and closed days (kasl-server 0.23, ADR 0019).
     ///

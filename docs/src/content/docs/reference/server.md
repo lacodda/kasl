@@ -301,6 +301,8 @@ Who can see it:
   you, in your own account
   the manager of your department
   administrators of this installation
+Who can see your pay:
+  Sam Whitfield, an administrator
 Sent outside this server:
   a Slack channel (team) - about everyone: alerts about your day; a day you closed
 Read from outside this server:
@@ -312,6 +314,8 @@ The level is the installation's, set by an administrator on the server. kasl sho
 ```
 
 Every word of that comes from the server. The manifest is generated there from the level the server actually enforces when a day arrives, not written by hand and not kept here - so it describes the installation you report to rather than the one kasl was built against, and it cannot claim a restraint the server does not apply. The last-set time is the exception to "printed as received": the server reports it in UTC and kasl shows it in your own time zone.
+
+"Who can see your pay" names each person who can, with their role: the holders of the server's finance privilege. "Nobody but you." means the server says no one else can. A server older than 0.36 does not say, and the section says so rather than guessing either way.
 
 Two lists say where your data goes besides the server's own pages:
 
@@ -530,11 +534,13 @@ Not connected, it is the pulse switched off: `enabled: false`, the rest
 
 `kasl server manifest --json` carries the manifest's fields as the server sent
 them - `level`, `summary`, `stored` (a list of `{what, detail}`),
-`never_collected`, `visible_to`, `sent_elsewhere` (a list of `{to, about,
-what}`), `read_elsewhere` (a list of `{through, by, about, what}`), `retention`,
-`on_change` - and `updated_at` in local time, `null` when the server does not
-record when the level was set. `sent_elsewhere` and `read_elsewhere` are `null`
-from a server too old to say, and `[]` when it says nothing leaves.
+`never_collected`, `visible_to`, `pay_visible_to` (who can see your pay, by name
+and role), `sent_elsewhere` (a list of `{to, about, what}`), `read_elsewhere` (a
+list of `{through, by, about, what}`), `retention`, `on_change` - and
+`updated_at` in local time, `null` when the server does not record when the
+level was set. `pay_visible_to`, `sent_elsewhere` and `read_elsewhere` are
+`null` from a server too old to say; `[]` means nobody else sees your pay, or
+that nothing leaves.
 
 ## Examples
 

@@ -754,6 +754,9 @@ pub struct Manifest {
     pub stored: Vec<Stored>,
     pub never_collected: Vec<String>,
     pub visible_to: Vec<String>,
+    /// Who can see this person's pay, by name and role; `null` when the
+    /// server is too old to say, `[]` when nobody but the person can.
+    pub pay_visible_to: Option<Vec<String>>,
     /// Where the server sends things about this person; `null` when the
     /// server is too old to say, `[]` when it says nothing leaves.
     pub sent_elsewhere: Option<Vec<SentElsewhere>>,
@@ -798,6 +801,7 @@ impl From<crate::api::kasl_server::PrivacyManifest> for Manifest {
                 .collect(),
             never_collected: manifest.never_collected,
             visible_to: manifest.visible_to,
+            pay_visible_to: manifest.pay_visible_to,
             sent_elsewhere: manifest.sent_elsewhere.map(|places| {
                 places
                     .into_iter()
