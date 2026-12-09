@@ -15,11 +15,8 @@
 //! kasl undo --list
 //! ```
 
-use crate::db::server_outbox::ServerOutbox;
 use crate::db::trash::{Kind, RETENTION_DAYS, Removal, Trash};
-use crate::db::workdays::Workdays;
-use crate::libs::config::Config;
-use crate::libs::json;
+use crate::libs::{day_delivery, json};
 use crate::libs::messages::Message;
 use crate::libs::output::{self, Format};
 use crate::libs::pulse::format_ago;
@@ -109,32 +106,13 @@ fn list(json: bool) -> Result<()> {
 }
 
 /// Queues the days a restored task or pause belongs to, when this machine
-/// reports to a kasl-server.
-///
-/// An upload says "these are all the tasks of the day", so a day pushed
-/// between the removal and the undo left the server without the task; only
-/// sending the day again brings it back there. The outbox holds a date, and
-/// the day is rebuilt when it goes - whether or not it went in between is not
-/// worth finding out. A date with no workday has nothing to send.
+/// reports to a kasl-server ([`day_delivery::queue_changed_days`]).
 fn queue_for_the_server(removal: &Removal) -> Result<Vec<NaiveDate>> {
-    if !matches!(removal.kind, Kind::Task | Kind::Pause) || Config::read().unwrap_or_default().kasl_server.is_none() {
+    if !matches!(removal.kind, Kind::Task | Kind::Pause) {
         return Ok(vec![]);
     }
-
-    let mut dates: Vec<NaiveDate> = removal.items.iter().filter_map(|item| item.date).collect();
-    dates.sort_unstable();
-    dates.dedup();
-
-    let mut workdays = Workdays::new()?;
-    let mut outbox = ServerOutbox::new()?;
-    let mut queued = Vec::new();
-    for date in dates {
-        if workdays.fetch(date)?.is_some() {
-            outbox.enqueue(date, QUEUED_BECAUSE)?;
-            queued.push(date);
-        }
-    }
-    Ok(queued)
+    let dates: Vec<NaiveDate> = removal.items.iter().filter_map(|item| item.date).collect();
+    day_delivery::queue_changed_days(&dates, QUEUED_BECAUSE)
 }
 
 /// One line per row of a removal, under its heading.

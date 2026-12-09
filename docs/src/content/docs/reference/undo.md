@@ -84,6 +84,12 @@ $ kasl undo
 
 A day with no workday on record has nothing to send and is not queued.
 
+The removal itself works the same way: `kasl task remove` and
+`kasl pauses remove` queue the day of every task or pause they take away, so a
+day pushed before the removal does not keep it on the server. That happens
+quietly - `kasl server queue` lists the day, with "changed by a removal" as
+the reason.
+
 ## Listing
 
 ```text

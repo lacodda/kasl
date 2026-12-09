@@ -25,6 +25,36 @@ use crate::libs::day_upload::build_day_upload;
 use anyhow::Result;
 use chrono::NaiveDate;
 
+/// Queues days whose tasks or pauses changed after they may have gone up, when
+/// this machine reports to a kasl-server; returns the dates queued.
+///
+/// An upload says "these are all the tasks and pauses of the day", so a day
+/// pushed before a task was removed keeps it on the server, and one pushed
+/// between a removal and its undo stays without it; only sending the day
+/// again puts the server right. The outbox holds a date, and the day is
+/// rebuilt when it goes - whether it went before is not worth finding out,
+/// and today's next push takes its own date off the queue. A date with no
+/// workday has nothing to send.
+pub fn queue_changed_days(dates: &[NaiveDate], reason: &str) -> Result<Vec<NaiveDate>> {
+    if dates.is_empty() || crate::libs::config::Config::read().unwrap_or_default().kasl_server.is_none() {
+        return Ok(vec![]);
+    }
+    let mut dates = dates.to_vec();
+    dates.sort_unstable();
+    dates.dedup();
+
+    let mut workdays = crate::db::workdays::Workdays::new()?;
+    let mut outbox = ServerOutbox::new()?;
+    let mut queued = Vec::new();
+    for date in dates {
+        if workdays.fetch(date)?.is_some() {
+            outbox.enqueue(date, reason)?;
+            queued.push(date);
+        }
+    }
+    Ok(queued)
+}
+
 /// How many days go in one request.
 ///
 /// The server caps a batch and answers `413` past it (`KASL_MAX_BATCH_DAYS`,

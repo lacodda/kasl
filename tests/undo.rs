@@ -401,6 +401,45 @@ mod tests {
         assert_eq!(queue["days"][0]["date"], today.to_string());
     }
 
+    /// The other direction: a day pushed before a task or a pause was removed
+    /// keeps it on the server until the day is sent again, so the removal
+    /// queues it - and only days that were worked, which have something to send.
+    #[test_context(UndoTestContext)]
+    #[serial]
+    #[test]
+    fn a_day_a_removal_changed_is_owed_to_the_server_again(ctx: &mut UndoTestContext) {
+        let dir = ctx.temp_dir.path();
+        std::fs::write(
+            DataStorage::new().get_path("config.json").unwrap(),
+            r#"{"kasl_server": {"url": "https://kasl.example.com"}}"#,
+        )
+        .unwrap();
+        let today = Local::now().date_naive();
+        Workdays::new().unwrap().insert_start(today).unwrap();
+
+        let mut tasks = Tasks::new().unwrap();
+        let stray = add_task(&mut tasks, "On a day that was not worked");
+        tasks
+            .conn
+            .execute("UPDATE tasks SET timestamp = datetime(timestamp, '-40 days') WHERE id = ?1", [stray])
+            .unwrap();
+        tasks.delete(stray).unwrap();
+        let queue = kasl(dir, &["server", "queue", "--json"]);
+        let queue: Value = serde_json::from_slice(&queue.stdout).unwrap();
+        assert_eq!(queue["days"], serde_json::json!([]), "a day with no workday has nothing to send: {queue:#}");
+
+        let pauses = Pauses::new().unwrap();
+        // A moment of today whatever the hour: an hour ago is yesterday at 00:30.
+        let start = today.and_hms_opt(0, 1, 0).unwrap();
+        let id = pauses.insert_manual(start, TimeDelta::minutes(15), true, None).unwrap();
+        pauses.delete(id as i32).unwrap();
+
+        let queue = kasl(dir, &["server", "queue", "--json"]);
+        let queue: Value = serde_json::from_slice(&queue.stdout).unwrap();
+        assert_eq!(queue["days"].as_array().unwrap().len(), 1, "{queue:#}");
+        assert_eq!(queue["days"][0]["date"], start.date().to_string());
+    }
+
     /// A machine that reports to no server owes it nothing: the outbox must
     /// not fill with days nobody will ever collect.
     #[test_context(UndoTestContext)]

@@ -139,8 +139,10 @@ pub struct Removal {
 /// and the tag links that go with them - in the trash as one operation.
 ///
 /// The only way a row of these tables is deleted, so there is no removal
-/// that `kasl undo` does not know. Unknown ids are not counted; the return
-/// is the number of rows removed.
+/// that `kasl undo` does not know - and none that leaves a kasl-server with a
+/// day this machine no longer has: the days a removed task or pause belonged
+/// to are queued to go up again, as `kasl undo` queues the days it puts back.
+/// Unknown ids are not counted; the return is the number of rows removed.
 pub fn remove(conn: &Connection, kind: Kind, ids: &[i64]) -> Result<usize> {
     if ids.is_empty() {
         return Ok(0);
@@ -190,8 +192,22 @@ pub fn remove(conn: &Connection, kind: Kind, ids: &[i64]) -> Result<usize> {
     }
 
     tx.commit()?;
+
+    if matches!(kind, Kind::Task | Kind::Pause) {
+        let dates: Vec<NaiveDate> = rows.iter().filter_map(|row| item(kind, 0, None, row).date).collect();
+        // The removal stands whatever happens here: it is committed, and a
+        // day left unqueued is one `kasl server backfill` sends again.
+        match crate::libs::day_delivery::queue_changed_days(&dates, QUEUED_BY_REMOVAL) {
+            Ok(queued) if !queued.is_empty() => tracing::info!("Queued for kasl-server, a {} was removed from them: {queued:?}", kind.name()),
+            Ok(_) => {}
+            Err(error) => tracing::warn!("The days a removal changed could not be queued for kasl-server: {error:#}"),
+        }
+    }
     Ok(removed)
 }
+
+/// Why a day a removal changed is in the outbox, as `kasl server queue` shows it.
+const QUEUED_BY_REMOVAL: &str = "changed by a removal";
 
 /// Access to the trash for `kasl undo`.
 pub struct Trash {

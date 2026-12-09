@@ -176,6 +176,8 @@ Two properties are worth knowing:
 
 **A queued day is rebuilt when it is sent, not replayed as it was.** The queue holds a date, not a stored copy of the payload. A day you correct while the network is down arrives corrected.
 
+A day lands in the queue for one more reason than a failed push: its tasks or pauses changed after it may have gone up. Removing a task or a pause, and putting one back with [`kasl undo`](/reference/undo/#with-a-team-server), queues its day, because a day the server already has would otherwise keep the old version.
+
 **A backlog goes in one request.** The server takes a batch of days and answers about each one separately, so a single day it will not accept does not strand the rest behind it. Long backlogs are split into batches automatically.
 
 ### `kasl server push` carries the backlog
