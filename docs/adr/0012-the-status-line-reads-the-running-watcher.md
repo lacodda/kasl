@@ -26,3 +26,5 @@ The day's figure has a second question: the report counts a pause only once it i
 The line never reports a break that a dead watcher left behind, and never claims a state nobody is watching. It reads one PID file, one process handle and the local database - no network.
 
 Counting a pause in progress in `DayWork` itself - so the report, the status line and the pulse all stop counting a break as work while it runs - is left as its own change: it touches every reader of a day, and it needs the same "which open pause is live" rule this ADR introduces, which is now there to use.
+
+That change is [ADR 0021](0021-an-open-pause-ends-now-or-where-it-was-last-seen.md): `DayWork` now counts the pause going on now, and the next watcher closes a pause a dead one left open, where it was last seen in it.

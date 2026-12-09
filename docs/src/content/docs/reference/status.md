@@ -51,19 +51,19 @@ bash and zsh: [The day in your prompt](/guides/prompt-line/).
 
 The watcher writes a pause down when it opens it and closes the row when you
 come back, so an open row in the database is a pause in progress - unless the
-watcher that opened it was killed before it could close it. Such a row stays
-open for good. `status` counts an open pause only when the watcher running
-now opened it: one that began after that watcher started. A pause an earlier
-watcher left behind never reads as a break happening now.
+watcher that opened it was killed before it could close it. `status` counts an
+open pause only when the watcher running now opened it: one that began after
+that watcher started. A pause an earlier watcher left behind never reads as a
+break happening now; the next watcher closes it where it was last seen in it.
 
 ### While a pause runs
 
-The day's figure is the report's, and the report counts a pause in progress as
-work until it ends: it becomes a pause once it is over, and then only if it
-lasted `min_pause_duration`. So during a long break the day's figure keeps
-growing next to `paused 25m`, and drops back when you return. That is the
-report's arithmetic, kept here on purpose - the prompt never shows a number
-`kasl report` would not.
+The day's figure is the report's, and the report counts the pause going on now
+as a pause: it ends, for the arithmetic, at this moment. Once it is longer
+than `min_pause_duration` it is a long pause, and the day's figure stops
+growing next to `paused 25m` until you come back. A shorter one counts as work
+until then, as a short pause does once it is over. The prompt never shows a
+number `kasl report` would not.
 
 ## JSON output
 

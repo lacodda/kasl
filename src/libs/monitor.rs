@@ -36,7 +36,10 @@ use rdev::{EventType, listen};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::time::{self, Duration, Instant};
-use tracing::{Level, debug, instrument, span};
+use tracing::{Level, debug, info, instrument, span, warn};
+
+/// How often the monitor notes that it is still in its pause.
+const SEEN_EVERY: Duration = Duration::from_secs(60);
 
 /// The two states the loop moves between.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -82,6 +85,9 @@ pub struct Monitor {
     /// open there long after the person came back.
     in_pause: Arc<AtomicBool>,
 
+    /// When the open pause was last noted as seen ([`Pauses::mark_seen`]).
+    seen_noted: Option<Instant>,
+
     /// Why the input listener stopped, once it has.
     ///
     /// Written by the listener's thread as it ends - on an error from the
@@ -120,6 +126,14 @@ impl Monitor {
 
         let pauses = Pauses::new()?;
         let workdays = Workdays::new()?;
+
+        // A pause open now was opened by a watcher that is gone: this one has
+        // opened nothing yet. It closes where that watcher was last seen in it.
+        match pauses.close_left_open(None) {
+            Ok(0) => {}
+            Ok(closed) => info!("Closed {closed} pause(s) a stopped watcher left open"),
+            Err(error) => warn!("The pauses a stopped watcher left open could not be closed: {error:#}"),
+        }
 
         let last_activity = Arc::new(Mutex::new(Instant::now()));
         let activity_start = Arc::new(Mutex::new(None));
@@ -178,6 +192,7 @@ impl Monitor {
             activity_start,
             state: State::Active,
             in_pause: Arc::new(AtomicBool::new(false)),
+            seen_noted: None,
             listener_stopped,
         })
     }
@@ -254,7 +269,15 @@ impl Monitor {
                         });
                     }
                 }
-                // InPause with no activity: nothing to do.
+                // InPause with no activity: the pause goes on, and is seen to.
+                State::InPause => {
+                    if let Err(e) = self.note_pause_seen() {
+                        msg_error!(Message::DatabaseOperationFailed {
+                            operation: "note_pause_seen".to_string(),
+                            error: e.to_string()
+                        });
+                    }
+                }
                 _ => {}
             }
 
@@ -340,12 +363,28 @@ impl Monitor {
             self.pauses.insert_start_with_time(pause_start_time)?;
 
             self.enter(State::InPause);
+            self.seen_noted = None;
 
             // Reset the streak so a post-pause workday start requires
             // sustained activity again.
             *self.activity_start.lock().unwrap() = None;
         }
 
+        Ok(())
+    }
+
+    /// Notes, once a minute, that the watcher is still in its pause.
+    ///
+    /// A watcher can die in a pause - a shutdown over lunch, an installer, a
+    /// crash - and never close it. What it noted last is where the next
+    /// watcher closes the pause ([`Pauses::close_left_open`]): within a
+    /// minute of the truth, instead of at an unknown moment.
+    fn note_pause_seen(&mut self) -> Result<()> {
+        if self.seen_noted.is_some_and(|noted| noted.elapsed() < SEEN_EVERY) {
+            return Ok(());
+        }
+        self.pauses.mark_seen()?;
+        self.seen_noted = Some(Instant::now());
         Ok(())
     }
 

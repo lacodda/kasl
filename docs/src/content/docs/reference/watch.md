@@ -62,6 +62,11 @@ mailbox or the pulse panicking, ends the watcher with a failure rather than
 leaving it half-working. A watcher whose listener has gone hears no input,
 and used to record one pause that never ended.
 
+A watcher stopped in the middle of a pause - a crash, a shutdown over lunch -
+cannot close it. While in a pause the watcher notes once a minute that it is
+still there, and the next one to start closes such a pause where it was last
+seen: the break stays a break, and the time after it is time nobody watched.
+
 `kasl watch --foreground` has no keeper: whoever started it keeps it. That is
 how the systemd unit [`kasl autostart enable`](/reference/autostart/) writes
 on Linux works - systemd starts the foreground watcher again after a failure,

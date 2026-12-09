@@ -29,13 +29,15 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Arc;
 
 // An open pause has end IS NULL; duration is stored in seconds on close.
+// `seen` is the last moment the watcher that opened the pause was seen in it.
 const SCHEMA_PAUSES: &str = "CREATE TABLE IF NOT EXISTS pauses (
     id INTEGER NOT NULL PRIMARY KEY,
     start TIMESTAMP NOT NULL,
     end TIMESTAMP,
     duration INTEGER,
     protected INTEGER NOT NULL DEFAULT 0,
-    reason TEXT
+    reason TEXT,
+    seen TIMESTAMP
 )";
 
 const INSERT_PAUSE: &str = "INSERT INTO pauses (start) VALUES (datetime(CURRENT_TIMESTAMP, 'localtime'))";
@@ -49,13 +51,24 @@ const SELECT_LAST_PAUSE: &str = "SELECT id, start FROM pauses WHERE end IS NULL 
 /// The newest open pause that began at or after a moment.
 const SELECT_OPEN_PAUSE_SINCE: &str = "SELECT start FROM pauses WHERE end IS NULL AND start >= ?1 ORDER BY id DESC LIMIT 1";
 
-/// Select all completed pauses for a specific date.
+/// Select every pause of a date, the open ones too.
 ///
-/// Retrieves every completed pause (end IS NOT NULL) for the given date
-/// ordered chronologically. Duration filtering is performed in Rust after
-/// merging consecutive pauses, so no threshold is applied here.
+/// Ordered chronologically. An open pause is read up to where it is known to
+/// last (see [`Pauses::get_daily_pauses`]), and duration filtering is
+/// performed in Rust after merging consecutive pauses, so no threshold is
+/// applied here.
 const SELECT_DAILY_PAUSES: &str =
-    "SELECT id, start, end, duration, protected FROM pauses WHERE date(start) = date(?1) AND end IS NOT NULL ORDER BY start ASC, id ASC";
+    "SELECT id, start, end, duration, protected, seen FROM pauses WHERE date(start) = date(?1) ORDER BY start ASC, id ASC";
+
+/// Every open pause, oldest first, with the last moment it was seen.
+const SELECT_OPEN_PAUSES: &str = "SELECT id, start, seen FROM pauses WHERE end IS NULL ORDER BY start ASC, id ASC";
+
+/// Closes one open pause at a stated moment.
+const CLOSE_PAUSE_AT: &str = "UPDATE pauses SET end = ?1, duration = ?2 WHERE id = ?3 AND end IS NULL";
+
+/// Marks the newest open pause as seen now.
+const UPDATE_PAUSE_SEEN: &str =
+    "UPDATE pauses SET seen = datetime(CURRENT_TIMESTAMP, 'localtime') WHERE id = (SELECT id FROM pauses WHERE end IS NULL ORDER BY id DESC LIMIT 1)";
 
 /// Insert a complete manual pause with explicit start, end and duration.
 ///
@@ -271,9 +284,15 @@ impl Pauses {
         Ok(pauses.into_iter().find(|p| p.end.map(|p_end| p.start < end && start < p_end).unwrap_or(false)))
     }
 
-    /// Returns the date's completed pauses: fetched chronologically, merged
-    /// across insignificant gaps, then filtered by the configured threshold
-    /// (see the comments in the body for the exact rules).
+    /// Returns the date's pauses: fetched chronologically, merged across
+    /// insignificant gaps, then filtered by the configured threshold (see the
+    /// comments in the body for the exact rules).
+    ///
+    /// An open pause is read as ending where it is known to last
+    /// ([`open_until`]): the running watcher's pause now, so a break counts as
+    /// a break while it runs - in the report, the status line and everything
+    /// else that reads a day - and one a watcher that is gone left open where
+    /// that watcher was last seen in it. Every pause returned has an end.
     ///
     /// ```rust,no_run
     /// # use kasl::db::pauses::Pauses;
@@ -293,27 +312,56 @@ impl Pauses {
     /// ```
     pub fn get_daily_pauses(&self, date: NaiveDate) -> Result<Vec<Pause>> {
         let date_str = date.format("%Y-%m-%d").to_string();
-        let conn_guard = self.conn.lock();
-        // Fetch all completed pauses for the date, ordered chronologically.
-        let mut stmt = conn_guard.prepare(SELECT_DAILY_PAUSES)?;
-        let pause_iter = stmt.query_map([&date_str], |row| {
-            let duration: i64 = row.get(3).unwrap_or(0);
-
+        let rows = {
+            let conn_guard = self.conn.lock();
+            // Fetch every pause of the date, ordered chronologically.
+            let mut stmt = conn_guard.prepare(SELECT_DAILY_PAUSES)?;
             // The moments go through rusqlite's own conversion, as the
             // workdays do: a fraction of a second or a `T` is read, anything
             // else is an error naming the column rather than a panic.
-            Ok(Pause {
-                id: row.get(0)?,
-                start: row.get(1)?,
-                end: row.get(2)?,
-                duration: Some(TimeDelta::seconds(duration)),
-                protected: row.get::<_, i64>(4).unwrap_or(0) != 0,
-            })
-        })?;
+            let rows = stmt.query_map([&date_str], |row| {
+                Ok(Row {
+                    id: row.get(0)?,
+                    start: row.get(1)?,
+                    end: row.get(2)?,
+                    duration: row.get::<_, Option<i64>>(3).ok().flatten().unwrap_or(0),
+                    protected: row.get::<_, i64>(4).unwrap_or(0) != 0,
+                    seen: row.get(5)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<Row>>>()
+                .with_context(|| format!("cannot read the pauses of {date_str}"))?
+        };
 
-        let pauses = pause_iter
-            .collect::<rusqlite::Result<Vec<Pause>>>()
-            .with_context(|| format!("cannot read the pauses of {date_str}"))?;
+        // An open pause is read up to where it is known to last. Whose it is
+        // takes a look at the running watcher, so that is asked only when
+        // there is an open pause to judge.
+        let now = Local::now().naive_local();
+        let mut live_since: Option<Option<NaiveDateTime>> = None;
+        let pauses: Vec<Pause> = rows
+            .into_iter()
+            .filter_map(|row| {
+                let (end, duration) = match row.end {
+                    Some(end) => (end, TimeDelta::seconds(row.duration)),
+                    None => {
+                        let live = *live_since.get_or_insert_with(crate::libs::daemon::running_since);
+                        let until = open_until(row.start, row.seen, live, now);
+                        // Never seen past its start: nothing is known of it.
+                        if until <= row.start {
+                            return None;
+                        }
+                        (until, until - row.start)
+                    }
+                };
+                Some(Pause {
+                    id: row.id,
+                    start: row.start,
+                    end: Some(end),
+                    duration: Some(duration),
+                    protected: row.protected,
+                })
+            })
+            .collect();
 
         // Merge consecutive pauses separated only by an insignificant gap so that
         // a chain of adjacent pauses (split by a stray input) is treated as a
@@ -366,6 +414,53 @@ impl Pauses {
             .optional()
             .context("cannot read the open pause")?;
         Ok(start)
+    }
+
+    /// The pauses a watcher that is gone left open: every open pause but the
+    /// one the running watcher has open, oldest first.
+    ///
+    /// `live_since` is when the running watcher started
+    /// ([`crate::libs::daemon::running_since`]); `None` when none runs, and
+    /// then every open pause was left by one that is gone.
+    pub fn left_open(&self, live_since: Option<NaiveDateTime>) -> Result<Vec<LeftOpen>> {
+        let conn_guard = self.conn.lock();
+        left_open_in(&conn_guard, live_since)
+    }
+
+    /// Closes the pauses a watcher that is gone left open, each where it was
+    /// last seen in it; returns how many.
+    ///
+    /// A watcher killed mid-pause - a shutdown during lunch, an installer, a
+    /// crash - never closes its row, and nothing else would: the next watcher
+    /// starts active and closes only the pause it opens. Closed at the last
+    /// moment the watcher was seen in it, the pause keeps what is known of it
+    /// and claims nothing about the time after: a row from before `seen` was
+    /// recorded closes at its start, which is what every report read it as.
+    pub fn close_left_open(&self, live_since: Option<NaiveDateTime>) -> Result<usize> {
+        let left = self.left_open(live_since)?;
+        let conn_guard = self.conn.lock();
+        let mut closed = 0;
+        for pause in &left {
+            closed += conn_guard.execute(
+                CLOSE_PAUSE_AT,
+                params![
+                    pause.until.format("%Y-%m-%d %H:%M:%S").to_string(),
+                    (pause.until - pause.start).num_seconds(),
+                    pause.id
+                ],
+            )?;
+        }
+        Ok(closed)
+    }
+
+    /// Notes that the watcher is still in its open pause, now.
+    ///
+    /// The monitor calls it while a pause lasts, so a pause its watcher never
+    /// got to close still says how long it was seen ([`Pauses::close_left_open`]).
+    pub fn mark_seen(&self) -> Result<()> {
+        let conn_guard = self.conn.lock();
+        conn_guard.execute(UPDATE_PAUSE_SEEN, []).context("cannot mark the open pause as seen")?;
+        Ok(())
     }
 
     /// Fetches daily pauses and keeps only the portions inside the workday bounds.
@@ -459,6 +554,94 @@ pub fn filter_pauses_to_workday(pauses: Vec<Pause>, workday: &Workday) -> Vec<Pa
             Some(pause)
         })
         .collect()
+}
+
+/// [`Pauses::left_open`] on a connection of its own - read-only will do, as
+/// `kasl doctor` opens one - whatever the schema's age: a database not yet
+/// brought to the version that notes `seen` reads every open pause as never seen.
+pub fn left_open_in(conn: &Connection, live_since: Option<NaiveDateTime>) -> Result<Vec<LeftOpen>> {
+    let has_seen: bool = conn
+        .query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('pauses') WHERE name = 'seen')", [], |row| row.get(0))
+        .context("cannot read the pauses table")?;
+    let sql = if has_seen {
+        SELECT_OPEN_PAUSES
+    } else {
+        "SELECT id, start, NULL FROM pauses WHERE end IS NULL ORDER BY start ASC, id ASC"
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, NaiveDateTime>(1)?,
+                row.get::<_, Option<NaiveDateTime>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .context("cannot read the open pauses")?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, start, _)| !live_since.is_some_and(|since| opened_by(*start, since)))
+        .map(|(id, start, seen)| LeftOpen {
+            id,
+            start,
+            until: seen.unwrap_or(start).max(start),
+        })
+        .collect())
+}
+
+/// One row of `pauses` as it is stored.
+struct Row {
+    id: i32,
+    start: NaiveDateTime,
+    end: Option<NaiveDateTime>,
+    duration: i64,
+    protected: bool,
+    seen: Option<NaiveDateTime>,
+}
+
+/// A pause a watcher that is gone left open, and where it was last seen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOpen {
+    pub id: i64,
+    pub start: NaiveDateTime,
+    /// The last moment its watcher was seen in it; its start when never.
+    pub until: NaiveDateTime,
+}
+
+/// Whether the watcher that started at `since` opened a pause that began at
+/// `start` (ADR 0012).
+///
+/// The watcher writes its PID file before its monitor sees an event, so
+/// everything it records is stamped at or after that moment. Stamps are whole
+/// seconds while `since` is not, so the second the watcher started in counts.
+fn opened_by(start: NaiveDateTime, since: NaiveDateTime) -> bool {
+    start >= since - TimeDelta::seconds(1)
+}
+
+/// Where an open pause is known to last.
+///
+/// The pause the running watcher has open (it started at `live_since`) is
+/// going on now. One a watcher that is gone left open lasted as long as that
+/// watcher was seen in it: `seen`, or its start when it never was - nothing is
+/// known of the time after, and a report counts it as it counts any time no
+/// watcher saw.
+///
+/// ```rust
+/// use chrono::NaiveDate;
+/// use kasl::db::pauses::open_until;
+///
+/// let at = |h, m| NaiveDate::from_ymd_opt(2026, 12, 9).unwrap().and_hms_opt(h, m, 0).unwrap();
+/// // The running watcher started at 09:00 and opened this pause at 12:00.
+/// assert_eq!(open_until(at(12, 0), None, Some(at(9, 0)), at(12, 25)), at(12, 25));
+/// // A watcher that is gone was last seen in its pause at 11:20.
+/// assert_eq!(open_until(at(11, 0), Some(at(11, 20)), Some(at(13, 0)), at(13, 30)), at(11, 20));
+/// ```
+pub fn open_until(start: NaiveDateTime, seen: Option<NaiveDateTime>, live_since: Option<NaiveDateTime>, now: NaiveDateTime) -> NaiveDateTime {
+    if live_since.is_some_and(|since| opened_by(start, since)) {
+        return now.max(start);
+    }
+    seen.unwrap_or(start).max(start)
 }
 
 #[cfg(test)]

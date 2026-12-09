@@ -627,6 +627,28 @@ impl MigrationManager {
             }
             Ok(())
         });
+
+        // Version 23: how long an open pause was seen.
+        //
+        // A watcher killed mid-pause never closes its row, and nobody knew
+        // how long that pause had lasted. The watcher now notes, once a
+        // minute while a pause lasts, that it is still in it; a row its
+        // watcher never closed is closed where it was last seen. Rows from
+        // before have no `seen` and close at their start, which is what
+        // every report read them as.
+        self.add_migration(23, "pauses_seen", |tx| {
+            // Asked first, so a second run of this migration (a rollback,
+            // `kasl migrations`) finds the column there and goes on.
+            let has_column: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info('pauses') WHERE name = 'seen')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !has_column {
+                tx.execute("ALTER TABLE pauses ADD COLUMN seen TIMESTAMP", [])?;
+            }
+            Ok(())
+        });
     }
 
     /// Registers a single migration in the migration system.

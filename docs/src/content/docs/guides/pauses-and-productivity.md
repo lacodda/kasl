@@ -23,6 +23,16 @@ Two consecutive pauses separated by no more than `pause_merge_gap` (30 seconds)
 are treated as one, so a single keypress in the middle of a break does not split
 it into halves that then fall below the recording threshold.
 
+A pause counts while it runs. The report, `kasl status` and everything else
+that reads a day treat the pause the watcher has open as ending now: once it is
+longer than `min_pause_duration`, the day stops growing until you come back.
+
+A watcher that is stopped in the middle of a pause - the machine shut down over
+lunch, an installer, a crash - cannot close it. While a pause lasts, the
+watcher notes once a minute that it is still in it, and the next watcher closes
+such a pause where it was last seen: what is known of it stays a pause, and the
+time after it is counted as any time no watcher saw.
+
 ## Short and long pauses are not the same thing
 
 This split drives the whole calculation. The dividing line is

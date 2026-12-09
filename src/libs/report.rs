@@ -194,8 +194,10 @@ pub fn calculate_work_intervals(workday: &Workday, end_time: NaiveDateTime, paus
         }
     }
 
-    // Add the final work interval after the last pause (if there's time)
-    if current_time < end_time {
+    // Add the final work interval after the last pause, if it lasts a second:
+    // a pause going on now ends at the moment it was read, a hair before the
+    // day's end was, and that hair is no interval.
+    if end_time - current_time >= Duration::seconds(1) {
         intervals.push(WorkInterval {
             start: current_time,
             end: end_time,
