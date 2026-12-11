@@ -2,8 +2,8 @@
 //!
 //! A toast on the desktop is the only part of kasl the user sees without
 //! opening a terminal, so the decisions it offers should be settled there.
-//! This module holds the three decisions a toast can carry, the mailbox a
-//! click drops them into, and the daemon side that performs them.
+//! This module holds the decisions a toast can carry and the mailbox a click
+//! drops them into; [`crate::libs::toast_apply`] performs them.
 //!
 //! ## Why a mailbox and not a direct write
 //!
@@ -26,7 +26,7 @@
 //! let mailbox = Mailbox::open()?;
 //! mailbox.post(&ToastRequest::new(ToastAction::Take, "PROJ-1"))?;
 //! for request in mailbox.collect()? {
-//!     println!("{} {}", request.action.as_str(), request.issue_key);
+//!     println!("{} {}", request.action.as_str(), request.about);
 //! }
 //! # Ok(())
 //! # }
@@ -54,6 +54,8 @@ pub const SHORTCUT_DIR: &str = "toast-buttons";
 ///
 /// [`ToastAction::Done`] belongs to a different toast - the one saying a taken
 /// issue was resolved in Jira - and is the only button that toast has.
+/// [`ToastAction::EndDay`] is about a day rather than an issue: the one button
+/// of the toast saying the day has reached its hours and is still open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastAction {
     /// Import the issue into local tasks.
@@ -64,6 +66,8 @@ pub enum ToastAction {
     Dismiss,
     /// Mark the task taken from a resolved issue done.
     Done,
+    /// End a workday, as `kasl end` does.
+    EndDay,
 }
 
 impl ToastAction {
@@ -74,6 +78,7 @@ impl ToastAction {
             ToastAction::Snooze => "snooze",
             ToastAction::Dismiss => "dismiss",
             ToastAction::Done => "done",
+            ToastAction::EndDay => "end-day",
         }
     }
 
@@ -84,6 +89,7 @@ impl ToastAction {
             ToastAction::Snooze => "Snooze",
             ToastAction::Dismiss => "Dismiss",
             ToastAction::Done => "Mark done",
+            ToastAction::EndDay => "End the day",
         }
     }
 
@@ -94,6 +100,7 @@ impl ToastAction {
             "snooze" => Some(ToastAction::Snooze),
             "dismiss" => Some(ToastAction::Dismiss),
             "done" => Some(ToastAction::Done),
+            "end-day" => Some(ToastAction::EndDay),
             _ => None,
         }
     }
@@ -104,44 +111,52 @@ impl ToastAction {
     /// is last because it is the only one that cannot be undone by waiting.
     pub const ALL: [ToastAction; 3] = [ToastAction::Take, ToastAction::Snooze, ToastAction::Dismiss];
 
-    /// Every action any toast can carry, for clearing up after an issue.
-    pub const EVERY: [ToastAction; 4] = [ToastAction::Take, ToastAction::Snooze, ToastAction::Dismiss, ToastAction::Done];
+    /// Every action any toast can carry, for clearing up after one.
+    pub const EVERY: [ToastAction; 5] = [
+        ToastAction::Take,
+        ToastAction::Snooze,
+        ToastAction::Dismiss,
+        ToastAction::Done,
+        ToastAction::EndDay,
+    ];
 }
 
 /// One click, on its way to the daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToastRequest {
     pub action: ToastAction,
-    pub issue_key: String,
+    /// What the button was about: an issue's key, or for
+    /// [`ToastAction::EndDay`] the day's date, `2026-12-11`.
+    pub about: String,
 }
 
 impl ToastRequest {
-    pub fn new(action: ToastAction, issue_key: &str) -> Self {
+    pub fn new(action: ToastAction, about: &str) -> Self {
         Self {
             action,
-            issue_key: issue_key.to_string(),
+            about: about.to_string(),
         }
     }
 
-    /// One line of the mailbox: action, a tab, the key.
+    /// One line of the mailbox: action, a tab, what it is about.
     ///
-    /// Tab-separated rather than JSON because an issue key cannot contain a
+    /// Tab-separated rather than JSON because neither a key nor a date holds a
     /// tab and the courier should not carry a serializer to write one line.
     /// A malformed line is skipped rather than failing the drain, so one bad
     /// line cannot wedge every click behind it.
     fn to_line(&self) -> String {
-        format!("{}\t{}", self.action.as_str(), self.issue_key)
+        format!("{}\t{}", self.action.as_str(), self.about)
     }
 
     fn from_line(line: &str) -> Option<Self> {
-        let (action, key) = line.split_once('\t')?;
-        let key = key.trim();
-        if key.is_empty() {
+        let (action, about) = line.split_once('\t')?;
+        let about = about.trim();
+        if about.is_empty() {
             return None;
         }
         Some(Self {
             action: ToastAction::parse(action.trim())?,
-            issue_key: key.to_string(),
+            about: about.to_string(),
         })
     }
 }

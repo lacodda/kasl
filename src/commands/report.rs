@@ -8,6 +8,7 @@
 use crate::{
     api::si::{Si, daily_report_fields},
     db::{
+        report_deliveries::{ReportDeliveries, SI, plugin_channel},
         tasks::Tasks,
         workdays::{Workday, Workdays},
     },
@@ -26,9 +27,10 @@ use crate::{
     msg_error, msg_error_anyhow, msg_info, msg_print,
 };
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, Duration, Local};
+use chrono::{DateTime, Duration, Local, NaiveDate};
 use clap::Args;
 use serde_json::json;
+use tracing::warn;
 
 /// Command-line arguments for the report command.
 ///
@@ -437,6 +439,7 @@ async fn send_daily_report(date: DateTime<Local>) -> Result<()> {
         match si.send(&events_json, &naive_date).await {
             Ok(status) => {
                 if status.is_success() {
+                    note_delivery(naive_date, SI);
                     msg_info!(Message::DailyReportSent(date.format("%B %-d, %Y").to_string()));
 
                     // Check if monthly report should be automatically triggered
@@ -457,10 +460,23 @@ async fn send_daily_report(date: DateTime<Local>) -> Result<()> {
         let deliveries = tokio::task::spawn_blocking(move || events::fire_to(&listeners, Event::ReportReady, &subject))
             .await
             .map_err(|error| anyhow::anyhow!("handing the day to plugins stopped: {error}"))?;
+        for delivery in deliveries.iter().filter(|delivery| delivery.outcome.is_ok()) {
+            note_delivery(naive_date, &plugin_channel(&delivery.plugin));
+        }
         events::announce(Event::ReportReady, &deliveries);
     }
 
     Ok(())
+}
+
+/// Keeps that `channel` took the day's report.
+///
+/// The day has gone out by now, so a record that cannot be written is worth a
+/// line in the log and not a failed command.
+fn note_delivery(date: NaiveDate, channel: &str) {
+    if let Err(error) = ReportDeliveries::new().and_then(|deliveries| deliveries.record(date, channel)) {
+        warn!("{date} went to {channel}, and it could not be recorded: {error:#}");
+    }
 }
 
 /// Builds the JSON payload for API submission.

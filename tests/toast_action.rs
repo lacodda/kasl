@@ -113,7 +113,7 @@ fn a_broken_line_does_not_block_the_ones_behind_it(_ctx: &mut ToastContext) {
 
 #[test]
 fn every_action_survives_a_round_trip_through_its_wire_name() {
-    for action in ToastAction::ALL {
+    for action in ToastAction::EVERY {
         assert_eq!(
             ToastAction::parse(action.as_str()),
             Some(action),

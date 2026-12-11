@@ -80,7 +80,9 @@ toasts: the issue was already announced once.
 **It stays quiet in bulk.** Toasts are budgeted over time, not per poll: at
 most five single toasts an hour, then one summary that says how many more
 arrived, then silence until the hour has room again. Whatever was held back
-is in `kasl inbox` with its badge.
+is in `kasl inbox` with its badge. In the
+[quiet hours](/concepts/configuration/#quiet-hours) you set, nothing toasts at
+all, and what came in the meantime is said when they end.
 
 **You act on it.** Four ways, and they don't overlap:
 

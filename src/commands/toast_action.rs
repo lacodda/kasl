@@ -20,14 +20,14 @@ use anyhow::Result;
 use clap::Args;
 use tracing::{debug, warn};
 
-/// Arguments of the courier: which decision, on which issue.
+/// Arguments of the courier: which decision, and on what.
 #[derive(Debug, Args)]
 pub struct ToastActionArgs {
-    /// take, snooze, dismiss or done
+    /// take, snooze, dismiss, done or end-day
     #[arg(value_name = "ACTION")]
     action: String,
 
-    /// Issue key, e.g. PROJ-123
+    /// Issue key, e.g. PROJ-123; for end-day the date, e.g. 2026-12-11
     #[arg(value_name = "KEY")]
     key: String,
 }
@@ -44,7 +44,9 @@ pub async fn cmd(args: ToastActionArgs) -> Result<()> {
     // still has a toast on screen.
     if !daemon::is_running() {
         warn!("No watcher is running; performing {} {} here instead", args.action, args.key);
-        return crate::libs::toast_apply::apply(&request).await.map(|_| ());
+        let outcome = crate::libs::toast_apply::apply(&request).await?;
+        crate::libs::toast_apply::follow_up(&outcome).await;
+        return Ok(());
     }
 
     Mailbox::open()?.post(&request)?;

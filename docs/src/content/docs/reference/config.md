@@ -171,7 +171,8 @@ Names everything in the file that kasl does not read as written, and fails
 ⚠️ productivity.workday_hours: 30 is greater than the maximum of 24
 ⚠️ inbox.rules.1: this rule is skipped: it does nothing: `then` needs pin, urgent, dismiss or tag
 ⚠️ inbox.presets.week: `--preset week` would fail: 'a week' is not a window; try 1d, 7d, 12h or 2w
-❌ 4 problems in the config file
+⚠️ notifications.quiet_hours.0: these quiet hours are skipped: '18' is not a time of day; write it as 09:00
+❌ 5 problems in the config file
 ```
 
 kasl reads past an unknown key rather than failing - the watcher reads this
@@ -180,7 +181,8 @@ exactly why a typo needs saying. `check` reports:
 
 - **problems** - a key kasl does not know, a value of the wrong type or out
   of range, a required field missing, an [inbox rule](/reference/inbox/#rules)
-  that is skipped, a [preset](/reference/inbox/#presets) that would fail;
+  that is skipped, a [preset](/reference/inbox/#presets) that would fail,
+  [quiet hours](/concepts/configuration/#quiet-hours) that do not read;
 - **notices** - keys an older kasl wrote, read under their new name or
   ignored, and gone from the file at its next save. Notices do not fail the
   check.

@@ -11,6 +11,7 @@
 
 use crate::db::inbox::Inbox;
 use crate::db::tasks::Tasks;
+use crate::libs::day_end::{self, Closed};
 use crate::libs::inbox_filter;
 use crate::libs::inbox_rules;
 use crate::libs::inbox_source;
@@ -18,7 +19,7 @@ use crate::libs::jira_bridge::{Goal, MoveOptions, Moved};
 use crate::libs::task::{Task, TaskFilter};
 use crate::libs::toast_action::{ToastAction, ToastRequest};
 use anyhow::Result;
-use chrono::{Local, NaiveDateTime};
+use chrono::{Local, NaiveDate, NaiveDateTime};
 
 /// What performing a decision came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +49,12 @@ pub enum Applied {
     /// No such key in the inbox - it was synced away between the toast and
     /// the click.
     NotFound,
+    /// The workday was ended, at this moment.
+    DayEnded { date: NaiveDate, end: NaiveDateTime },
+    /// The workday had ended already, at this moment.
+    DayOver { date: NaiveDate, end: NaiveDateTime },
+    /// No workday is recorded on that date.
+    NoDay,
 }
 
 impl Applied {
@@ -73,10 +80,13 @@ impl Applied {
             Applied::AlreadyDone(name) => format!("{} was already done", task_named(key, name)),
             Applied::NoTask => format!("{key} was never taken as a task"),
             Applied::NotFound => format!("{key} is no longer in the inbox"),
+            Applied::DayEnded { date, end } => format!("{} ended at {}", date.format("%A"), end.format("%H:%M")),
+            Applied::DayOver { date, end } => format!("{} was ended already, at {}", date.format("%A"), end.format("%H:%M")),
+            Applied::NoDay => format!("No workday is recorded on {key}"),
         }
     }
 
-    /// Whether the issue is settled and its buttons should stop existing.
+    /// Whether the matter is settled and its buttons should stop existing.
     pub fn settled(&self) -> bool {
         !matches!(self, Applied::NotFound)
     }
@@ -107,14 +117,40 @@ fn task_named(key: &str, name: &str) -> String {
 /// between transitions.
 pub async fn apply(request: &ToastRequest) -> Result<Applied> {
     match request.action {
-        ToastAction::Take => take(&request.issue_key, &MoveOptions::unattended()).await,
+        ToastAction::Take => take(&request.about, &MoveOptions::unattended()).await,
         ToastAction::Snooze => {
             let window = snooze_window();
-            snooze(&request.issue_key, window)
+            snooze(&request.about, window)
         }
-        ToastAction::Dismiss => dismiss(&request.issue_key),
-        ToastAction::Done => complete(&request.issue_key),
+        ToastAction::Dismiss => dismiss(&request.about),
+        ToastAction::Done => complete(&request.about),
+        ToastAction::EndDay => end_day(&request.about),
     }
+}
+
+/// What a decision leaves to do once it has been answered.
+///
+/// Ending a day is told to the plugins that hear it, as `kasl end` tells them,
+/// after the person has their answer.
+pub async fn follow_up(outcome: &Applied) {
+    if let Applied::DayEnded { date, .. } = *outcome {
+        if let Err(error) = tokio::task::spawn_blocking(move || day_end::tell(date)).await {
+            tracing::debug!("plugins: telling them the day ended stopped: {error}");
+        }
+    }
+}
+
+/// Ends the workday of `date`, by the rule `kasl end` follows.
+///
+/// A toast can be pressed from the notification centre the next morning: the
+/// day then ends where it was last seen, not at the press.
+fn end_day(date: &str) -> Result<Applied> {
+    let date = NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| anyhow::anyhow!("'{date}' is not a date"))?;
+    Ok(match day_end::close(date)? {
+        Closed::Ended(end) => Applied::DayEnded { date, end },
+        Closed::Kept(end) => Applied::DayOver { date, end },
+        Closed::NeverStarted => Applied::NoDay,
+    })
 }
 
 /// How long a toast's Snooze button sleeps.

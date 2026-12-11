@@ -4,12 +4,13 @@
 //! the per-module parameter prompts, and the two list editors (discovery
 //! ignore names, Jira inbox fields).
 
-use super::{Config, ConfigModule, InboxConfig, JiraCustomField, MonitorConfig, ProductivityConfig, ReportConfig, TaskDiscoveryConfig};
+use super::{Config, ConfigModule, InboxConfig, JiraCustomField, MonitorConfig, NotificationsConfig, ProductivityConfig, ReportConfig, TaskDiscoveryConfig};
 use crate::api::jira::JiraConfig;
 use crate::api::si::SiConfig;
 use crate::libs::messages::Message;
+use crate::libs::quiet_hours::QuietHours;
 use crate::libs::task::normalize_task_name;
-use crate::{msg_info, msg_print, msg_success};
+use crate::{msg_info, msg_print, msg_success, msg_warning};
 use anyhow::Result;
 use dialoguer::{Confirm, Input, MultiSelect, theme::ColorfulTheme};
 
@@ -56,6 +57,10 @@ impl Config {
             ConfigModule {
                 key: "inbox".to_string(),
                 name: "Inbox".to_string(),
+            },
+            ConfigModule {
+                key: "notifications".to_string(),
+                name: "Notifications".to_string(),
             },
         ];
 
@@ -171,6 +176,10 @@ impl Config {
                     config.inbox = Some(configure_inbox(config.inbox.clone().unwrap_or_default())?);
                 }
 
+                "notifications" => {
+                    config.notifications = Some(configure_notifications(config.notifications.clone().unwrap_or_default())?);
+                }
+
                 _ => {} // Unknown module keys are safely ignored
             }
         }
@@ -230,6 +239,51 @@ fn configure_task_discovery(mut discovery: TaskDiscoveryConfig) -> Result<TaskDi
     }
 
     Ok(discovery)
+}
+
+/// The day's toasts, and the hours no toast appears in.
+fn configure_notifications(default: NotificationsConfig) -> Result<NotificationsConfig> {
+    msg_print!(Message::ConfigModuleNotifications, true);
+
+    let ask = |message: Message, default: bool| -> Result<bool> {
+        Ok(Confirm::with_theme(&ColorfulTheme::default())
+            .with_prompt(message.to_string())
+            .default(default)
+            .interact()?)
+    };
+    let break_after: u64 = Input::with_theme(&ColorfulTheme::default())
+        .with_prompt(Message::PromptBreakAfter.to_string())
+        .default(default.break_after)
+        .interact_text()?;
+    let day_open = ask(Message::PromptNotifyDayOpen, default.day_open)?;
+    let report_unsent = ask(Message::PromptNotifyReportUnsent, default.report_unsent)?;
+    let week = ask(Message::PromptNotifyWeek, default.week)?;
+
+    // One line holds them all: a comma joins days inside an entry, so the
+    // entries are told apart by semicolons.
+    let quiet_hours = loop {
+        let line: String = Input::with_theme(&ColorfulTheme::default())
+            .with_prompt(Message::PromptQuietHours.to_string())
+            .with_initial_text(default.quiet_hours.join("; "))
+            .allow_empty(true)
+            .interact_text()?;
+        let entries: Vec<String> = line.split(';').map(str::trim).filter(|entry| !entry.is_empty()).map(str::to_string).collect();
+        let (_, problems) = QuietHours::read(&entries);
+        if problems.is_empty() {
+            break entries;
+        }
+        for problem in problems {
+            msg_warning!(Message::QuietHoursUnread(problem.reason));
+        }
+    };
+
+    Ok(NotificationsConfig {
+        break_after: break_after.min(1440),
+        day_open,
+        report_unsent,
+        week,
+        quiet_hours,
+    })
 }
 
 /// Interactive wizard for Jira inbox polling settings.

@@ -13,7 +13,7 @@
 //! reads as "set" and stops following kasl when the default changes.
 
 use super::schema::{self, Findings, LEGACY_KEYS, Problem, SCHEMA_URL};
-use super::{Config, InboxConfig, MonitorConfig, ProductivityConfig, ReportConfig, TaskDiscoveryConfig};
+use super::{Config, InboxConfig, MonitorConfig, NotificationsConfig, ProductivityConfig, ReportConfig, TaskDiscoveryConfig};
 use anyhow::{Result, bail};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -118,6 +118,7 @@ fn defaults() -> Value {
         report: Some(ReportConfig::default()),
         task_discovery: Some(TaskDiscoveryConfig::default()),
         inbox: Some(InboxConfig::default()),
+        notifications: Some(NotificationsConfig::default()),
         ..Config::default()
     };
     serde_json::to_value(config).unwrap_or_else(|_| Value::Object(Map::new()))

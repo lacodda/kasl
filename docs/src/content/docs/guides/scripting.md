@@ -300,6 +300,9 @@ on.
   stderr. kasl keeps no log file; see
   [Troubleshooting](/guides/troubleshooting/) for detail and
   `RUST_LOG=kasl=trace` for more of it.
+- **`KASL_TOASTS`** - a file the watcher's toasts are written to instead of
+  being shown, one JSON object per line: for a test, or for a machine with no
+  desktop to show them on.
 - **`KASL_VERSION`**, **`KASL_INSTALL_DIR`**, **`KASL_NO_ALIAS`**, **`KASL_NO_PATH`** - read by the
   install scripts, not by kasl itself. See
   [Getting Started](/getting-started/#installer-options).

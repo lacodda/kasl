@@ -231,6 +231,57 @@ a flag given beside it wins over the preset's field.
 }
 ```
 
+## Notifications
+
+The watcher's own toasts about the day, and the hours in which no toast of any
+kind appears. What each one says and when is in
+[The day's own toasts](/reference/watch/#the-days-own-toasts); the inbox's
+toasts are switched under [Inbox](#inbox).
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `break_after` | `120` | Minutes of work without a break before a toast suggests one, and again after as many more; at most 1440. `0` is never |
+| `day_open` | `true` | Say that the day has reached its hours (`productivity.workday_hours`) and is still open |
+| `report_unsent` | `true` | Say, the next day at work, that the last day's report was not sent. Only where a report has somewhere to go: SiServer, or a plugin |
+| `week` | `true` | Say the week in one sentence on Friday, from 17:00 |
+| `quiet_hours` | `[]` | When no toast appears - see below |
+
+```json title="config.json"
+{
+  "notifications": {
+    "break_after": 90,
+    "quiet_hours": ["mon-fri 18:00-09:00", "sat-sun"]
+  }
+}
+```
+
+### Quiet hours
+
+Each entry is days, a span of time, or both:
+
+| Entry | When it is quiet |
+| --- | --- |
+| `22:00-08:00` | Every night |
+| `mon-fri 18:00-09:00` | The evenings of the working week. A span over midnight belongs to the day it starts on: Friday's ends on Saturday at 09:00, and Sunday evening is not quiet |
+| `mon,wed 14:00-15:00` | Two meetings |
+| `sat-sun` | Whole days |
+
+Days are `mon` to `sun`, a range may wrap (`sat-mon`), and `24:00` is the end
+of a day.
+
+In the quiet hours no toast appears, an urgent one included. What the inbox had
+to say is kept, over a restart too, and said when they end: each issue once, as
+it stands by then, and more than five as one summary. The only toast that does
+appear is the answer to a toast button you have just pressed.
+
+```bash
+kasl config set notifications.quiet_hours '["mon-fri 18:00-09:00", "sat-sun"]'
+kasl config set notifications.break_after 0
+```
+
+An entry that does not read is skipped, and the others still hold;
+`kasl config check` names it.
+
 ## kasl-server
 
 The team server this machine reports to: its `url`, a `ca_certificate` when

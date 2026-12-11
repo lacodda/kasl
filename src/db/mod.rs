@@ -42,11 +42,17 @@ pub mod migrations;
 /// Imports of another tracker's history, and the days each one wrote.
 pub mod imports;
 
+/// Inbox toasts the quiet hours hold back.
+pub mod held_toasts;
+
 /// Local inbox of assigned open Jira issues.
 pub mod inbox;
 
 /// Catalog of Jira status id → name pairs synced from issues.
 pub mod inbox_statuses;
+
+/// The day's nudges already given.
+pub mod nudges;
 
 /// Pause records detected by the monitor or entered by hand.
 pub mod pauses;
@@ -56,6 +62,9 @@ pub mod tags;
 
 /// Task CRUD and filtered queries.
 pub mod tasks;
+
+/// Which days' reports were taken by which channel.
+pub mod report_deliveries;
 
 /// Days owed to kasl-server after a failed or skipped upload.
 pub mod server_outbox;

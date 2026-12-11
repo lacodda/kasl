@@ -230,6 +230,10 @@ pub struct Config {
     #[serde(default, alias = "jira_inbox", skip_serializing_if = "Option::is_none")]
     pub inbox: Option<InboxConfig>,
 
+    /// The toasts about the day itself, and the hours no toast appears in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notifications: Option<NotificationsConfig>,
+
     /// What each plugin has been told, by its name (`gitlab` for
     /// `kasl-plugin-gitlab`). A plugin is used because it is installed, not
     /// because it is listed here; this holds only its settings. Written by
@@ -374,6 +378,48 @@ pub struct InboxConfig {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[schemars(with = "std::collections::BTreeMap<String, crate::libs::inbox_filter::InboxPreset>")]
     pub presets: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+/// The toasts about the day, and when no toast appears.
+///
+/// What the inbox toasts is the `inbox` block's; the quiet hours here hold
+/// for both.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct NotificationsConfig {
+    /// Minutes of work without a break before a toast suggests one, and again
+    /// after as many more. 0 is never.
+    #[schemars(range(min = 0, max = 1440))]
+    pub break_after: u64,
+
+    /// Whether to say that the day has reached its hours
+    /// (`productivity.workday_hours`) and is still open.
+    pub day_open: bool,
+
+    /// Whether to say, the next day at work, that a day's report was not sent.
+    /// Only where a report has somewhere to go: SiServer, or a plugin.
+    pub report_unsent: bool,
+
+    /// Whether to sum the week up in a toast, on Friday from 17:00.
+    pub week: bool,
+
+    /// When no toast appears: `mon-fri 18:00-09:00`, `mon,wed 14:00-15:00`,
+    /// `sat-sun`. Days are mon to sun; a span over midnight belongs to the day
+    /// it starts on. What the inbox had to say is kept until they end.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub quiet_hours: Vec<String>,
+}
+
+impl Default for NotificationsConfig {
+    fn default() -> Self {
+        Self {
+            break_after: 120,
+            day_open: true,
+            report_unsent: true,
+            week: true,
+            quiet_hours: Vec::new(),
+        }
+    }
 }
 
 /// A user-configured Jira custom field for inbox sync / display.

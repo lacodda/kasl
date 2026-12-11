@@ -30,6 +30,7 @@ The wizard opens with a single checklist - a `MultiSelect`, not a chain of "Enab
 5. **Report**
 6. **Task discovery**
 7. **Inbox**
+8. **Notifications**
 
 Whatever you tick runs its own prompts right after the checklist closes; nothing you leave unticked is touched. Fields already in your config file are offered back as defaults, so re-running `setup` on a module you configured before is an edit, not a rewrite.
 
@@ -46,9 +47,9 @@ GitLab is not a wizard module. It is a plugin that ships with kasl, and it is se
 
 Prompts for `min_pause_duration`, `pause_threshold`, `poll_interval`, `activity_threshold`, and `min_work_interval`. One monitor setting, `pause_merge_gap`, is not part of this prompt set - it is changed with `kasl config set monitor.pause_merge_gap 45`. See [Configuration](/concepts/configuration/) for what each field controls.
 
-### Productivity, Report, Task discovery, Inbox
+### Productivity, Report, Task discovery, Inbox, Notifications
 
-The remaining four modules configure the productivity thresholds, report output (directory, filename template, language, template name), the task-discovery ignore list, and Jira inbox polling (interval, notifications, sort field, custom fields) respectively. Field-by-field details live on [Configuration](/concepts/configuration/) - this page only tracks what the wizard asks and in what order.
+The remaining five modules configure the productivity thresholds, report output (directory, filename template, language, template name), the task-discovery ignore list, Jira inbox polling (interval, notifications, sort field, custom fields), and the watcher's own toasts about the day (how long without a break, which of them to show, and the quiet hours - on one line, separated by `;`) respectively. Field-by-field details live on [Configuration](/concepts/configuration/) - this page only tracks what the wizard asks and in what order.
 
 ## Configuration file location
 

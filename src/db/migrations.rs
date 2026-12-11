@@ -647,6 +647,20 @@ impl MigrationManager {
             }
             Ok(())
         });
+
+        // Version 24: what the day's toasts remember.
+        //
+        // Which days' reports were taken and by whom, the nudges already
+        // given, and the inbox toasts waiting out the quiet hours. The days
+        // recorded before this are marked as ones nothing is known about, so
+        // an upgrade does not ask after reports sent long ago.
+        self.add_migration(24, "the_days_toasts", |tx| {
+            tx.execute(crate::db::report_deliveries::SCHEMA_REPORT_DELIVERIES, [])?;
+            tx.execute(crate::db::report_deliveries::BACKFILL, [])?;
+            tx.execute(crate::db::nudges::SCHEMA_NUDGES, [])?;
+            tx.execute(crate::db::held_toasts::SCHEMA_HELD_TOASTS, [])?;
+            Ok(())
+        });
     }
 
     /// Registers a single migration in the migration system.

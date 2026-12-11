@@ -210,6 +210,8 @@ pub enum Message {
     ConfigModuleTaskDiscovery,
     #[display("Jira inbox settings")]
     ConfigModuleJiraInbox,
+    #[display("Toasts about the day, and quiet hours")]
+    ConfigModuleNotifications,
     #[display("Current ignore list:")]
     TaskDiscoveryIgnoreListHeader,
     #[display("Ignore list is empty.")]
@@ -951,7 +953,7 @@ The watcher keeps trying; `kasl server status` shows how it goes."
     InboxRulesNotApplied(usize),
 
     /// A courier was handed an action name that is not one of the three.
-    #[display("Unknown toast action '{_0}'; expected take, snooze, dismiss or done.")]
+    #[display("Unknown toast action '{_0}'; expected take, snooze, dismiss, done or end-day.")]
     ToastActionUnknown(String),
     /// What a toast button came to: the one-line outcome, already worded.
     #[display("{_0}.")]
@@ -1022,6 +1024,19 @@ The watcher keeps trying; `kasl server status` shows how it goes."
     PromptJiraComment,
     #[display("Resolved in Jira - mark these tasks done (space toggles, enter confirms)")]
     PromptMarkResolvedDone,
+
+    #[display("Minutes of work before a toast suggests a break (0 for never)")]
+    PromptBreakAfter,
+    #[display("Say when the day has reached its hours and is still open?")]
+    PromptNotifyDayOpen,
+    #[display("Say the next day when a report was not sent?")]
+    PromptNotifyReportUnsent,
+    #[display("Sum the week up in a toast on Friday evening?")]
+    PromptNotifyWeek,
+    #[display("Quiet hours, with no toasts at all (mon-fri 18:00-09:00; sat-sun; empty for none)")]
+    PromptQuietHours,
+    #[display("{_0}")]
+    QuietHoursUnread(String),
 
     #[display("Enable Jira inbox polling?")]
     PromptJiraInboxEnabled,

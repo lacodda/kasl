@@ -266,6 +266,43 @@
       },
       "type": "object"
     },
+    "NotificationsConfig": {
+      "additionalProperties": false,
+      "description": "The toasts about the day, and when no toast appears.\n\nWhat the inbox toasts is the `inbox` block's; the quiet hours here hold\nfor both.",
+      "properties": {
+        "break_after": {
+          "default": 120,
+          "description": "Minutes of work without a break before a toast suggests one, and again\nafter as many more. 0 is never.",
+          "format": "uint64",
+          "maximum": 1440,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "day_open": {
+          "default": true,
+          "description": "Whether to say that the day has reached its hours\n(`productivity.workday_hours`) and is still open.",
+          "type": "boolean"
+        },
+        "quiet_hours": {
+          "description": "When no toast appears: `mon-fri 18:00-09:00`, `mon,wed 14:00-15:00`,\n`sat-sun`. Days are mon to sun; a span over midnight belongs to the day\nit starts on. What the inbox had to say is kept until they end.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "report_unsent": {
+          "default": true,
+          "description": "Whether to say, the next day at work, that a day's report was not sent.\nOnly where a report has somewhere to go: SiServer, or a plugin.",
+          "type": "boolean"
+        },
+        "week": {
+          "default": true,
+          "description": "Whether to sum the week up in a toast, on Friday from 17:00.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "OneOrMany": {
       "anyOf": [
         {
@@ -479,6 +516,10 @@
     "monitor": {
       "$ref": "#/$defs/MonitorConfig",
       "description": "Activity monitor settings."
+    },
+    "notifications": {
+      "$ref": "#/$defs/NotificationsConfig",
+      "description": "The toasts about the day itself, and the hours no toast appears in."
     },
     "plugins": {
       "additionalProperties": {

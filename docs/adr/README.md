@@ -26,3 +26,4 @@ Technical decisions that shape kasl, in the order they were made. Format: Contex
 | [0020](0020-a-message-says-its-words-where-it-is-declared.md) | A message says its words where it is declared | accepted |
 | [0021](0021-an-open-pause-ends-now-or-where-it-was-last-seen.md) | An open pause ends now, or where its watcher was last seen in it | accepted |
 | [0022](0022-lacodda-toast-in-this-workspace.md) | kasl shows its own toasts, through a crate that lives here | accepted |
+| [0023](0023-the-days-own-toasts-and-quiet-hours.md) | The day's own toasts are few, said once, and silent in quiet hours | accepted |

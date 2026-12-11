@@ -14,6 +14,7 @@
 use super::Config;
 use crate::libs::inbox_filter::{InboxPreset, parse_window};
 use crate::libs::inbox_rules::InboxRule;
+use crate::libs::quiet_hours::QuietHours;
 use schemars::generate::SchemaSettings;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -238,10 +239,25 @@ pub fn check(doc: &Value) -> Findings {
 }
 
 /// What the schema cannot say: rules and presets that read but would act
-/// other than as written, and the windows the inbox counts in.
+/// other than as written, the windows the inbox counts in, and the quiet hours.
 ///
 /// Only parts the schema passed are looked at, so one mistake is said once.
 fn check_semantics(doc: &Value, problems: &mut Vec<Problem>) {
+    if let Some(Value::Array(entries)) = doc.pointer("/notifications/quiet_hours") {
+        // Anything but text the schema has named already; it keeps its place
+        // in the list here, so the others are named by theirs.
+        let entries: Vec<Option<&str>> = entries.iter().map(Value::as_str).collect();
+        let texts: Vec<String> = entries.iter().map(|entry| entry.unwrap_or_default().to_string()).collect();
+        for problem in QuietHours::read(&texts).1 {
+            if entries[problem.index].is_some() {
+                problems.push(Problem {
+                    key: format!("notifications.quiet_hours.{}", problem.index),
+                    message: format!("these quiet hours are skipped: {}", problem.reason),
+                });
+            }
+        }
+    }
+
     let Some(inbox) = doc.get("inbox").or_else(|| doc.get("jira_inbox")) else {
         return;
     };
@@ -391,6 +407,15 @@ mod tests {
     }
 
     #[test]
+    fn quiet_hours_that_do_not_read_are_named_by_their_place() {
+        let found = problems(json!({ "notifications": { "quiet_hours": ["mon-fri 18:00-09:00", "evenings", "sat-sun"] } }));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with("notifications.quiet_hours.1: these quiet hours are skipped"), "{found:?}");
+        let found = problems(json!({ "notifications": { "quiet_hours": [7] } }));
+        assert_eq!(found.len(), 1, "one mistake, one line: {found:?}");
+    }
+
+    #[test]
     fn keys_an_older_kasl_wrote_are_notices_not_problems() {
         let findings = check(&json!({
             "server": { "api_url": "https://reports.example.com", "auth_token": "t" },
@@ -410,6 +435,7 @@ mod tests {
             productivity: Some(Default::default()),
             inbox: Some(Default::default()),
             task_discovery: Some(Default::default()),
+            notifications: Some(Default::default()),
             ..Config::default()
         };
         let mut doc = serde_json::to_value(&config).unwrap();

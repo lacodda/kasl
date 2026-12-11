@@ -89,6 +89,7 @@ Every line below is a section of [Features](https://kasl.lacodda.com/concepts/fe
 - **Tasks you do not have to remember** - commits and issues from GitLab and Jira arrive as candidates, and one inbox holds what waits on you.
 - **Jira kept in step** - taking, finishing and resolving move the issue and the task together.
 - **The day in your prompt** - `kasl status` for a status bar, `kasl standup` for the standup.
+- **A word when it matters** - a toast for an overdue break, a day left open, a report not sent, and the week on Friday (`kasl week`); quiet hours keep them all for later.
 - **A way back** - `kasl undo` restores what the last remove command deleted, for thirty days.
 - **Honest numbers** - absences are recorded, never invented.
 - **Shown before it leaves the machine** - `--show` and `kasl server manifest` print what would be sent.

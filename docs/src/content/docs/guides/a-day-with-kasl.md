@@ -109,6 +109,14 @@ recording, the inbox. See [The day in your prompt](/guides/prompt-line/).
 kasl status         # 6h 40m | inbox 9 (3 new)
 ```
 
+Two hours without a break and a toast suggests one. If that is too often, or
+toasts should leave your evenings alone, say so once:
+
+```bash
+kasl config set notifications.break_after 180
+kasl config set notifications.quiet_hours '["mon-fri 18:00-09:00", "sat-sun"]'
+```
+
 Update progress as work moves:
 
 ```bash
@@ -135,7 +143,11 @@ When the day reads true, file it:
 kasl report --send
 ```
 
-Forgot yesterday? `kasl report --last --send` files the previous day instead.
+You do not have to watch the clock for it: when the day reaches its eight
+hours and is still open, a toast says so and offers **End the day**.
+
+Forgot yesterday? A toast says that too, at the start of the next day, and
+`kasl report --last --send` files it.
 
 Keep the day where the rest of your notes live: `--append` writes the summary
 into a daily note, and running it again replaces what it wrote before.
@@ -148,6 +160,32 @@ Closing the day by hand is only needed when the daemon did not do it for you:
 
 ```bash
 kasl end
+```
+
+## End of week
+
+On Friday from 17:00 a toast puts the week in one sentence. The days behind it
+are one command:
+
+```console
+$ kasl week
+
+Week 49, November 30 - December 6, 2026
+
++------------+-----+-------+--------------+-----------------+-------+
+| DATE       | DAY | HOURS | PRODUCTIVITY | LONGEST STRETCH | TASKS |
++------------+-----+-------+--------------+-----------------+-------+
+| 2026-11-30 | Mon | 09:11 | 96.0%        | 02:39           | 2     |
+| 2026-12-01 | Tue | 08:08 | 98.6%        | 05:09           | 3     |
+| 2026-12-02 | Wed | 07:04 | 94.9%        | 01:41           | 2     |
+| 2026-12-03 | Thu | 07:10 | 94.9%        | 03:05           | 3     |
+| 2026-12-04 | Fri | 07:33 | 95.8%        | 02:18           | 3     |
+|            |     |       |              |                 |       |
+| TOTAL      |     | 39:09 |              |                 |       |
+| AVERAGE    |     | 07:49 |              |                 |       |
++------------+-----+-------+--------------+-----------------+-------+
+
+39h 9m worked, 8 tasks (6 done), 2 stretches over 3h without a break. Productivity 96.0% on average
 ```
 
 ## End of month
@@ -196,6 +234,7 @@ were working.
 - [`report`](/reference/report/) - the daily report and submission
 - [`pauses`](/reference/pauses/) - recording absences the monitor missed
 - [`standup`](/reference/standup/) - the day or the week as markdown
+- [`week`](/reference/week/) - the week, day by day and in one sentence
 - [`status`](/reference/status/) - the day in one line, for a prompt
 - [`inbox`](/reference/inbox/) - the inbox in detail
 - [Configuration](/concepts/configuration/) - thresholds behind all of this

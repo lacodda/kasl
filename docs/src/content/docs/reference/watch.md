@@ -19,6 +19,33 @@ kasl watch [OPTIONS]
 
 Running `kasl watch` with no options starts the background daemon - the normal way to use it day to day.
 
+## The day's own toasts
+
+While you work, the watcher looks at the day once a minute and says four
+things, each in a desktop toast:
+
+| Toast | When | Setting |
+| --- | --- | --- |
+| **Time for a break** | Two hours of work without one, and again after two more. Five minutes away from the keyboard is a break, so is an absence recorded with `pauses add --keep`, and so is the machine asleep | `notifications.break_after`, in minutes; `0` is never |
+| **The day is still open** | Once a day, when today's work reaches `productivity.workday_hours`. Its button, **End the day**, does what [`kasl end`](/reference/end/) does | `notifications.day_open` |
+| **Thursday's report was not sent** | Once, at the start of the next day you work. Only where a report has somewhere to go - SiServer, or a plugin that hears `report_ready` - and with SiServer set up it is SiServer that has to have taken it. Looks back a week; imported days are not asked after | `notifications.report_unsent` |
+| **This week** | Once a week, on Friday from 17:00: `39h 9m worked, 8 tasks (6 done), 2 stretches over 3h without a break.` Somebody away on Friday hears it by Tuesday evening. [`kasl week`](/reference/week/) has the days | `notifications.week` |
+
+They come one at a time, and only to somebody who is there: none appears in a
+pause, before the workday has started, or in the
+[quiet hours](/concepts/configuration/#quiet-hours). An unsent report and the
+week are said once those end; a break and an open day are not worth saying
+later.
+
+```bash
+kasl config set notifications.break_after 90
+kasl config set notifications.quiet_hours '["mon-fri 18:00-09:00", "sat-sun"]'
+```
+
+A change is picked up at the next look, without restarting the watcher. On
+Windows the toasts come from a sender named kasl, so the system's own
+notification settings can turn them off or let them through Do Not Disturb.
+
 ## When the watcher is not running
 
 A watcher that is not running is a day that is not being recorded, and it
@@ -43,7 +70,7 @@ by the MCP server, or in a [demo](/reference/demo/).
 
 The background watcher is two processes. `kasl watch` starts a small
 **keeper**, and the keeper runs the watcher itself as its child: the monitor,
-the inbox poller, the toast buttons, the pulse. When the watcher ends with a
+the inbox poller, the toast buttons, the day's own toasts, the pulse. When the watcher ends with a
 failure - a panic, an error, a signal - the keeper writes the crash down with
 the watcher's last words, and starts it again: five seconds later the first
 time, then after 15, 30 and 60 seconds. A watcher that crashes five times
@@ -114,6 +141,7 @@ RUST_LOG=kasl=debug kasl watch --foreground
 
 - [`task`](/reference/task/) - Manage tasks while monitoring runs
 - [`report`](/reference/report/) - View the day built from monitored activity
+- [`week`](/reference/week/) - The week the Friday toast sums up
 - [`pauses`](/reference/pauses/) - Record an absence the monitor missed
 - [`setup`](/reference/setup/) - Configure monitoring thresholds
 - [`doctor`](/reference/doctor/) - Whether the watcher runs, starts at login, and how it last crashed

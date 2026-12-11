@@ -88,11 +88,12 @@ kasl report          # today
 kasl report --last   # yesterday
 kasl report --send   # submit to the configured reporting API
 
+kasl week            # this week: hours, the longest stretches, the tasks
 kasl sum             # this month's totals and daily breakdown
 kasl report --month  # submit the monthly summary
 ```
 
-A report shows work intervals, pauses, tasks, and productivity for one day; `sum` aggregates the current month - daily hours, an average, and rest-day integration from the company calendar. Both filter out intervals shorter than `min_work_interval` before display and before submission, so a few minutes of stray activity around a break does not clutter the numbers - and a day's hours in the month are exactly its report's total.
+A report shows work intervals, pauses, tasks, and productivity for one day; [`week`](/reference/week/) adds the longest stretch of each day without a break and puts the week in one sentence; `sum` aggregates the current month - daily hours, an average, and rest-day integration from the company calendar. All of them filter out intervals shorter than `min_work_interval` before display and before submission, so a few minutes of stray activity around a break does not clutter the numbers - and a day's hours in the week and the month are exactly its report's total.
 
 ## Data Export
 
@@ -199,6 +200,10 @@ See [Troubleshooting](/guides/troubleshooting/) for how to use this when somethi
 A keeper starts the watcher again when it crashes and writes down why, and every command says so when nothing is recording. [`kasl doctor`](/reference/doctor/) checks the watcher, the database, the config, the Jira and SiServer sign-ins and the team server - its token and whether the clocks agree - and names the command to run for each line that needs one; `kasl doctor --fix` runs what kasl can run itself.
 
 The workday itself starts on sustained activity (`activity_threshold`) rather than the first stray keypress, and pauses close when you come back, so the productivity figure means something.
+
+## Toasts About the Day
+
+The watcher says four things by itself: that you have worked two hours without a break, that the day has its hours and is still open - with an **End the day** button - that yesterday's report was never sent, and, on Friday evening, the week in one sentence. Each can be switched off, and [quiet hours](/concepts/configuration/#quiet-hours) keep every toast away - the inbox's included, which are kept and said when the hours end. See [The day's own toasts](/reference/watch/#the-days-own-toasts).
 
 ## Triaging the Inbox
 

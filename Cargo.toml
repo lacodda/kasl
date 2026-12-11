@@ -110,6 +110,8 @@ terminal_size = "0.4.4"
 unicode-width = "0.2.3"
 clap_complete = "4.6.12"
 keyring = { version = "4.2.0", features = ["apple-native-keyring-store", "windows-native-keyring-store", "zbus-secret-service-keyring-store"] }
+# Desktop toasts under kasl's own name, on every platform; in this workspace.
+lacodda-toast = { path = "crates/lacodda-toast", version = "0.1.0" }
 # Plugins run as a process group (a job object on Windows), so stopping one at
 # its time limit stops whatever it started too - the same crate kilna uses.
 process-wrap = { version = "11.0.0", default-features = false, features = ["std", "job-object", "creation-flags", "process-group"] }
@@ -128,13 +130,8 @@ winres = "0.1.12" # Windows resource embedding
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32.0", features = ["process", "poll"] }
 
-# Desktop toasts on Linux/macOS (XDG / NSUserNotification)
-[target.'cfg(not(windows))'.dependencies]
-notify-rust = "4.19.0"
-
 # Platform-specific dependencies for Windows
 [target.'cfg(windows)'.dependencies]
-win-toast-notify = "0.1.6"
 winapi = { version = "0.3", features = [
     "processthreadsapi",
     "winnt",

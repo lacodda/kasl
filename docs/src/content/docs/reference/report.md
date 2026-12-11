@@ -123,6 +123,10 @@ Your report dated August 8, 2026 has been successfully submitted
 [i] outlook: Mailed the day to me@example.com
 ```
 
+Which channels took the day is kept in the local database. The next day at work
+the watcher reads it, and says in a toast when the last day's report went
+nowhere - see [The day's own toasts](/reference/watch/#the-days-own-toasts).
+
 ## What gets sent
 
 `--send` posts a multipart form to the corporate API, and `--show` prints that
@@ -280,6 +284,8 @@ A day brought in by [`import`](/reference/import/) is reported like any other, a
 Its pauses are the gaps between the other tracker's entries, judged by the thresholds every day is judged by - the long ones slice the day, the short ones count against its productivity.
 
 ## Related commands
+
+- [`week`](/reference/week/) - The week, day by day and in one sentence
 
 - [`watch`](/reference/watch/) - Monitor activity for report data
 - [`task`](/reference/task/) - Manage tasks included in reports

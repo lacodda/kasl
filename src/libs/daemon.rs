@@ -1,6 +1,7 @@
 //! Background process management for `kasl watch`: spawn detached, track by
 //! PID file, stop, and the watcher itself - the monitor with its siblings,
-//! the Jira inbox poller, the toast mailbox and the kasl-server pulse.
+//! the Jira inbox poller, the toast mailbox, the day's nudges and the
+//! kasl-server pulse.
 //!
 //! A watcher runs one of two ways, and both register the same way (the lock,
 //! the PID file, the start in the watcher's record) and run the same
@@ -176,6 +177,8 @@ pub async fn shutdown_signal() {
 pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
     let mut monitor = new_monitor()?;
     let mut pulse = tokio::spawn(crate::libs::pulse::run(monitor.pause_flag()));
+    // What the day itself has to say: a break due, the day left open.
+    let mut nudges = tokio::spawn(crate::libs::nudges::run(monitor.pause_flag()));
     let mut monitor_task = tokio::spawn(async move { monitor.run().await });
     // Poll the inbox on its own cadence, independent of the monitor.
     let mut inbox = tokio::spawn(crate::libs::inbox::run_poller());
@@ -195,6 +198,7 @@ pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
         result = &mut inbox => Err(part_ended("inbox poller", result.err())),
         result = &mut mailbox => Err(part_ended("toast mailbox", result.err())),
         result = &mut pulse => Err(part_ended("pulse", result.err())),
+        result = &mut nudges => Err(part_ended("day's nudges", result.err())),
         _ = stop => {
             msg_info!(Message::MonitorShuttingDown);
             Ok(())
@@ -205,6 +209,7 @@ pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
     inbox.abort();
     mailbox.abort();
     pulse.abort();
+    nudges.abort();
     outcome
 }
 

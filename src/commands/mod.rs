@@ -257,11 +257,13 @@ enum Commands {
 
     /// Carry one toast button press to the watcher (internal)
     ///
-    /// Launched by the shortcut behind a toast's Take / Snooze / Dismiss
-    /// button, because a toast button cannot pass an argument of its own.
+    /// Launched by the shortcut behind a toast's button - Take, Snooze,
+    /// Dismiss, Mark done, End the day - because a toast button cannot pass an
+    /// argument of its own.
     /// It posts the decision to the watcher and exits without printing.
     /// Hidden from help and completion: the commands a person types for this
-    /// are `kasl inbox take`, `snooze` and `dismiss`, which say what they did.
+    /// are `kasl inbox take`, `snooze` and `dismiss`, and `kasl end`, which say
+    /// what they did.
     #[command(hide = true, about = "Carry a toast button press to the watcher")]
     ToastAction(toast_action::ToastActionArgs),
 

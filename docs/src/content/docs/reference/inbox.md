@@ -536,7 +536,9 @@ Stopping the watcher does not leave a dead button: with no daemon running, the p
 
 On macOS the notification API cannot report a click at all, so the buttons are not drawn rather than drawn dead: `kasl inbox triage` walks the same three decisions with room to think.
 
-Windows needs no registry entry and no protocol of its own. A toast button there can only ask the shell to launch a URI, and no argument survives that trip, so the watcher writes one shortcut per (action, issue) under `toast-buttons/` in the data directory and the button launches that. The shortcuts of a decided issue are removed once it is settled.
+On Windows the toasts are kasl's own: the sender is called kasl, carries its icon, and has its own line under Settings > System > Notifications. The first toast writes that name and icon under `HKCU\Software\Classes\AppUserModelId\lacodda.kasl`, for this user only.
+
+The buttons need no protocol of their own. A toast button there can only ask the shell to launch a URI, and no argument survives that trip, so the watcher writes one shortcut per (action, issue) under `toast-buttons/` in the data directory and the button launches that. The shortcuts of a decided issue are removed once it is settled.
 
 ## Sources
 
@@ -586,6 +588,8 @@ When an issue you took leaves the inbox, the poll also asks Jira why, and a reso
 A poll that fails - VPN down, Jira unreachable, a session that could not be renewed - changes nothing: the list is reconciled only against an answer Jira actually gave, so a bad night does not mark every issue `gone` and bring all of them `back` in the morning. Two answers that look like answers are refused the same way: an expired session that Jira serves as the anonymous user (an empty page with status 200), and a list shorter than the total Jira counted, which happens when an issue is created or resolved while the pages are read.
 
 Toasts are budgeted over time, not per poll, and across sources: one person reads them all. Within any hour at most five single toasts show; past that, one summary toast says how many issues were new, changed or left and opens the source's list of your issues, and the rest of the hour stays quiet. A trickle of three changes every five minutes is held to the same bound as two hundred at once.
+
+In the [quiet hours](/concepts/configuration/#quiet-hours) no toast appears. The poll still runs, the list and its badges are up to date, and what there was to say about each issue is kept in the database until the hours end; then each is said once, as the issue stands by that time, within the same budget. An issue closed in the meantime is let go unsaid. `kasl inbox sync` run by hand in the quiet hours prints what it found and keeps nothing for later: you have just read it.
 
 Urgent toasts - the ones a [rule](#rules) asks for - are budgeted the same way in a lane of their own: an afternoon of ordinary changes does not spend the room an escalation needs, and fifty issues turning urgent at once still collapse into one summary.
 

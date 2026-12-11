@@ -243,6 +243,47 @@ CREATE TABLE server_pulse (
 - Times here are UTC: the only question asked of them is "how long ago".
 - `next_at` is when the watcher means to try again. A watcher that has stopped leaves it behind, which is how `status` tells "quiet because nothing changed" from "quiet because nobody is sending".
 
+#### `report_deliveries`
+Which report channels took a day, written by `kasl report --send`:
+```sql
+CREATE TABLE report_deliveries (
+    date DATE NOT NULL,
+    channel TEXT NOT NULL,
+    sent_at TIMESTAMP,
+    PRIMARY KEY (date, channel)
+);
+```
+
+- `channel` is `si` for SiServer, `plugin:NAME` for a plugin, or `unknown` for a day recorded before this table existed: nothing is known about those, so nobody is asked whether they were sent.
+- The watcher reads it for the [toast about an unsent report](/reference/watch/#the-days-own-toasts). What was sent is not kept - the day itself is.
+
+#### `nudges`
+Which of the [day's own toasts](/reference/watch/#the-days-own-toasts) were already shown, so a restarted watcher does not repeat them:
+```sql
+CREATE TABLE nudges (
+    kind TEXT NOT NULL,
+    about TEXT NOT NULL,
+    shown_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (kind, about)
+);
+```
+
+- `kind` is `day-open`, `report` or `week`; `about` is the day, or the week's Monday. The suggestion to take a break is not here: it is about the stretch going on now, and the watcher counts that itself.
+
+#### `held_toasts`
+What the inbox had to say in the [quiet hours](/concepts/configuration/#quiet-hours), one row per issue until they end:
+```sql
+CREATE TABLE held_toasts (
+    issue_key TEXT NOT NULL PRIMARY KEY,
+    kind TEXT NOT NULL,
+    detail TEXT,
+    held_at TIMESTAMP NOT NULL
+);
+```
+
+- `kind` is `new`, `changed`, `gone`, `resolved`, `urgent` or `snoozed`; `detail` is the change in words, or the name of the rule that called the issue urgent. Later news replaces earlier, except that a change after it leaves a new or an urgent issue as what it was.
+- The rows are read and deleted together when the hours end; the issue is read again then, so the toast says what is true by that time.
+
 #### `migrations`
 Tracks database schema version:
 ```sql
@@ -305,6 +346,7 @@ Schema history, in order:
 21. `the_trash` - `trash` and its index, and drops `tasks.deleted_at` with its index
 22. `imported_days` - `imports`, and `import_id` on `workdays`
 23. `pauses_seen` - adds `seen` to `pauses`
+24. `the_days_toasts` - `report_deliveries` (every day recorded so far marked `unknown`), `nudges` and `held_toasts`
 
 Each migration runs inside a transaction; a failure rolls back that migration.
 

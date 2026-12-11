@@ -1,0 +1,524 @@
+//! The toasts about the day, the quiet hours, and what each leaves behind.
+//!
+//! Every toast goes to a file instead of the desktop (`KASL_TOASTS`), so the
+//! tests read the very thing a person would have been shown.
+//!
+//! The ways these go wrong that the tests are written against:
+//!
+//! * a nudge said twice about the same thing, or again by a restarted watcher;
+//! * a nudge to somebody who is away, or whose day is over;
+//! * a report called unsent when it went out, or when nothing takes reports;
+//! * the quiet hours losing a toast, or saying in the morning what is no
+//!   longer true;
+//! * an upgrade asking after reports from before kasl kept a record.
+
+use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
+use kasl::api::Session;
+use kasl::api::jira::{Jira, JiraConfig};
+use kasl::api::si::SiConfig;
+use kasl::db::db::Db;
+use kasl::db::held_toasts::{Held, HeldToasts};
+use kasl::db::inbox::{Inbox, InboxUpsert};
+use kasl::db::migrations::MigrationManager;
+use kasl::db::report_deliveries::{ReportDeliveries, SI};
+use kasl::db::tasks::Tasks;
+use kasl::db::workdays::Workdays;
+use kasl::libs::config::{Config, InboxConfig, NotificationsConfig};
+use kasl::libs::data_storage::DataStorage;
+use kasl::libs::inbox::{ToastBudget, release_held, sync_jira, wake_snoozed};
+use kasl::libs::nudges::Nudger;
+use kasl::libs::task::Task;
+use kasl::libs::toast_action::{ToastAction, ToastRequest};
+use kasl::libs::toast_apply::{self, Applied};
+use kasl::libs::week::Week;
+use serde_json::{Value, json};
+use serial_test::serial;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tempfile::TempDir;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// A data directory of its own, and the file its toasts go to.
+struct Desk {
+    _dir: TempDir,
+    toasts: PathBuf,
+}
+
+impl Desk {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let toasts = dir.path().join("toasts.jsonl");
+        // SAFETY: every test here is #[serial], so nothing else reads the
+        // environment while it is being set.
+        unsafe {
+            std::env::set_var("HOME", dir.path());
+            std::env::set_var("LOCALAPPDATA", dir.path());
+            std::env::set_var("KASL_TOASTS", &toasts);
+        }
+        Self { _dir: dir, toasts }
+    }
+
+    /// Every toast shown so far, oldest first.
+    fn toasts(&self) -> Vec<Value> {
+        let text = std::fs::read_to_string(&self.toasts).unwrap_or_default();
+        text.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    }
+
+    fn titles(&self) -> Vec<String> {
+        self.toasts().iter().map(|toast| toast["title"].as_str().unwrap().to_string()).collect()
+    }
+}
+
+fn labels(toast: &Value) -> Vec<&str> {
+    let buttons = toast["buttons"].as_array().map(Vec::as_slice).unwrap_or_default();
+    buttons.iter().map(|button| button["label"].as_str().unwrap()).collect()
+}
+
+/// Every nudge off and no quiet hours, for a test to switch on what it is about.
+fn silent() -> NotificationsConfig {
+    NotificationsConfig {
+        break_after: 0,
+        day_open: false,
+        report_unsent: false,
+        week: false,
+        quiet_hours: Vec::new(),
+    }
+}
+
+fn configure(notifications: NotificationsConfig) {
+    Config {
+        notifications: Some(notifications),
+        ..Config::default()
+    }
+    .save()
+    .unwrap();
+}
+
+fn workday(date: NaiveDate, start: NaiveDateTime, end: Option<NaiveDateTime>) {
+    let stamp = |at: NaiveDateTime| at.format("%Y-%m-%d %H:%M:%S").to_string();
+    Workdays::new().unwrap(); // makes the table
+    Db::new()
+        .unwrap()
+        .conn
+        .execute(
+            "INSERT INTO workdays (date, start, end) VALUES (?1, ?2, ?3)",
+            rusqlite::params![date, stamp(start), end.map(stamp)],
+        )
+        .unwrap();
+}
+
+fn now() -> NaiveDateTime {
+    Local::now().naive_local()
+}
+
+fn nudger() -> Nudger {
+    Nudger::new(Arc::new(AtomicBool::new(false)))
+}
+
+/// SiServer configured, so a report has somewhere to go. Nothing here calls it.
+fn with_siserver(notifications: NotificationsConfig) {
+    Config {
+        si: Some(SiConfig {
+            login: "agent".to_string(),
+            auth_url: "https://auth.example.com".to_string(),
+            api_url: "https://reports.example.com".to_string(),
+        }),
+        notifications: Some(notifications),
+        ..Config::default()
+    }
+    .save()
+    .unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn a_break_is_suggested_once_a_stretch_and_only_to_somebody_at_work() {
+    let desk = Desk::new();
+    configure(NotificationsConfig { break_after: 120, ..silent() });
+    let at = NaiveDate::from_ymd_opt(2026, 10, 7).unwrap().and_hms_opt(12, 0, 0).unwrap();
+    let away = Arc::new(AtomicBool::new(true));
+    let mut nudger = Nudger::new(Arc::clone(&away));
+
+    assert_eq!(nudger.look(at).await.unwrap(), None, "no workday, nothing to rest from");
+    workday(at.date(), at - Duration::minutes(130), None);
+    assert_eq!(nudger.look(at).await.unwrap(), None, "a pause is on: nobody is there to read it");
+
+    away.store(false, Ordering::Relaxed);
+    assert_eq!(nudger.look(at).await.unwrap(), Some("break"));
+    assert_eq!(nudger.look(at + Duration::minutes(1)).await.unwrap(), None, "said already");
+
+    let toasts = desk.toasts();
+    assert_eq!(desk.titles(), ["Time for a break"]);
+    assert!(toasts[0]["body"].as_str().unwrap().starts_with("2h 10m without one"), "{toasts:?}");
+
+    // The lid closed over lunch: the watcher slept with the machine, and no
+    // pause was recorded.
+    let woke = at + Duration::minutes(60);
+    assert_eq!(nudger.look(woke).await.unwrap(), None);
+    for minute in 1..120 {
+        assert_eq!(
+            nudger.look(woke + Duration::minutes(minute)).await.unwrap(),
+            None,
+            "{minute} minutes after the lid opened"
+        );
+    }
+    assert_eq!(nudger.look(woke + Duration::minutes(120)).await.unwrap(), Some("break"));
+}
+
+#[tokio::test]
+#[serial]
+async fn an_open_day_is_said_once_and_its_button_ends_it() {
+    let desk = Desk::new();
+    configure(NotificationsConfig { day_open: true, ..silent() });
+    let at = now();
+    workday(at.date(), at - Duration::hours(7), None);
+    assert_eq!(nudger().look(at).await.unwrap(), None, "seven hours are not eight");
+
+    let conn = Db::new().unwrap().conn;
+    let start = (at - Duration::minutes(490)).format("%Y-%m-%d %H:%M:%S").to_string();
+    conn.execute("UPDATE workdays SET start = ?1", [start]).unwrap();
+    assert_eq!(nudger().look(at).await.unwrap(), Some("day-open"));
+    assert_eq!(nudger().look(at).await.unwrap(), None, "a restarted watcher does not say it again");
+
+    let toasts = desk.toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert_eq!(labels(&toasts[0]), ["End the day"]);
+    let body = toasts[0]["body"].as_str().unwrap();
+    assert!(body.starts_with("8h 10m worked since ") && body.contains("`kasl end`"), "{body}");
+
+    let press = ToastRequest::new(ToastAction::EndDay, &at.date().to_string());
+    let Applied::DayEnded { date, .. } = toast_apply::apply(&press).await.unwrap() else {
+        panic!("the button ends the day")
+    };
+    assert_eq!(date, at.date());
+    assert!(Workdays::new().unwrap().fetch(date).unwrap().unwrap().end.is_some());
+    let yesterday = ToastRequest::new(ToastAction::EndDay, &(date - Duration::days(1)).to_string());
+    assert_eq!(toast_apply::apply(&yesterday).await.unwrap(), Applied::NoDay);
+    assert!(toast_apply::apply(&ToastRequest::new(ToastAction::EndDay, "KA-1")).await.is_err());
+}
+
+#[tokio::test]
+#[serial]
+async fn an_unsent_report_is_asked_after_the_next_day_once() {
+    let desk = Desk::new();
+    let wanted = NotificationsConfig {
+        report_unsent: true,
+        ..silent()
+    };
+    let at = now();
+    let yesterday = at.date() - Duration::days(1);
+    workday(yesterday, at - Duration::hours(26), Some(at - Duration::hours(18)));
+    workday(at.date(), at - Duration::minutes(5), None);
+
+    configure(wanted.clone());
+    let mut settled = nudger();
+    assert_eq!(settled.look(at).await.unwrap(), None, "a report with nowhere to go is not late");
+
+    with_siserver(wanted);
+    assert_eq!(nudger().look(at).await.unwrap(), Some("report"));
+    assert_eq!(nudger().look(at).await.unwrap(), None);
+    let toasts = desk.toasts();
+    assert_eq!(desk.titles(), [format!("{}'s report was not sent", yesterday.format("%A"))]);
+    assert!(toasts[0]["body"].as_str().unwrap().contains("`kasl report --last --send`"), "{toasts:?}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_report_that_went_out_is_not_asked_after() {
+    let desk = Desk::new();
+    with_siserver(NotificationsConfig {
+        report_unsent: true,
+        ..silent()
+    });
+    let at = now();
+    let last = at.date() - Duration::days(3);
+    workday(last, at - Duration::hours(74), Some(at - Duration::hours(66)));
+    workday(at.date(), at - Duration::minutes(5), None);
+
+    ReportDeliveries::new().unwrap().record(last, "plugin:chat").unwrap();
+    assert_eq!(nudger().look(at).await.unwrap(), Some("report"), "a copy in a chat is not the report");
+    let body = desk.toasts()[0]["body"].as_str().unwrap().to_string();
+    assert!(body.contains(&format!("`kasl report --date {last} --send`")), "{body}");
+
+    let desk = Desk::new();
+    with_siserver(NotificationsConfig {
+        report_unsent: true,
+        ..silent()
+    });
+    workday(last, at - Duration::hours(74), Some(at - Duration::hours(66)));
+    workday(at.date(), at - Duration::minutes(5), None);
+    ReportDeliveries::new().unwrap().record(last, SI).unwrap();
+    assert_eq!(nudger().look(at).await.unwrap(), None);
+    assert_eq!(desk.toasts(), Vec::<Value>::new());
+}
+
+/// A week in October 2026, Monday the 5th to Friday the 9th: 9:00 to 17:00
+/// with lunch from 13:00, and no lunch on Wednesday.
+fn an_october_week() {
+    let conn = Db::new().unwrap().conn;
+    for day in 5..=9 {
+        let date = NaiveDate::from_ymd_opt(2026, 10, day).unwrap();
+        let at = |hour| date.and_hms_opt(hour, 0, 0).unwrap();
+        workday(date, at(9), Some(at(17)));
+        if day != 7 {
+            kasl::db::pauses::Pauses::new()
+                .unwrap()
+                .insert_manual(at(13), Duration::hours(1), false, None)
+                .unwrap();
+        }
+    }
+    // One task carried from Monday to Tuesday, where it was finished, and one
+    // left open.
+    let mut tasks = Tasks::new().unwrap();
+    tasks.insert(&Task::new("Carried over", "", Some(50))).unwrap();
+    tasks.insert(&Task::new("Carried over", "", Some(100))).unwrap();
+    tasks.insert(&Task::new("Left open", "", Some(30))).unwrap();
+    conn.execute("UPDATE tasks SET timestamp = '2026-10-05 16:00:00', task_id = 1 WHERE id = 1", [])
+        .unwrap();
+    conn.execute("UPDATE tasks SET timestamp = '2026-10-06 16:00:00', task_id = 1 WHERE id = 2", [])
+        .unwrap();
+    conn.execute("UPDATE tasks SET timestamp = '2026-10-06 16:30:00', task_id = 3 WHERE id = 3", [])
+        .unwrap();
+}
+
+/// Four days of 4h + 3h and one of 8h.
+const OCTOBER: &str = "36h worked, 2 tasks (1 done), 5 stretches over 3h without a break";
+
+#[tokio::test]
+#[serial]
+async fn the_week_is_summed_up_on_friday_evening_or_on_monday() {
+    let desk = Desk::new();
+    configure(NotificationsConfig { week: true, ..silent() });
+    an_october_week();
+    let friday = NaiveDate::from_ymd_opt(2026, 10, 9).unwrap();
+    let mut nudger = nudger();
+    assert_eq!(nudger.look(friday.and_hms_opt(16, 58, 0).unwrap()).await.unwrap(), None);
+    assert_eq!(nudger.look(friday.and_hms_opt(17, 0, 0).unwrap()).await.unwrap(), Some("week"));
+    let monday = friday + Duration::days(3);
+    workday(monday, monday.and_hms_opt(9, 0, 0).unwrap(), None);
+    assert_eq!(nudger.look(monday.and_hms_opt(9, 1, 0).unwrap()).await.unwrap(), None, "said on Friday");
+    assert_eq!(desk.titles(), ["This week"]);
+    assert_eq!(desk.toasts()[0]["body"], json!(format!("{OCTOBER}. `kasl week` has the days.")));
+
+    Db::new().unwrap().conn.execute("DELETE FROM nudges", []).unwrap();
+    assert_eq!(nudger.look(monday.and_hms_opt(9, 2, 0).unwrap()).await.unwrap(), Some("week"));
+    assert_eq!(desk.titles()[1], "Last week");
+    assert!(desk.toasts()[1]["body"].as_str().unwrap().contains("`kasl week --last`"));
+}
+
+#[test]
+#[serial]
+fn a_week_counts_a_carried_task_once_and_its_stretches_by_breaks() {
+    let _desk = Desk::new();
+    configure(silent());
+    an_october_week();
+    let week = Week::read_local(NaiveDate::from_ymd_opt(2026, 10, 7).unwrap()).unwrap();
+    assert_eq!(week.sentence(), OCTOBER);
+    let document = serde_json::to_value(week.to_json()).unwrap();
+    assert_eq!(document["week"], json!("2026-W41"));
+    assert_eq!(document["worked_seconds"], json!(36 * 3600));
+    assert_eq!((&document["tasks"], &document["tasks_done"]), (&json!(2), &json!(1)));
+    assert_eq!(document["days"][2]["longest_stretch_seconds"], json!(8 * 3600));
+    assert_eq!(document["days"][1]["tasks"], json!(2));
+    assert_eq!(document["long_stretches"].as_array().unwrap().len(), 5);
+}
+
+#[tokio::test]
+#[serial]
+async fn nothing_is_said_in_the_quiet_hours() {
+    let desk = Desk::new();
+    let wanted = NotificationsConfig { day_open: true, ..silent() };
+    configure(NotificationsConfig {
+        quiet_hours: vec!["mon-sun".to_string()],
+        ..wanted.clone()
+    });
+    let at = now();
+    workday(at.date(), at - Duration::hours(9), None);
+    assert_eq!(nudger().look(at).await.unwrap(), None);
+    assert!(desk.toasts().is_empty());
+
+    configure(wanted);
+    assert_eq!(nudger().look(at).await.unwrap(), Some("day-open"), "and it was not spent meanwhile");
+}
+
+fn issue(key: &str, status: &str) -> Value {
+    json!({
+        "id": "1",
+        "key": key,
+        "fields": {
+            "summary": format!("Summary for {key}"),
+            "status": {"id": "10", "name": status},
+            "priority": {"name": "High", "id": "2"},
+            "updated": "2026-10-12T10:00:00.000+0000"
+        }
+    })
+}
+
+async fn jira_holds(server: &MockServer, issues: Vec<Value>) {
+    server.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/2/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "startAt": 0, "maxResults": 100, "total": issues.len(), "issues": issues
+        })))
+        .mount(server)
+        .await;
+}
+
+fn with_jira(server: &MockServer, quiet_hours: &[&str]) -> InboxConfig {
+    let inbox = InboxConfig::default();
+    Config {
+        jira: Some(JiraConfig {
+            login: "agent".to_string(),
+            api_url: server.uri(),
+        }),
+        inbox: Some(inbox.clone()),
+        notifications: Some(NotificationsConfig {
+            quiet_hours: quiet_hours.iter().map(ToString::to_string).collect(),
+            ..silent()
+        }),
+        ..Config::default()
+    }
+    .save()
+    .unwrap();
+    let session = DataStorage::new().get_path(".jira_session_id").unwrap();
+    Jira::write_session_id(session.to_str().unwrap(), "JSESSIONID=cafe").unwrap();
+    inbox
+}
+
+#[tokio::test]
+#[serial]
+async fn an_issue_toast_opens_the_issue_and_carries_its_decisions() {
+    let desk = Desk::new();
+    let server = MockServer::start().await;
+    let inbox = with_jira(&server, &[]);
+    jira_holds(&server, vec![issue("KA-1", "Open")]).await;
+
+    let outcome = sync_jira(&inbox, &mut ToastBudget::new()).await.unwrap();
+
+    assert_eq!(outcome.notified, 1);
+    let toasts = desk.toasts();
+    assert_eq!(toasts[0]["title"], json!("Jira KA-1"));
+    assert_eq!(toasts[0]["open"], json!(format!("{}/browse/KA-1", server.uri())));
+    assert_eq!(labels(&toasts[0]), ["Take", "Snooze", "Dismiss"]);
+    #[cfg(windows)]
+    for button in toasts[0]["buttons"].as_array().unwrap() {
+        let shortcut = button["open"].as_str().unwrap();
+        assert!(shortcut.starts_with("file:///") && shortcut.ends_with(".lnk"), "{shortcut}");
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn the_quiet_hours_keep_what_the_inbox_had_to_say_until_they_end() {
+    let desk = Desk::new();
+    let server = MockServer::start().await;
+    let mut budget = ToastBudget::new();
+
+    let inbox = with_jira(&server, &["mon-sun"]);
+    jira_holds(&server, vec![issue("KA-1", "Open"), issue("KA-2", "Open"), issue("KA-3", "Open")]).await;
+    let outcome = sync_jira(&inbox, &mut budget).await.unwrap();
+    assert_eq!((outcome.new_keys.len(), outcome.notified), (3, 0));
+    // KA-1 moves on, KA-2 is settled by hand, KA-3 leaves.
+    Inbox::new().unwrap().set_dismissed("KA-2", true).unwrap();
+    jira_holds(&server, vec![issue("KA-1", "In Review"), issue("KA-2", "Open")]).await;
+    sync_jira(&inbox, &mut budget).await.unwrap();
+    assert_eq!(release_held(true, &mut budget).unwrap(), 0, "still quiet");
+    assert!(desk.toasts().is_empty());
+
+    with_jira(&server, &[]);
+    assert_eq!(release_held(true, &mut budget).unwrap(), 1);
+    assert_eq!(desk.titles(), ["Jira KA-1"]);
+    let body = desk.toasts()[0]["body"].as_str().unwrap().to_string();
+    assert_eq!(body, "[High] Summary for KA-1", "nobody has heard of it yet, so it is new rather than changed");
+    assert_eq!(release_held(true, &mut budget).unwrap(), 0, "and it is said once");
+}
+
+#[test]
+#[serial]
+fn a_snooze_that_ends_in_the_quiet_hours_is_said_after_them() {
+    let desk = Desk::new();
+    let quiet = |entries: &[&str]| {
+        configure(NotificationsConfig {
+            quiet_hours: entries.iter().map(ToString::to_string).collect(),
+            ..silent()
+        });
+    };
+    quiet(&["mon-sun"]);
+    let db = Inbox::new().unwrap();
+    db.upsert_batch(&[InboxUpsert {
+        issue_key: "KA-1".to_string(),
+        issue_id: "1".to_string(),
+        summary: "Asleep".to_string(),
+        status_id: None,
+        status_name: String::new(),
+        priority: None,
+        priority_rank: 999,
+        sort_value: None,
+        url: "https://jira.example.com/browse/KA-1".to_string(),
+        raw_updated: None,
+        issue_type: None,
+        project: None,
+        source: "jira".to_string(),
+    }])
+    .unwrap();
+    db.set_snoozed("KA-1", Some(now() - Duration::minutes(1))).unwrap();
+
+    assert_eq!(wake_snoozed(true).unwrap(), 1, "it is back in the list on time");
+    assert!(desk.toasts().is_empty());
+
+    quiet(&[]);
+    assert_eq!(release_held(true, &mut ToastBudget::new()).unwrap(), 1);
+    assert_eq!(desk.toasts()[0]["body"], json!("Back from snooze - Asleep"));
+}
+
+#[test]
+#[serial]
+fn the_last_word_about_an_issue_is_kept_unless_an_earlier_one_says_more() {
+    let _desk = Desk::new();
+    let mut held = HeldToasts::new().unwrap();
+    let mut kept_after = |words: &[Held]| {
+        for word in words {
+            held.hold("KA-1", word).unwrap();
+        }
+        held.take().unwrap()
+    };
+    let one = |held: Held| vec![("KA-1".to_string(), held)];
+    let change = |text: &str| Held::Changed(text.to_string());
+
+    assert_eq!(kept_after(&[change("a"), change("b")]), one(change("b")));
+    assert_eq!(kept_after(&[Held::New, change("b")]), one(Held::New));
+    assert_eq!(
+        kept_after(&[Held::Urgent("hot".to_string()), change("b")]),
+        one(Held::Urgent("hot".to_string()))
+    );
+    assert_eq!(kept_after(&[Held::New, Held::Urgent("hot".to_string())]), one(Held::Urgent("hot".to_string())));
+    assert_eq!(kept_after(&[Held::Urgent("hot".to_string()), Held::Gone]), one(Held::Gone));
+    assert_eq!(kept_after(&[Held::Gone, Held::New]), one(Held::New));
+    assert_eq!(kept_after(&[]), vec![]);
+}
+
+#[tokio::test]
+#[serial]
+async fn an_upgrade_does_not_ask_after_reports_from_before_the_record() {
+    let desk = Desk::new();
+    let at = now();
+    let yesterday = at.date() - Duration::days(1);
+    workday(yesterday, at - Duration::hours(26), Some(at - Duration::hours(18)));
+    // The database as the version before this one left it.
+    let mut conn = Db::new().unwrap().conn;
+    conn.execute_batch("DROP TABLE report_deliveries; DROP TABLE nudges; DROP TABLE held_toasts; DELETE FROM migrations WHERE version = 24;")
+        .unwrap();
+    MigrationManager::new().run_migrations(&mut conn).unwrap();
+
+    assert_eq!(ReportDeliveries::new().unwrap().channels(yesterday).unwrap(), ["unknown"]);
+    with_siserver(NotificationsConfig {
+        report_unsent: true,
+        ..silent()
+    });
+    workday(at.date(), at - Duration::minutes(5), None);
+    assert_eq!(nudger().look(at).await.unwrap(), None);
+    assert!(desk.toasts().is_empty());
+}

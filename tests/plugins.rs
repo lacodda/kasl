@@ -336,6 +336,12 @@ fn sending_the_day_hands_it_to_report_ready_without_siserver() {
     let events: Vec<Value> = mail.calls().iter().map(|call| call["event"].clone()).collect();
     assert_eq!(events, vec![json!("workday_end"), json!("report_ready")], "the day closes, then it is ready");
     assert_eq!(mail.calls()[1]["subject"]["tasks"][0]["name"], json!("Write the plugin protocol"));
+    let taken = kasl::db::report_deliveries::ReportDeliveries::new().unwrap().channels(today).unwrap();
+    assert_eq!(
+        taken,
+        ["plugin:mail"],
+        "the plugin that took the day is remembered, so nobody is told it was not sent"
+    );
 }
 
 #[test]

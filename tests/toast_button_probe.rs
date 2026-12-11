@@ -77,8 +77,8 @@ fn a_toast_button_reaches_the_mailbox() {
     );
 
     for request in &seen {
-        println!("Received: {} {}", request.action.as_str(), request.issue_key);
-        assert_eq!(request.issue_key, key, "the press must name the issue the toast was about");
+        println!("Received: {} {}", request.action.as_str(), request.about);
+        assert_eq!(request.about, key, "the press must name the issue the toast was about");
     }
 
     // And the whole way through: the daemon side carries it out.

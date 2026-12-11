@@ -4,9 +4,8 @@
 //! plugin that is an inbox source ([`crate::libs::inbox_source`]) - upserts
 //! them into `inbox`, and optionally shows desktop toast notifications for
 //! newly discovered keys. Each source is reconciled on its own: its poll
-//! decides which of its rows are gone, never another source's. Toast click
-//! opens the issue browse URL (Windows: win-toast-notify protocol activation;
-//! other platforms: notify-rust action callback).
+//! decides which of its rows are gone, never another source's. How a toast
+//! gets to the desktop is [`crate::libs::toast`].
 //!
 //! A toast about an issue also carries the three decisions worth making about
 //! it - Take, Snooze, Dismiss - so the pile can be triaged without opening a
@@ -17,8 +16,13 @@
 //! Each poll also runs the inbox rules ([`crate::libs::inbox_rules`]) over
 //! the issues it brought: a rule may pin an issue, hide it, or turn its toast
 //! into an urgent one that stays on screen.
+//!
+//! In the quiet hours (`notifications.quiet_hours`) nothing is toasted, urgent
+//! or not: what the poll had to say waits in [`crate::db::held_toasts`], and
+//! [`release_held`] says what of it still holds once they end.
 
 use crate::api::jira::{Jira, SessionMode};
+use crate::db::held_toasts::{Held, HeldToasts};
 use crate::db::inbox::{ChangedIssue, Inbox, InboxItem, InboxUpsert, Include, JIRA_SOURCE, LeftReason, UpsertBatchResult};
 use crate::db::inbox_statuses::InboxStatuses;
 use crate::libs::config::{Config, InboxConfig};
@@ -28,12 +32,13 @@ use crate::libs::messages::Message;
 use crate::libs::plugin::Plugin;
 use crate::libs::plugin::events;
 use crate::libs::plugin::manifest::Event;
+use crate::libs::toast::{self, Card};
 use crate::libs::toast_action::{Mailbox, ToastAction};
 use crate::libs::toast_apply;
 use crate::{msg_info, msg_warning};
 use anyhow::Result;
 use chrono::{Duration, Local, NaiveDateTime};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::process::Command;
 use tracing::{debug, warn};
 
@@ -148,6 +153,53 @@ enum Pending {
     Resolved(InboxItem),
     /// An issue a rule calls urgent, with the rule's name.
     Urgent(InboxItem, String),
+    /// An issue whose snooze ran out.
+    Snoozed(InboxItem),
+}
+
+impl Pending {
+    /// The toast as it waits out the quiet hours: the issue, and what there was to say.
+    fn to_held(&self) -> (&str, Held) {
+        match self {
+            Pending::New(item) => (&item.issue_key, Held::New),
+            Pending::Changed(item, change) => (&item.issue_key, Held::Changed(change.clone())),
+            Pending::Gone(item) => (&item.issue_key, Held::Gone),
+            Pending::Resolved(item) => (&item.issue_key, Held::Resolved),
+            Pending::Urgent(item, rule) => (&item.issue_key, Held::Urgent(rule.clone())),
+            Pending::Snoozed(item) => (&item.issue_key, Held::Snoozed),
+        }
+    }
+
+    /// What a held toast says now, or `None` when it has nothing left to say.
+    ///
+    /// The issue is read again: hours have passed, and one that was dismissed,
+    /// taken, put back to sleep or closed meanwhile is not the news it was.
+    fn from_held(item: InboxItem, held: Held, now: NaiveDateTime) -> Result<Option<Self>> {
+        if item.dismissed {
+            return Ok(None);
+        }
+        let here = item.gone_at.is_none() && item.snoozed_until.is_none_or(|until| until <= now);
+        Ok(match held {
+            Held::Gone => item.gone_at.is_some().then_some(Pending::Gone(item)),
+            Held::Resolved => toast_apply::task_open(&item.issue_key)?.then_some(Pending::Resolved(item)),
+            _ if !here => None,
+            Held::New => item.taken_at.is_none().then_some(Pending::New(item)),
+            Held::Changed(change) => Some(Pending::Changed(item, change)),
+            Held::Urgent(rule) => Some(Pending::Urgent(item, rule)),
+            Held::Snoozed => Some(Pending::Snoozed(item)),
+        })
+    }
+
+    fn item(&self) -> &InboxItem {
+        match self {
+            Pending::New(item)
+            | Pending::Changed(item, _)
+            | Pending::Gone(item)
+            | Pending::Resolved(item)
+            | Pending::Urgent(item, _)
+            | Pending::Snoozed(item) => item,
+        }
+    }
 }
 
 /// What a poll has to say about one issue that is still in the inbox.
@@ -198,6 +250,7 @@ fn summary_line(pending: &[Pending]) -> String {
         (count(|p| matches!(p, Pending::Gone(_))), "left the inbox"),
         (count(|p| matches!(p, Pending::Resolved(_))), "resolved with your task open"),
         (count(|p| matches!(p, Pending::Urgent(..))), "urgent"),
+        (count(|p| matches!(p, Pending::Snoozed(_))), "back from snooze"),
     ];
     let said: Vec<String> = parts.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
     format!("Issues: {}", said.join(", "))
@@ -294,13 +347,15 @@ pub struct SourceSync {
 /// Runs one sync of every source, by hand (may prompt for the Jira password).
 ///
 /// `kasl inbox sync` always fetches even when the poller is disabled in the
-/// config; toasts respect `inbox.notify`. A sync run by hand gets a budget of
-/// its own: it is one poll, asked for. One source failing does not stop the
+/// config; toasts respect `inbox.notify` and the quiet hours - in them there
+/// is no toast and none is kept for later, because the one who asked is
+/// reading the answer. A sync run by hand gets a budget of its own: it is one
+/// poll, asked for. One source failing does not stop the
 /// others - each answers for itself.
 pub async fn sync_interactive(notify: bool) -> Result<Vec<SourceSync>> {
     let config = Config::read()?;
     let inbox_cfg = config.inbox.clone().unwrap_or_default();
-    let allow_toast = notify && inbox_cfg.notify;
+    let allow_toast = notify && inbox_cfg.notify && !toast::quiet_now();
     let mut budget = ToastBudget::new();
     let mut synced = Vec::new();
 
@@ -640,12 +695,12 @@ async fn apply_issues(jira: Option<&mut Jira>, polled: Polled, inbox_cfg: &Inbox
         }
     }
 
-    let (urgent_pending, ordinary): (Vec<Pending>, Vec<Pending>) = pending.into_iter().partition(|p| matches!(p, Pending::Urgent(..)));
-    let now = Local::now().naive_local();
-    let title = format!("{} inbox", inbox_source::label(&source));
-    let mut notified = 0;
-    notified += show_pending(&title, &list_url, &urgent_pending, budget.admit_urgent(now, urgent_pending.len()));
-    notified += show_pending(&title, &list_url, &ordinary, budget.admit(now, ordinary.len()));
+    let notified = if toast::quiet_now() {
+        hold(&pending)?;
+        0
+    } else {
+        announce(&source, &list_url, pending, budget)
+    };
 
     // Read again for the same reason as the toasts: a rule may have hidden
     // an arrival in this very poll.
@@ -675,6 +730,62 @@ async fn apply_issues(jira: Option<&mut Jira>, polled: Polled, inbox_cfg: &Inbox
     })
 }
 
+/// Shows one source's toasts, each lane under its own decision; returns how many appeared.
+fn announce(source: &str, list_url: &str, pending: Vec<Pending>, budget: &mut ToastBudget) -> usize {
+    let (urgent, ordinary): (Vec<Pending>, Vec<Pending>) = pending.into_iter().partition(|p| matches!(p, Pending::Urgent(..)));
+    let now = Local::now().naive_local();
+    let title = format!("{} inbox", inbox_source::label(source));
+    show_pending(&title, list_url, &urgent, budget.admit_urgent(now, urgent.len()))
+        + show_pending(&title, list_url, &ordinary, budget.admit(now, ordinary.len()))
+}
+
+/// Keeps toasts the quiet hours hold back.
+fn hold(pending: &[Pending]) -> Result<()> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let mut held = HeldToasts::new()?;
+    for toast in pending {
+        let (key, what) = toast.to_held();
+        held.hold(key, &what)?;
+    }
+    debug!("Inbox: {} toast(s) wait for the quiet hours to end", pending.len());
+    Ok(())
+}
+
+/// Says what the quiet hours held back, once they are over.
+///
+/// Each issue is read again, so only what is still true is said, and the
+/// toasts spend the poller's budget like any others: a night that brought
+/// thirty issues is one summary in the morning. With `notify` off - switched
+/// off while they waited - they are let go unsaid.
+pub fn release_held(notify: bool, budget: &mut ToastBudget) -> Result<usize> {
+    if toast::quiet_now() {
+        return Ok(0);
+    }
+    let held = HeldToasts::new()?.take()?;
+    if held.is_empty() || !notify {
+        return Ok(0);
+    }
+    let db = Inbox::new()?;
+    let now = Local::now().naive_local();
+    // By source, as the polls that brought them would have shown them.
+    let mut by_source: BTreeMap<String, Vec<Pending>> = BTreeMap::new();
+    for (key, what) in held {
+        if let Some(item) = db.get_by_key(&key)?
+            && let Some(pending) = Pending::from_held(item, what, now)?
+        {
+            by_source.entry(pending.item().source.clone()).or_default().push(pending);
+        }
+    }
+    let mut shown = 0;
+    for (source, pending) in by_source {
+        let list_url = open_issues_url_from(&pending[0].item().url);
+        shown += announce(&source, &list_url, pending, budget);
+    }
+    Ok(shown)
+}
+
 /// Shows one lane's toasts as its budget decided; returns how many appeared.
 fn show_pending(title: &str, list_url: &str, pending: &[Pending], plan: ToastPlan) -> usize {
     match plan {
@@ -686,6 +797,7 @@ fn show_pending(title: &str, list_url: &str, pending: &[Pending], plan: ToastPla
                 Pending::Gone(item) => show_gone_toast(item),
                 Pending::Resolved(item) => show_resolved_toast(item),
                 Pending::Urgent(item, rule) => show_urgent_toast(item, rule),
+                Pending::Snoozed(item) => show_snoozed_toast(item),
             })
             .count(),
         ToastPlan::Summary => usize::from(show_summary_toast(title, &summary_line(pending), list_url)),
@@ -700,13 +812,16 @@ fn show_pending(title: &str, list_url: &str, pending: &[Pending], plan: ToastPla
 ///
 /// Returns how many came back. A snooze the user set is a promise to be
 /// reminded, so the return is announced even though the issue was already
-/// known - that reminder is the whole reason to snooze rather than dismiss.
+/// known - that reminder is the whole reason to snooze rather than dismiss. In
+/// the quiet hours the issue is back in the list on time, and said when they end.
 pub fn wake_snoozed(notify: bool) -> Result<usize> {
     let woken = Inbox::new()?.wake_due()?;
     if woken.is_empty() {
         return Ok(0);
     }
-    if notify {
+    if notify && toast::quiet_now() {
+        hold(&woken.iter().cloned().map(Pending::Snoozed).collect::<Vec<_>>())?;
+    } else if notify {
         if toasts_collapse(woken.len()) {
             // A summary toast whose click did nothing would be the worst of
             // both: the base comes off an issue's own browse URL, so the list
@@ -763,14 +878,14 @@ pub fn show_toast(item: &InboxItem) -> bool {
 /// on screen until acted on; on Linux it is sent as critical.
 pub fn show_urgent_toast(item: &InboxItem, rule: &str) -> bool {
     let body = format!("Urgent by the rule '{rule}' - {}", toast_body(item));
-    show_toast_as(
-        &format!("{} - urgent", toast_title(item)),
-        &body,
-        &item.url,
-        &item.issue_key,
-        &ToastAction::ALL,
-        Urgency::Urgent,
-    )
+    toast::show(&Card {
+        title: &format!("{} - urgent", toast_title(item)),
+        body: &body,
+        url: &item.url,
+        about: &item.issue_key,
+        actions: &ToastAction::ALL,
+        urgent: true,
+    })
 }
 
 /// Shows a toast for a visible change on an existing inbox item.
@@ -820,29 +935,15 @@ fn show_issue_toast(item: &InboxItem, body: &str) -> bool {
     show_raw_toast(&toast_title(item), body, &item.url, &item.issue_key, &ToastAction::ALL)
 }
 
-/// How insistent a toast is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Urgency {
-    /// Shows, then slides into the notification centre.
-    Normal,
-    /// Stays until acted on, where the platform allows it.
-    Urgent,
-}
-
-/// Platform dispatch for a toast with a click-to-open URL and buttons.
-fn show_raw_toast(title: &str, body: &str, url: &str, key: &str, actions: &[ToastAction]) -> bool {
-    show_toast_as(title, body, url, key, actions, Urgency::Normal)
-}
-
-fn show_toast_as(title: &str, body: &str, url: &str, key: &str, actions: &[ToastAction], urgency: Urgency) -> bool {
-    #[cfg(windows)]
-    {
-        show_toast_windows(title, body, url, key, actions, urgency)
-    }
-    #[cfg(not(windows))]
-    {
-        show_toast_other(title, body, url, key, actions, urgency)
-    }
+fn show_raw_toast(title: &str, body: &str, url: &str, about: &str, actions: &[ToastAction]) -> bool {
+    toast::show(&Card {
+        title,
+        body,
+        url,
+        about,
+        actions,
+        urgent: false,
+    })
 }
 
 fn toast_body(item: &InboxItem) -> String {
@@ -850,146 +951,6 @@ fn toast_body(item: &InboxItem) -> String {
     match item.sort_value {
         Some(score) => format!("[score {score}] [{priority}] {}", item.summary),
         None => format!("[{priority}] {}", item.summary),
-    }
-}
-
-/// Materializes the embedded brand logo for toast notifications.
-///
-/// Toast XML references images by file path, so the PNG compiled into the
-/// binary is written to the data directory on first use. A logo failure only
-/// degrades the toast, so all errors collapse to `None`.
-#[cfg(windows)]
-fn toast_logo_path() -> Option<std::path::PathBuf> {
-    const LOGO: &[u8] = include_bytes!("../../assets/toast-96.png");
-    let path = crate::libs::data_storage::DataStorage::new().get_path("toast-logo.png").ok()?;
-    // Rewrite when the embedded logo changes (e.g. after a self-update).
-    if std::fs::metadata(&path).map(|m| m.len() != LOGO.len() as u64).unwrap_or(true) {
-        std::fs::write(&path, LOGO).ok()?;
-    }
-    Some(path)
-}
-
-/// The buttons for one issue, each pointing at its own shortcut.
-///
-/// A shortcut that cannot be written costs that button and nothing else: a
-/// toast with two buttons is still useful, and a toast that failed to appear
-/// because of a file permission would not be.
-#[cfg(windows)]
-fn windows_buttons(key: &str, actions: &[ToastAction]) -> Vec<win_toast_notify::Action> {
-    actions
-        .iter()
-        .filter_map(|action| match crate::libs::toast_shortcut::ensure(*action, key) {
-            Ok(uri) => Some(win_toast_notify::Action {
-                activation_type: win_toast_notify::ActivationType::Protocol,
-                action_content: action.label().to_string(),
-                arguments: uri,
-                image_url: None,
-            }),
-            Err(e) => {
-                warn!("No {} button on the {} toast: {}", action.as_str(), key, e);
-                None
-            }
-        })
-        .collect()
-}
-
-#[cfg(windows)]
-fn show_toast_windows(title: &str, body: &str, url: &str, key: &str, actions: &[ToastAction], urgency: Urgency) -> bool {
-    let mut toast = win_toast_notify::WinToastNotify::new().set_title(title).set_messages(vec![body]).set_open(url);
-    if let Some(logo) = toast_logo_path() {
-        toast = toast.set_logo(&logo.to_string_lossy(), win_toast_notify::CropCircle::False);
-    }
-    // The reminder scenario keeps the toast on screen until it is acted on.
-    // Not the "urgent" scenario: that one is Windows 11 only and needs a
-    // per-app permission an unpackaged program does not get.
-    if urgency == Urgency::Urgent {
-        toast = toast.set_scenario(win_toast_notify::Scenario::Reminder);
-    }
-    if !actions.is_empty() {
-        let buttons = windows_buttons(key, actions);
-        if !buttons.is_empty() {
-            toast = toast.set_actions(buttons);
-        }
-    }
-
-    match toast.show() {
-        Ok(()) => {
-            debug!("Showed toast for {}", key);
-            true
-        }
-        Err(e) => {
-            warn!("Failed to show toast for {}: {}", key, e);
-            false
-        }
-    }
-}
-
-/// Linux and other XDG desktops: buttons are D-Bus actions on the
-/// notification, so the press arrives in this process directly and there is
-/// no shortcut and no courier - the mailbox is posted to in-process.
-///
-/// The wait runs on its own thread because `wait_for_action` blocks until the
-/// notification is closed, and the poller must not stop for it.
-#[cfg(all(not(windows), not(target_os = "macos")))]
-fn show_toast_other(title: &str, body: &str, url: &str, key: &str, actions: &[ToastAction], urgency: Urgency) -> bool {
-    let url = url.to_string();
-    let owned_key = key.to_string();
-
-    let mut notification = notify_rust::Notification::new();
-    notification.summary(title).body(body).action("default", "Open");
-    // Critical notifications stay until dismissed on XDG desktops.
-    if urgency == Urgency::Urgent {
-        notification.urgency(notify_rust::Urgency::Critical);
-    }
-    for action in actions {
-        notification.action(action.as_str(), action.label());
-    }
-
-    match notification.show() {
-        Ok(handle) => {
-            // Wait for click off the poller thread so sync stays responsive.
-            std::thread::spawn(move || {
-                handle.wait_for_action(|action| {
-                    if action == "default" {
-                        if let Err(e) = open_url(&url) {
-                            warn!("Failed to open {} from toast: {}", owned_key, e);
-                        }
-                    } else if let Some(chosen) = ToastAction::parse(action) {
-                        let request = crate::libs::toast_action::ToastRequest::new(chosen, &owned_key);
-                        // Posted rather than applied here so both platforms
-                        // settle a decision in exactly one place: the drain.
-                        match Mailbox::open().and_then(|m| m.post(&request)) {
-                            Ok(()) => debug!("Posted {} {} from a toast button", action, owned_key),
-                            Err(e) => warn!("Failed to post {} {} from a toast button: {}", action, owned_key, e),
-                        }
-                    }
-                });
-            });
-            debug!("Showed toast for {}", key);
-            true
-        }
-        Err(e) => {
-            warn!("Failed to show toast for {}: {}", key, e);
-            false
-        }
-    }
-}
-
-/// macOS: notify-rust cannot wait for notification clicks (no actions API),
-/// so the toast is display-only, and both opening and deciding stay on the
-/// CLI (`kasl inbox triage`). The buttons are not rendered rather than
-/// rendered dead: a button that does nothing is worse than no button.
-#[cfg(target_os = "macos")]
-fn show_toast_other(title: &str, body: &str, _url: &str, key: &str, _actions: &[ToastAction], _urgency: Urgency) -> bool {
-    match notify_rust::Notification::new().summary(title).body(body).show() {
-        Ok(_) => {
-            debug!("Showed toast for {}", key);
-            true
-        }
-        Err(e) => {
-            warn!("Failed to show toast for {}: {}", key, e);
-            false
-        }
     }
 }
 
@@ -1015,7 +976,8 @@ pub fn open_url(url: &str) -> Result<()> {
 /// Returns how many were carried out. Each one answers on a toast, because
 /// the decision was made on a toast: a button that changes the database in
 /// silence leaves the user unsure whether the press registered, and pressing
-/// again is the natural response to that doubt.
+/// again is the natural response to that doubt. That answer appears in the
+/// quiet hours too - whoever pressed is looking.
 ///
 /// One failing request does not stop the rest. A click is a user action that
 /// already happened; refusing to carry out the next one because the previous
@@ -1031,27 +993,29 @@ pub async fn drain_toast_actions() -> Result<usize> {
     for request in &requests {
         // Read the row before acting: the answering toast should still open
         // the issue it is about, and a dismiss or a take may be the last
-        // moment its URL is easy to reach.
-        let url = db.get_by_key(&request.issue_key).ok().flatten().map(|item| item.url).unwrap_or_default();
+        // moment its URL is easy to reach. A day has no row, and no URL.
+        let url = db.get_by_key(&request.about).ok().flatten().map(|item| item.url).unwrap_or_default();
         match toast_apply::apply(request).await {
             Ok(outcome) => {
-                debug!("Toast action {} {}: {:?}", request.action.as_str(), request.issue_key, outcome);
+                debug!("Toast action {} {}: {:?}", request.action.as_str(), request.about, outcome);
                 if outcome.settled() {
                     // The buttons of a decided issue are shortcuts that still
                     // run; nothing points at them any more, so they go.
                     #[cfg(windows)]
-                    crate::libs::toast_shortcut::forget(&request.issue_key);
+                    crate::libs::toast_shortcut::forget(&request.about);
                 }
-                msg_info!(Message::ToastActionApplied(outcome.summary(&request.issue_key)));
-                // The answer opens the issue, not nothing: an empty launch
-                // target makes the toast body a dead click area, which reads
-                // as the toast being broken.
-                show_raw_toast("kasl inbox", &outcome.summary(&request.issue_key), &url, &request.issue_key, &[]);
+                let title = if request.action == ToastAction::EndDay { "kasl" } else { "kasl inbox" };
+                msg_info!(Message::ToastActionApplied(outcome.summary(&request.about)));
+                // The answer opens the issue, not nothing, where there is one:
+                // a toast that leads nowhere reads as the toast being broken.
+                show_raw_toast(title, &outcome.summary(&request.about), &url, &request.about, &[]);
+                // Last, because plugins take their time and the answer should not.
+                toast_apply::follow_up(&outcome).await;
                 done += 1;
             }
             Err(e) => {
-                warn!("Toast action {} {} failed: {}", request.action.as_str(), request.issue_key, e);
-                msg_warning!(Message::ToastActionFailed(request.issue_key.clone(), e.to_string()));
+                warn!("Toast action {} {} failed: {}", request.action.as_str(), request.about, e);
+                msg_warning!(Message::ToastActionFailed(request.about.clone(), e.to_string()));
             }
         }
     }
@@ -1131,6 +1095,9 @@ pub async fn run_poller() {
             Ok(count) if count > 0 => msg_info!(Message::InboxWoke(count)),
             Ok(_) => {}
             Err(e) => warn!("Inbox wake error: {}", e),
+        }
+        if let Err(e) = release_held(inbox_cfg.notify, &mut budget) {
+            warn!("Inbox: could not say what the quiet hours held back: {}", e);
         }
 
         if jira_polls {
