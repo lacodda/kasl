@@ -133,10 +133,10 @@ pub async fn apply(request: &ToastRequest) -> Result<Applied> {
 /// Ending a day is told to the plugins that hear it, as `kasl end` tells them,
 /// after the person has their answer.
 pub async fn follow_up(outcome: &Applied) {
-    if let Applied::DayEnded { date, .. } = *outcome {
-        if let Err(error) = tokio::task::spawn_blocking(move || day_end::tell(date)).await {
-            tracing::debug!("plugins: telling them the day ended stopped: {error}");
-        }
+    if let Applied::DayEnded { date, .. } = *outcome
+        && let Err(error) = tokio::task::spawn_blocking(move || day_end::tell(date)).await
+    {
+        tracing::debug!("plugins: telling them the day ended stopped: {error}");
     }
 }
 

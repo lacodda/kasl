@@ -139,14 +139,7 @@ mod tests {
                 min_work_interval: 10,
                 ..Default::default()
             }),
-            kasl_server: None,
-            si: None,
-            jira: None,
-            inbox: None,
-            plugins: Default::default(),
-            productivity: None,
-            report: None,
-            task_discovery: None,
+            ..Default::default()
         };
 
         let save_result = config.save();
