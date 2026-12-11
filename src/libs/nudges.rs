@@ -130,8 +130,8 @@ impl Nudger {
         }
         let listens = config.si.is_some() || report_listeners().await;
         let unsent = if listens { unsent_day(today, config.si.is_some())? } else { None };
+        self.report_settled = Some(today);
         let Some(day) = unsent else {
-            self.report_settled = Some(today);
             return Ok(false);
         };
         let command = if Some(day) == today.pred_opt() {

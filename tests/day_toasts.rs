@@ -217,11 +217,17 @@ async fn an_unsent_report_is_asked_after_the_next_day_once() {
     assert_eq!(settled.look(at).await.unwrap(), None, "a report with nowhere to go is not late");
 
     with_siserver(wanted);
-    assert_eq!(nudger().look(at).await.unwrap(), Some("report"));
-    assert_eq!(nudger().look(at).await.unwrap(), None);
+    let mut asked = nudger();
+    assert_eq!(asked.look(at).await.unwrap(), Some("report"));
+    assert_eq!(nudger().look(at).await.unwrap(), None, "a restarted watcher does not ask again");
     let toasts = desk.toasts();
     assert_eq!(desk.titles(), [format!("{}'s report was not sent", yesterday.format("%A"))]);
     assert!(toasts[0]["body"].as_str().unwrap().contains("`kasl report --last --send`"), "{toasts:?}");
+
+    // Finding out who takes reports starts the plugins: asked, the question is
+    // settled for the day, and the next minute does not look again.
+    Db::new().unwrap().conn.execute("DELETE FROM nudges", []).unwrap();
+    assert_eq!(asked.look(at + Duration::minutes(1)).await.unwrap(), None);
 }
 
 #[tokio::test]
