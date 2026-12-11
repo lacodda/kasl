@@ -1,0 +1,35 @@
+[package]
+name = "lacodda-toast"
+# Its own version, not kasl's: a crate other projects of the line depend on
+# must not make them move because kasl shipped
+# (docs/adr/0022-lacodda-toast-in-this-workspace.md).
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Desktop notifications for command-line programs: under the program's own name and icon, with buttons that work after it has exited"
+authors = ["Kirill Lakhtachev <lahtachev@gmail.com> (https://lacodda.com)"]
+license = "MIT"
+repository = "https://github.com/lacodda/kasl.git"
+homepage = "https://github.com/lacodda/kasl/tree/main/crates/lacodda-toast"
+documentation = "https://docs.rs/lacodda-toast"
+readme = "README.md"
+keywords = ["notification", "toast", "desktop", "windows", "cli"]
+categories = ["command-line-interface", "os"]
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+
+# Toasts go through WinRT directly: only a toast of our own XML carries
+# protocol activation, which the shell carries out after the program exited.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = ["Data_Xml_Dom", "UI_Notifications"] }
+windows-registry = "0.101"
+
+# D-Bus notifications on Linux, the notification centre on macOS.
+[target.'cfg(not(windows))'.dependencies]
+notify-rust = "4.19.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"

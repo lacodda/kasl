@@ -68,28 +68,60 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
-      # A version can only be published once, and a re-run - a tag published
-      # again by hand - would otherwise fail on the duplicate and leave a red
-      # run in the release's history.
-      - name: Check whether this version is already on crates.io
-        id: check
+      # Both crates, in dependency order: crates.io resolves a dependency at
+      # publish time and refuses a package whose dependency it cannot see yet.
+      # Each at its own version - lacodda-toast does not move with kasl
+      # (docs/adr/0022-lacodda-toast-in-this-workspace.md). A version can only
+      # be published once, so one already there is left out: a re-run - a tag
+      # published again by hand - would otherwise fail on the duplicate and
+      # leave a red run in the release's history.
+      - name: Find what is not on crates.io yet
+        id: pending
         shell: bash
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
-          if curl -sf "https://crates.io/api/v1/crates/kasl-cli/$version" -H 'user-agent: kasl-ci' > /dev/null; then
-            echo "published=true" >> "$GITHUB_OUTPUT"
-            echo "kasl-cli $version is already on crates.io; nothing to do."
-          else
-            echo "published=false" >> "$GITHUB_OUTPUT"
-          fi
+          metadata=$(cargo metadata --no-deps --format-version 1)
+          pending=""
+          for crate in lacodda-toast kasl-cli; do
+            version=$(echo "$metadata" | jq -r --arg name "$crate" '.packages[] | select(.name == $name) | .version' | tr -d '\r')
+            if curl -sf "https://crates.io/api/v1/crates/$crate/$version" -H 'user-agent: kasl-ci' > /dev/null; then
+              echo "$crate $version is already on crates.io"
+            else
+              pending="$pending $crate@$version"
+            fi
+          done
+          echo "crates=${pending# }" >> "$GITHUB_OUTPUT"
+      # The first version of a crate is published by hand: a trusted publisher
+      # cannot be attached to a crate that does not exist yet. After that each
+      # crate needs its own publisher on crates.io (repository lacodda/kasl,
+      # workflow publish.yml) - a missing one fails here with a message about
+      # an invalid token, which is not what is wrong.
       - name: Get a crates.io token (OIDC trusted publishing)
-        if: steps.check.outputs.published == 'false'
+        if: steps.pending.outputs.crates != ''
         uses: rust-lang/crates-io-auth-action@v1
         id: auth
-      - if: steps.check.outputs.published == 'false'
-        run: cargo publish
+      - name: Publish
+        if: steps.pending.outputs.crates != ''
+        shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          CRATES: ${{ steps.pending.outputs.crates }}
+        run: |
+          for pending in $CRATES; do
+            crate=${pending%@*}
+            version=${pending#*@}
+            cargo publish --package "$crate"
+            # The index does not carry the new version the instant publish
+            # returns, and the next crate resolves this one from it.
+            for attempt in $(seq 1 30); do
+              if curl -sf "https://crates.io/api/v1/crates/$crate/$version" -H 'user-agent: kasl-ci' > /dev/null; then
+                continue 2
+              fi
+              echo "attempt $attempt: $crate $version is not indexed yet"
+              sleep 10
+            done
+            echo "$crate $version never appeared in the index" >&2
+            exit 1
+          done
 
   # The wrapper downloads kasl's binary from the release page - which is why
   # it waits for the release above.

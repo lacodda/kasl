@@ -8,6 +8,8 @@
 name = "kasl"
 changelog = "CHANGELOG.md"
 # The crate, and the npm wrapper that downloads its binary from the release.
+# crates/lacodda-toast is the line's, at a version of its own: it moves when it
+# changes, not with kasl, and publish.yml puts it out first when it has.
 manifests = ["Cargo.toml", "npm/package.json"]
 # Left as written: ADRs record what happened, and each names the versions a
 # decision was made in.
@@ -17,7 +19,7 @@ as_written = ["docs/adr/"]
 # Formatting only: it takes seconds and compiles nothing. The rest of the gate
 # is CI, which the release waits for before the tag.
 commands = [
-    "cargo fmt --check",
+    "cargo fmt --all --check",
 ]
 
 [ci]

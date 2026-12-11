@@ -1,5 +1,11 @@
 # The crate is published as "kasl-cli" (the "kasl" name on crates.io belongs
 # to an unrelated project); the binary, library and app identity stay "kasl".
+#
+# The workspace holds one more crate, the line's desktop notifications, at a
+# version of its own (docs/adr/0022-lacodda-toast-in-this-workspace.md).
+[workspace]
+members = ["crates/lacodda-toast"]
+
 [package]
 name = "kasl-cli"
 version = "1.28.0"

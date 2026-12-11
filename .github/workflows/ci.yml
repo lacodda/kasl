@@ -29,15 +29,15 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Format
-        run: cargo fmt --check
+        run: cargo fmt --all --check
       - name: Lint
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
-        run: cargo test --all-targets
+        run: cargo test --workspace --all-targets
       # Doc examples are gated from 1.0 on. They were ungated for years and
       # rotted to 160 failures; keeping them in CI is what stops that recurring.
       - name: Doctests
-        run: cargo test --doc
+        run: cargo test --workspace --doc
       # Clippy checks the debug build only. Code under cfg(debug_assertions)
       # is not in this one, so an import only that code needs warns here and
       # nowhere else (1.27.0 shipped with one). Warnings fail this build.
@@ -67,10 +67,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libx11-dev libxtst-dev libxi-dev pkg-config
       - name: Read rust-version from the manifest
         id: msrv
-        run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "kasl-cli") | .rust_version')" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@v2
       - name: Build on the declared MSRV
-        run: cargo check --all-targets
+        run: cargo check --workspace --all-targets
