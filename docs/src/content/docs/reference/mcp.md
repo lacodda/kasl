@@ -40,7 +40,7 @@ What does not go through it: credentials. The agent token and the passwords stay
 | --- | --- | --- |
 | `day` | One day: when the workday began and ended, the intervals between pauses, work time, productivity, the day's tasks, the inbox counts, and the tracker it was imported from, if it was | `kasl report --json` |
 | `pauses` | A day's pauses, each with its length and whether it was recorded by hand, and their total | `kasl pauses list --json` |
-| `week` | Monday to Sunday: each day's work time and productivity, company rest days, the total and the average | - |
+| `week` | Monday to Sunday: each day's work time and productivity, company rest days, the longest stretch without a break, the total and the average, and how many tasks there were | `kasl week --json` |
 | `month` | A month, the same way | `kasl sum --json` |
 | `tasks` | Tasks of a day, every task, the unfinished ones, by tag or by id | `kasl task list --json`, `kasl task show --json` |
 | `inbox` | The Jira issues assigned to you, cut and ordered as asked | `kasl inbox list --json` |
@@ -67,22 +67,7 @@ Arguments are read strictly. One a tool does not take, or a value of the wrong k
 
 Each tool answers with the JSON document its command prints, under the same conventions (see [kasl in scripts and CI](/guides/scripting/#json-for-programs)): an object at the top, every key present, moments in local time as `YYYY-MM-DDTHH:MM:SS`, durations in whole seconds in fields ending in `_seconds`, percentages from 0 to 100. The document arrives twice in each answer - as text, and as structured content for a client that reads it.
 
-The week has no command of its own yet. Its document is the month's, with the week's bounds:
-
-```json
-{
-  "week": "2026-W43",
-  "from": "2026-10-19",
-  "to": "2026-10-25",
-  "days": [
-    { "date": "2026-10-19", "work_seconds": 27420, "productivity": 96.1, "rest_day": false },
-    { "date": "2026-10-20", "work_seconds": 29040, "productivity": 94.7, "rest_day": false }
-  ],
-  "total_seconds": 56460,
-  "average_seconds": 28230,
-  "productivity": 95.4
-}
-```
+The week's document is in [`week`](/reference/week/#json-output), the month's in [`sum`](/reference/sum/#json-output), the day's in [`report`](/reference/report/#json-output).
 
 A day reads the same in all three: the `work_seconds` a week or a month gives a day is the `work_seconds` its `day` gives it - the intervals between long pauses, short ones left out.
 
@@ -105,6 +90,7 @@ Anything the server writes on stdout is a protocol message, so nothing else goes
 ## Related commands
 
 - [`report`](/reference/report/) - The day the `day` tool returns
+- [`week`](/reference/week/) - The week the `week` tool returns
 - [`sum`](/reference/sum/) - The month the `month` tool returns
 - [`task`](/reference/task/) - Tasks, and the commands that change them
 - [`inbox`](/reference/inbox/) - The inbox's filters, which `inbox` takes by the same names

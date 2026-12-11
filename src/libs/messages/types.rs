@@ -22,6 +22,8 @@
 //! assert_eq!(Message::WorkdayStarting("2025-01-15".to_string()).to_string(), "Starting workday for 2025-01-15");
 //! ```
 
+use crate::libs::formatter::date_range;
+use chrono::NaiveDate;
 use derive_more::Display;
 
 /// Comprehensive message enumeration for all user-facing communication.
@@ -234,6 +236,13 @@ pub enum Message {
     ReportHeader(String), // date
     #[display("Working hours for {_0}")]
     WorkingHoursForMonth(String), // month/year
+    #[display("Week {number}, {}", date_range(*from, *to))]
+    WeekHeader { number: u32, from: NaiveDate, to: NaiveDate },
+    #[display("Nothing is recorded in week {number}, {}.", date_range(*from, *to))]
+    WeekNothingRecorded { number: u32, from: NaiveDate, to: NaiveDate },
+    /// The week in one sentence, as the Friday toast says it.
+    #[display("{_0}")]
+    WeekSentence(String),
     #[display("This is what {date} would send to {url}, as a multipart form:")]
     ReportPayloadHeading { url: String, date: String },
 

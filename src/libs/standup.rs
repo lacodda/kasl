@@ -29,10 +29,10 @@ use crate::db::tasks::Tasks;
 use crate::db::workdays::{Workday, Workdays};
 use crate::libs::anon;
 use crate::libs::config::Config;
-use crate::libs::formatter::format_span;
+use crate::libs::formatter::{date_range, format_span};
 use crate::libs::report::DayWork;
 use crate::libs::summary::week_bounds;
-use crate::libs::task::{Task, TaskFilter};
+use crate::libs::task::{Task, TaskFilter, latest_in_chains};
 use anyhow::Result;
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};
 use std::collections::HashMap;
@@ -205,7 +205,7 @@ impl Standup {
 
         out.push(String::new());
         out.push(self.worked_sentence(day));
-        let (done, open): (Vec<&Task>, Vec<&Task>) = day.tasks.iter().partition(|task| is_done(task));
+        let (done, open): (Vec<&Task>, Vec<&Task>) = day.tasks.iter().partition(|task| task.is_done());
         self.push_tasks(&mut out, &done, &open);
         if day.tasks.is_empty() {
             out.push(String::new());
@@ -240,17 +240,8 @@ impl Standup {
         // A task carried across days is one chain; the week says where the
         // chain got to - its last row in the week - and lists it once, in the
         // order the chains first appeared.
-        let mut order: Vec<i32> = Vec::new();
-        let mut latest: HashMap<i32, &Task> = HashMap::new();
-        for task in self.days.iter().flat_map(|day| &day.tasks) {
-            let chain = task.task_id.or(task.id).unwrap_or_default();
-            if !latest.contains_key(&chain) {
-                order.push(chain);
-            }
-            latest.insert(chain, task);
-        }
-        let chains: Vec<&Task> = order.iter().filter_map(|chain| latest.get(chain).copied()).collect();
-        let (done, open): (Vec<&Task>, Vec<&Task>) = chains.into_iter().partition(|task| is_done(task));
+        let chains = latest_in_chains(self.days.iter().flat_map(|day| &day.tasks));
+        let (done, open): (Vec<&Task>, Vec<&Task>) = chains.into_iter().partition(|task| task.is_done());
         self.push_tasks(&mut out, &done, &open);
         out.join("\n")
     }
@@ -286,7 +277,7 @@ impl Standup {
     /// One task: its name with its issue linked, how far it got, its comment.
     fn task_line(&self, task: &Task) -> String {
         let mut line = self.task_name(task);
-        if !is_done(task)
+        if !task.is_done()
             && let Some(completeness) = task.completeness
         {
             line.push_str(&format!(" ({completeness}%)"));
@@ -316,11 +307,6 @@ impl Standup {
     }
 }
 
-/// A task with no completeness recorded counts as done, as the task table shows it.
-fn is_done(task: &Task) -> bool {
-    task.completeness.unwrap_or(100) >= 100
-}
-
 /// Escapes what markdown would read as formatting in text kasl did not write.
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -336,17 +322,6 @@ fn escape(text: &str) -> String {
 /// `Thursday, November 12, 2026`.
 fn long_date(date: NaiveDate) -> String {
     date.format("%A, %B %-d, %Y").to_string()
-}
-
-/// `November 9-15, 2026`, `October 26 - November 1, 2026`, `December 29, 2025 - January 4, 2026`.
-fn date_range(from: NaiveDate, to: NaiveDate) -> String {
-    if from.year() != to.year() {
-        format!("{} - {}", from.format("%B %-d, %Y"), to.format("%B %-d, %Y"))
-    } else if from.month() != to.month() {
-        format!("{} - {}, {}", from.format("%B %-d"), to.format("%B %-d"), to.year())
-    } else {
-        format!("{}-{}, {}", from.format("%B %-d"), to.day(), to.year())
-    }
 }
 
 /// The marker a note's standup block opens with.

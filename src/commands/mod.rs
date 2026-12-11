@@ -36,6 +36,7 @@ pub mod toast_action;
 pub mod undo;
 pub mod update;
 pub mod watch;
+pub mod week;
 
 use crate::{
     libs::{anon, day_end, demo as demo_lib, messages::types::Message, output},
@@ -94,6 +95,13 @@ enum Commands {
     /// and daily breakdowns for the current month.
     #[command(about = "Get summary")]
     Sum(sum::SumArgs),
+
+    /// The week at a glance
+    ///
+    /// Hours and productivity day by day, the longest stretch without a break,
+    /// the tasks, and the week in one sentence - the one the Friday toast says.
+    #[command(about = "The week at a glance: hours, tasks, and stretches without a break")]
+    Week(week::WeekArgs),
 
     /// Whether this machine's kasl is in working order
     ///
@@ -428,6 +436,7 @@ impl Cli {
                 Ok(())
             }
             Commands::Sum(args) => sum::cmd(args).await,
+            Commands::Week(args) => week::cmd(args).await,
             Commands::Status(args) => status::cmd(args),
             Commands::Doctor(args) => doctor::cmd(args).await,
             Commands::Standup(args) => standup::cmd(args),

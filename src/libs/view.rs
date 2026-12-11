@@ -42,6 +42,7 @@ use crate::libs::messages::Message;
 use crate::libs::output;
 use crate::libs::pause::Pause;
 use crate::libs::report;
+use crate::libs::week::Week;
 use crate::msg_print;
 use anyhow::Result;
 use chrono::{Duration, NaiveDate, TimeDelta};
@@ -235,6 +236,30 @@ impl View {
         table.add_row(row!["AVERAGE", average_duration, ""]);
 
         // Render the summary table to console
+        output::print_table(titles, table);
+        Ok(())
+    }
+
+    /// Displays a week: a row per day, then the total and the average.
+    ///
+    /// A rest day has hours and nothing else: it was not worked.
+    pub fn week(week: &Week) -> Result<()> {
+        let mut table = Table::new();
+        let titles = row!["DATE", "DAY", "HOURS", "PRODUCTIVITY", "LONGEST STRETCH", "TASKS"];
+        for day in &week.days {
+            let summary = &day.summary;
+            let hours = format_duration(&summary.duration);
+            let (date, name) = (summary.date.format("%Y-%m-%d"), summary.date.format("%a"));
+            if summary.rest_day {
+                table.add_row(row![date, name, hours, "rest day", "", ""]);
+            } else {
+                let longest = day.longest.as_ref().map(format_duration).unwrap_or_default();
+                table.add_row(row![date, name, hours, format!("{:.1}%", summary.productivity), longest, day.tasks]);
+            }
+        }
+        table.add_empty_row();
+        table.add_row(row!["TOTAL", "", format_duration(&week.total), "", "", ""]);
+        table.add_row(row!["AVERAGE", "", format_duration(&week.average), "", "", ""]);
         output::print_table(titles, table);
         Ok(())
     }

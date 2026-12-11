@@ -325,6 +325,7 @@ mod tests {
             vec!["tag", "list"],
             vec!["report"],
             vec!["sum"],
+            vec!["week"],
             vec!["completions", "bash"],
         ] {
             let out = kasl_cmd(dir.path()).args(&args).output().unwrap();

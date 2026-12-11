@@ -141,6 +141,7 @@ kasl standup | pbcopy
 ## Related commands
 
 - [`report`](/reference/report/) - The whole day the summary is made from
+- [`week`](/reference/week/) - The same week in figures: hours, the longest stretches, the number of tasks
 - [`task`](/reference/task/) - The tasks it lists, and their progress
 - [`status`](/reference/status/) - Where today stands, in one line
 - [`end`](/reference/end/) - Close the day before summing it up

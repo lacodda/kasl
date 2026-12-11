@@ -85,6 +85,7 @@ none.
 ## Related commands
 
 - [`report`](/reference/report/) - Generate a single day's report
+- [`week`](/reference/week/) - The week, with its longest stretches and its tasks
 - [`watch`](/reference/watch/) - Monitor activity that feeds into the summary
 - [`pauses`](/reference/pauses/) - Record absences that affect productivity
 - [`export`](/reference/export/) - Export monthly summary data

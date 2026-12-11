@@ -83,6 +83,7 @@ pub fn cmd(args: DemoArgs) -> Result<()> {
     for (command, what) in [
         ("kasl demo report", "today: the hours between pauses, and the tasks"),
         ("kasl demo report --last", "yesterday, a finished day"),
+        ("kasl demo week", "the week: hours, the longest stretches, the tasks"),
         ("kasl demo sum", "the month, day by day"),
         ("kasl demo standup --week", "the week as markdown, for a standup"),
         ("kasl demo task list", "today's tasks"),

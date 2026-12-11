@@ -14,7 +14,7 @@
 //! assert_eq!(formatted, "02:30");
 //! ```
 
-use chrono::Duration;
+use chrono::{Datelike, Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -121,6 +121,18 @@ pub fn format_span(duration: &Duration) -> String {
         (0, minutes) => format!("{minutes}m"),
         (hours, 0) => format!("{hours}h"),
         (hours, minutes) => format!("{hours}h {minutes}m"),
+    }
+}
+
+/// A run of days as a heading has it: `November 9-15, 2026`,
+/// `October 26 - November 1, 2026`, `December 29, 2025 - January 4, 2026`.
+pub fn date_range(from: NaiveDate, to: NaiveDate) -> String {
+    if from.year() != to.year() {
+        format!("{} - {}", from.format("%B %-d, %Y"), to.format("%B %-d, %Y"))
+    } else if from.month() != to.month() {
+        format!("{} - {}, {}", from.format("%B %-d"), to.format("%B %-d"), to.year())
+    } else {
+        format!("{}-{}, {}", from.format("%B %-d"), to.day(), to.year())
     }
 }
 

@@ -201,7 +201,19 @@ pub struct Month {
     pub productivity: Option<f64>,
 }
 
-/// A week, Monday to Sunday: the MCP `week` tool.
+/// One day of a week: the summary's day, and what the week looks at besides.
+#[derive(Debug, Serialize)]
+pub struct WeekDay {
+    #[serde(flatten)]
+    pub day: SummaryDay,
+    /// The longest stretch without a break - five minutes away, or a pause
+    /// recorded by hand; `null` for a rest day.
+    pub longest_stretch_seconds: Option<i64>,
+    /// Tasks written on the day.
+    pub tasks: usize,
+}
+
+/// A week, Monday to Sunday: `kasl week`.
 #[derive(Debug, Serialize)]
 pub struct Week {
     /// The ISO week, `YYYY-Www`.
@@ -210,11 +222,19 @@ pub struct Week {
     pub from: NaiveDate,
     /// The Sunday.
     pub to: NaiveDate,
-    pub days: Vec<SummaryDay>,
+    pub days: Vec<WeekDay>,
     pub total_seconds: i64,
     pub average_seconds: i64,
     /// The average over recorded days; `null` while there are none.
     pub productivity: Option<f64>,
+    /// The recorded days alone, without the rest days `total_seconds` counts.
+    pub worked_seconds: i64,
+    /// Tasks of the week; one carried from day to day counts once.
+    pub tasks: usize,
+    /// Those of them that are done by the end of it.
+    pub tasks_done: usize,
+    /// The stretches of more than three hours without a break.
+    pub long_stretches: Vec<Interval>,
 }
 
 /// One pause.

@@ -16,6 +16,7 @@ kasl provides a comprehensive set of commands for work activity tracking, task m
 - **[`watch`](/reference/watch/)** - Start activity monitoring
 - **[`task`](/reference/task/)** - Manage tasks and work items
 - **[`report`](/reference/report/)** - Generate and submit reports
+- **[`week`](/reference/week/)** - The week at a glance: hours, the longest stretches without a break, the tasks
 - **[`sum`](/reference/sum/)** - View monthly summaries
 - **[`status`](/reference/status/)** - One line for a shell prompt or a status bar: today's work, the watcher, the inbox
 - **[`doctor`](/reference/doctor/)** - Whether this machine's kasl is in working order - the watcher, the database, the config, the connections - and what to run where it is not
@@ -162,6 +163,7 @@ Commands for organizing and tracking work items:
 ### Reporting & Analytics
 Commands for generating insights and reports:
 - `report` - Daily work reports
+- `week` - The week, day by day and in one sentence
 - `sum` - Monthly summaries and statistics
 - `status` - Where today stands, in one line for a prompt
 - `standup` - What was done, as markdown
@@ -177,7 +179,7 @@ Commands for application configuration and maintenance:
 
 ## Output for scripts and logs
 
-- **`--json`**, on every command that prints data (`report`, `sum`, `status`,
+- **`--json`**, on every command that prints data (`report`, `week`, `sum`, `status`,
   `pauses list`, `task list`/`show`, `tag`, `template`, `inbox list`/`show`/`rules`,
   `server status`/`queue`/`pulse`/`manifest`, `autostart status`,
   `config show`/`get`/`check`, `undo`): one JSON

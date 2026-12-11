@@ -22,7 +22,7 @@
 
 use crate::commands::{doctor, inbox, pauses::DayPauses, server};
 use crate::db::{inbox::Include, tasks::Tasks};
-use crate::libs::{json, messages::Message, output, report::DayReport, summary::Summary, task::TaskFilter};
+use crate::libs::{json, messages::Message, output, report::DayReport, summary::Summary, task::TaskFilter, week::Week};
 use crate::msg_error_anyhow;
 use anyhow::{Result, bail};
 use chrono::{Local, NaiveDate};
@@ -228,7 +228,7 @@ fn tools() -> Vec<Value> {
         tool(
             "week",
             "One week",
-            "A week, Monday to Sunday: each recorded day's work time - the same work_seconds `day` gives it - and productivity, company rest days counted as full days, the total, the average per day and the average productivity. Asks the company calendar for rest days when the reporting API is configured.",
+            "A week, Monday to Sunday, as `kasl week --json` prints it: each recorded day's work time - the same work_seconds `day` gives it - its productivity, its longest stretch without a break and its tasks, company rest days counted as full days; the total, the average per day and the average productivity; the time worked without rest days, the week's tasks and how many are done, and every stretch of more than three hours without a break. Asks the company calendar for rest days when the reporting API is configured.",
             json!({ "date": date_arg("Any day of the week, YYYY-MM-DD; this week when omitted") }),
             &[],
             Reach::Network,
@@ -385,7 +385,7 @@ async fn run_tool(name: String, args: Map<String, Value>) -> Result<Value> {
         }
         "week" => {
             args.only(&["date"])?;
-            to_value(Summary::week(args.date("date")?.unwrap_or_else(today)).await?.to_week_json())?
+            to_value(Week::read(args.date("date")?.unwrap_or_else(today)).await?.to_json())?
         }
         "month" => {
             args.only(&["month"])?;

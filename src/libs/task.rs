@@ -106,6 +106,14 @@ pub struct Task {
 }
 
 impl Task {
+    /// Whether the task is finished.
+    ///
+    /// One with no completeness recorded counts as done, as the task table
+    /// shows it.
+    pub fn is_done(&self) -> bool {
+        self.completeness.unwrap_or(100) >= 100
+    }
+
     /// Creates an unsaved task; whitespace in `name` and `comment` is collapsed.
     ///
     /// ```rust
@@ -461,4 +469,21 @@ pub fn is_ignored_name(name: &str, ignore_names: &[String]) -> bool {
         let p = normalize_task_name(pat);
         !p.is_empty() && (n == p || n.starts_with(&p))
     })
+}
+
+/// Where each task got to: the last of its rows among `tasks`, in the order
+/// the tasks first appeared.
+///
+/// A task carried from day to day is one chain of rows, and counts once.
+/// `tasks` come in the order they were written.
+pub fn latest_in_chains<'a>(tasks: impl IntoIterator<Item = &'a Task>) -> Vec<&'a Task> {
+    let mut order: Vec<i32> = Vec::new();
+    let mut latest: std::collections::HashMap<i32, &Task> = std::collections::HashMap::new();
+    for task in tasks {
+        let chain = task.task_id.or(task.id).unwrap_or_default();
+        if latest.insert(chain, task).is_none() {
+            order.push(chain);
+        }
+    }
+    order.iter().filter_map(|chain| latest.get(chain).copied()).collect()
 }

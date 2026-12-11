@@ -53,8 +53,8 @@ pub fn week_bounds(date: NaiveDate) -> (NaiveDate, NaiveDate) {
     )
 }
 
-/// A stretch of days as the summaries read it: a month for `kasl sum`, a week
-/// for the MCP `week` tool.
+/// A run of days as the summaries read it: a month for `kasl sum`, a week for
+/// [`crate::libs::week`].
 ///
 /// Read once for every way of printing it, like [`crate::libs::report::DayReport`].
 /// Each recorded day is worked out by [`DayWork`] - the daily report's own
@@ -87,9 +87,18 @@ impl Summary {
     /// rest days among them when the reporting API is configured.
     pub async fn read(from: NaiveDate, to: NaiveDate) -> Result<Summary> {
         let config = Config::read()?;
-        let monitor = config.monitor.clone().unwrap_or_default();
         let rest_dates = rest_dates(&config, from, to).await;
+        Self::with_rest_days(from, to, &config, rest_dates)
+    }
 
+    /// The recorded days alone, from this machine's database: nothing is asked
+    /// of the reporting API.
+    pub fn recorded(from: NaiveDate, to: NaiveDate) -> Result<Summary> {
+        Self::with_rest_days(from, to, &Config::read()?, HashSet::new())
+    }
+
+    fn with_rest_days(from: NaiveDate, to: NaiveDate, config: &Config, rest_dates: HashSet<NaiveDate>) -> Result<Summary> {
+        let monitor = config.monitor.clone().unwrap_or_default();
         let workdays = Workdays::new()?.fetch_range(from, to)?;
         let mut daily_summaries = Vec::with_capacity(workdays.len());
         let mut total_productivity = 0.0;
@@ -120,38 +129,11 @@ impl Summary {
         })
     }
 
-    /// The days as both documents list them.
-    fn json_days(&self) -> Vec<json::SummaryDay> {
-        self.days
-            .iter()
-            .map(|day| json::SummaryDay {
-                date: day.date,
-                work_seconds: json::seconds(&day.duration),
-                productivity: json::percent(day.productivity),
-                rest_day: day.rest_day,
-            })
-            .collect()
-    }
-
     /// The month as `kasl sum --json` prints it.
     pub fn to_month_json(&self) -> json::Month {
         json::Month {
             month: self.from.format("%Y-%m").to_string(),
-            days: self.json_days(),
-            total_seconds: json::seconds(&self.total),
-            average_seconds: json::seconds(&self.average),
-            productivity: self.productivity.map(json::percent),
-        }
-    }
-
-    /// The week as the MCP `week` tool returns it.
-    pub fn to_week_json(&self) -> json::Week {
-        let week = self.from.iso_week();
-        json::Week {
-            week: format!("{}-W{:02}", week.year(), week.week()),
-            from: self.from,
-            to: self.to,
-            days: self.json_days(),
+            days: self.days.iter().map(DailySummary::to_json).collect(),
             total_seconds: json::seconds(&self.total),
             average_seconds: json::seconds(&self.average),
             productivity: self.productivity.map(json::percent),
@@ -196,6 +178,18 @@ pub struct DailySummary {
 
     /// A company rest day counted as a full day, rather than a recorded one.
     pub rest_day: bool,
+}
+
+impl DailySummary {
+    /// The day as the month's and the week's documents list it.
+    pub fn to_json(&self) -> json::SummaryDay {
+        json::SummaryDay {
+            date: self.date,
+            work_seconds: json::seconds(&self.duration),
+            productivity: json::percent(self.productivity),
+            rest_day: self.rest_day,
+        }
+    }
 }
 
 /// Builds the monthly figures by chaining transformations:

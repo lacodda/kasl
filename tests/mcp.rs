@@ -271,6 +271,7 @@ fn every_tool_answers_with_the_document_its_command_prints() {
             json!({ "date": day, "min_minutes": 26 }),
             vec!["pauses", "list", "--date", &day, "--min-duration", "26", "--json"],
         ),
+        ("week", json!({ "date": day }), vec!["week", "--date", &day, "--json"]),
         ("month", json!({}), vec!["sum", "--json"]),
         ("tasks", json!({ "date": day }), vec!["task", "list", "--all", "--json"]),
         ("tasks", json!({ "all": true }), vec!["task", "list", "--all", "--json"]),
