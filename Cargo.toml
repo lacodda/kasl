@@ -6,9 +6,14 @@
 [workspace]
 members = ["crates/lacodda-toast"]
 
+# kasl's own version. A member that writes its own instead keeps it: the
+# release moves this one alone.
+[workspace.package]
+version = "1.28.0"
+
 [package]
 name = "kasl-cli"
-version = "1.28.0"
+version.workspace = true
 edition = "2024"
 rust-version = "1.95"
 description = "Work activity tracker CLI: automatic workday and break detection, task management with Jira/GitLab integration, productivity reports and exports"
