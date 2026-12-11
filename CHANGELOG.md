@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.29.0] - 2026-12-11
+
+### Build
+- Keep kasl's version on the workspace root
+
+### Features
+- Add lacodda-toast, toasts under a program's own name
+- Add kasl week, a week's hours, stretches and tasks
+- Add the day's own toasts and quiet hours
+
+### Performance
+- Ask the plugins who takes reports once a day
+
+### Refactoring
+- Let two tests take the config's defaults
+
 ## [1.28.0] - 2026-12-09
 
 ### Build

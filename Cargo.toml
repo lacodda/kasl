@@ -9,7 +9,7 @@ members = ["crates/lacodda-toast"]
 # kasl's own version. A member that writes its own instead keeps it: the
 # release moves this one alone.
 [workspace.package]
-version = "1.28.0"
+version = "1.29.0"
 
 [package]
 name = "kasl-cli"
