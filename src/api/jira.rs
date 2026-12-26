@@ -938,52 +938,6 @@ fn build_search_fields(extra_field_ids: &[String]) -> String {
     fields.join(",")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn extract_number_from_primitives_and_objects() {
-        assert_eq!(Jira::extract_number(&json!(12.5)), Some(12.5));
-        assert_eq!(Jira::extract_number(&json!("42")), Some(42.0));
-        assert_eq!(Jira::extract_number(&json!({"value": 7})), Some(7.0));
-        assert_eq!(Jira::extract_number(&json!({"amount": "3.5"})), Some(3.5));
-        assert_eq!(Jira::extract_number(&json!(null)), None);
-    }
-
-    #[test]
-    fn a_status_is_placed_by_its_category_key_not_its_name() {
-        let status: JiraStatus = serde_json::from_value(json!({
-            "id": 3, "name": "В работе", "statusCategory": {"id": 4, "key": "indeterminate", "name": "В работе"}
-        }))
-        .unwrap();
-        assert_eq!(status.category(), StatusCategory::InProgress);
-
-        let bare: JiraStatus = serde_json::from_value(json!({"id": "1", "name": "Open"})).unwrap();
-        assert_eq!(bare.category(), StatusCategory::Unknown, "no category sent is unknown, not to-do");
-    }
-
-    #[test]
-    fn a_jira_refusal_reads_as_its_own_sentences() {
-        let body = r#"{"errorMessages":["You do not have permission to transition this issue."],"errors":{"resolution":"Resolution is required."}}"#;
-        assert_eq!(
-            jira_error_text(body),
-            "You do not have permission to transition this issue.; resolution: Resolution is required."
-        );
-        assert_eq!(jira_error_text("<html>Bad gateway</html>"), "<html>Bad gateway</html>");
-        assert_eq!(jira_error_text(""), "no explanation given");
-    }
-
-    #[test]
-    fn build_search_fields_includes_custom_ids() {
-        let fields = build_search_fields(&["customfield_10001".to_string(), "summary".to_string()]);
-        assert!(fields.contains("summary"));
-        assert!(fields.contains("customfield_10001"));
-        assert_eq!(fields.matches("summary").count(), 1);
-    }
-}
-
 /// Jira connection settings; passwords are never stored here.
 ///
 /// A `completed_statuses` list was kept here until 1.21 for compatibility
@@ -1045,5 +999,51 @@ impl JiraConfig {
                 .default(config.api_url)
                 .interact_text()?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn extract_number_from_primitives_and_objects() {
+        assert_eq!(Jira::extract_number(&json!(12.5)), Some(12.5));
+        assert_eq!(Jira::extract_number(&json!("42")), Some(42.0));
+        assert_eq!(Jira::extract_number(&json!({"value": 7})), Some(7.0));
+        assert_eq!(Jira::extract_number(&json!({"amount": "3.5"})), Some(3.5));
+        assert_eq!(Jira::extract_number(&json!(null)), None);
+    }
+
+    #[test]
+    fn a_status_is_placed_by_its_category_key_not_its_name() {
+        let status: JiraStatus = serde_json::from_value(json!({
+            "id": 3, "name": "В работе", "statusCategory": {"id": 4, "key": "indeterminate", "name": "В работе"}
+        }))
+        .unwrap();
+        assert_eq!(status.category(), StatusCategory::InProgress);
+
+        let bare: JiraStatus = serde_json::from_value(json!({"id": "1", "name": "Open"})).unwrap();
+        assert_eq!(bare.category(), StatusCategory::Unknown, "no category sent is unknown, not to-do");
+    }
+
+    #[test]
+    fn a_jira_refusal_reads_as_its_own_sentences() {
+        let body = r#"{"errorMessages":["You do not have permission to transition this issue."],"errors":{"resolution":"Resolution is required."}}"#;
+        assert_eq!(
+            jira_error_text(body),
+            "You do not have permission to transition this issue.; resolution: Resolution is required."
+        );
+        assert_eq!(jira_error_text("<html>Bad gateway</html>"), "<html>Bad gateway</html>");
+        assert_eq!(jira_error_text(""), "no explanation given");
+    }
+
+    #[test]
+    fn build_search_fields_includes_custom_ids() {
+        let fields = build_search_fields(&["customfield_10001".to_string(), "summary".to_string()]);
+        assert!(fields.contains("summary"));
+        assert!(fields.contains("customfield_10001"));
+        assert_eq!(fields.matches("summary").count(), 1);
     }
 }

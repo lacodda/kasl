@@ -117,7 +117,7 @@ impl Summary {
             .add_rest_dates(rest_dates, Duration::hours(8)) // Default 8 hours for rest days
             .calculate_totals();
         let recorded = workdays.len() as f64;
-        let productivity = (total_productivity > 0.0 && recorded > 0.0).then(|| total_productivity / recorded);
+        let productivity = (total_productivity > 0.0 && recorded > 0.0).then_some(total_productivity / recorded);
 
         Ok(Summary {
             from,
