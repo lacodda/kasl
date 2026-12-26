@@ -162,10 +162,13 @@ jobs:
 
   # winget takes each version as a pull request to microsoft/winget-pkgs,
   # opened from the owner's account: WINGET_TOKEN is a classic token of that
-  # account with the public_repo scope. Without it the job says so and passes,
-  # and the version goes to winget by hand. Homebrew and Scoop need nothing
-  # here: lacodda/homebrew-tap and lacodda/scoop-bucket follow the releases
-  # by themselves.
+  # account with the public_repo scope, and the workflow scope so the action
+  # can bring the owner's fork up to date. Without the token the job says so
+  # and passes, and the version goes to winget by hand. It updates a package
+  # winget-pkgs already holds: until the first version, sent by hand, is
+  # accepted there, the job says so and passes too. Homebrew and Scoop need
+  # nothing here: lacodda/homebrew-tap and lacodda/scoop-bucket follow the
+  # releases by themselves.
   winget:
     needs: release
     runs-on: windows-latest
