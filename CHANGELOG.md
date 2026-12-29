@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.29.1] - 2026-12-29
+
+### Bug Fixes
+- Read pauses the first releases stamped with an offset
+- Count a sleeping machine as a pause
+
+### CI
+- Skip winget until the package is in winget-pkgs, pin the action
+
+### Documentation
+- Name both scopes of the winget token and when the job passes
+
+### Style
+- Satisfy two lints of clippy 1.101
+
+### Testing
+- Hand the formatter over by name
+- Take the later migrations back with the record's own
+
 ## [1.29.0] - 2026-12-11
 
 ### Build
