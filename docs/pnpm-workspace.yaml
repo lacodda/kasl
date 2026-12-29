@@ -6,3 +6,10 @@ allowBuilds:
 # what has fallen behind it: a gate run against older packages than the lock
 # names passes for something other than what ships.
 verifyDepsBeforeRun: install
+
+# svgo's css-select still asks for css-what 7 and domutils 3, and their
+# advisories are fixed in 8.1 and 4.1 alone. Both go once svgo takes
+# css-select 7.
+overrides:
+  css-what: ^8.1.0
+  domutils: ^4.1.0
