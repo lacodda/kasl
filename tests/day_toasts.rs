@@ -513,9 +513,11 @@ async fn an_upgrade_does_not_ask_after_reports_from_before_the_record() {
     let at = now();
     let yesterday = at.date() - Duration::days(1);
     workday(yesterday, at - Duration::hours(26), Some(at - Duration::hours(18)));
-    // The database as the version before this one left it.
+    // The database as the version before the record of reports left it. What
+    // came after that version goes too: the runner starts from the newest one
+    // written down, not from the first one missing.
     let mut conn = Db::new().unwrap().conn;
-    conn.execute_batch("DROP TABLE report_deliveries; DROP TABLE nudges; DROP TABLE held_toasts; DELETE FROM migrations WHERE version = 24;")
+    conn.execute_batch("DROP TABLE report_deliveries; DROP TABLE nudges; DROP TABLE held_toasts; DELETE FROM migrations WHERE version >= 24;")
         .unwrap();
     MigrationManager::new().run_migrations(&mut conn).unwrap();
 
