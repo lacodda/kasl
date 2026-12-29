@@ -661,6 +661,41 @@ impl MigrationManager {
             tx.execute(crate::db::held_toasts::SCHEMA_HELD_TOASTS, [])?;
             Ok(())
         });
+
+        // Version 25: every moment of the day in one form.
+        //
+        // The first releases stamped pauses in RFC 3339 with an offset; the
+        // readers take `YYYY-MM-DD HH:MM:SS`, and SQLite's own `date()` moves
+        // a stamp with an offset to UTC, which near midnight is another day.
+        // The offset is dropped, not converted: the time in front of it is
+        // what the wall clock showed. What is no time at all stays as it is,
+        // for `kasl doctor` to name.
+        self.add_migration(25, "moments_in_one_form", |tx| {
+            const PLAIN: &str = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]";
+            for (table, column) in [
+                ("pauses", "start"),
+                ("pauses", "end"),
+                ("pauses", "seen"),
+                ("workdays", "start"),
+                ("workdays", "end"),
+            ] {
+                let rows: Vec<(i64, String)> = tx
+                    .prepare(&format!(
+                        "SELECT id, \"{column}\" FROM {table} WHERE typeof(\"{column}\") = 'text' AND \"{column}\" NOT GLOB '{PLAIN}'"
+                    ))?
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<rusqlite::Result<_>>()?;
+                for (id, text) in rows {
+                    if let Some(moment) = crate::db::pauses::read_moment(&text) {
+                        tx.execute(
+                            &format!("UPDATE {table} SET \"{column}\" = ?1 WHERE id = ?2"),
+                            params![crate::db::pauses::stamp(moment), id],
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        });
     }
 
     /// Registers a single migration in the migration system.

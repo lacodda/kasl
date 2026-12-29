@@ -667,7 +667,10 @@ fn database_checks() -> Vec<Check> {
         checks.push(space_check(size, free));
     }
     match crate::db::pauses::left_open_in(&conn, daemon::running_since()) {
-        Ok(left) => checks.extend(left_open_check(left.len())),
+        Ok(open) => {
+            checks.extend(left_open_check(open.left.len()));
+            checks.extend(unreadable_check(&open.unreadable));
+        }
         Err(error) => checks.push(Check::warning(DATABASE, "pauses", format!("The open pauses could not be read: {error:#}"))),
     }
     checks
@@ -713,6 +716,22 @@ fn left_open_check(count: usize) -> Option<Check> {
         )
         .fix("kasl doctor --fix")
         .repair(Repair::ClosePauses),
+    )
+}
+
+/// Open pauses whose start is not a time: no report shows them and nothing can
+/// close them, so what is left is to take them out.
+fn unreadable_check(ids: &[i64]) -> Option<Check> {
+    let first = ids.first()?;
+    let named = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
+    let pauses = if ids.len() == 1 { "The start of pause" } else { "The starts of pauses" };
+    Some(
+        Check::warning(
+            DATABASE,
+            "pause_times",
+            format!("{pauses} {named} cannot be read as a time; reports leave them out"),
+        )
+        .fix(format!("kasl pauses remove {first}")),
     )
 }
 
@@ -1272,6 +1291,15 @@ mod tests {
         assert_eq!(space_check(2 * mb, mb / 2).repair, None);
         assert_eq!(space_check(100 * mb, 5 * mb).repair, None);
         assert_eq!(space_check(100 * mb, 5 * mb).state, State::Ok);
+    }
+
+    #[test]
+    fn a_pause_whose_start_is_no_time_is_named() {
+        assert_eq!(unreadable_check(&[]), None);
+        let two = unreadable_check(&[7, 12]).unwrap();
+        assert_eq!(two.state, State::Warning);
+        assert_eq!(two.message, "The starts of pauses 7, 12 cannot be read as a time; reports leave them out");
+        assert_eq!(two.fix.as_deref(), Some("kasl pauses remove 7"));
     }
 
     #[test]

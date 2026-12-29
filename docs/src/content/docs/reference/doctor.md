@@ -158,6 +158,9 @@ working order. The exit code is the one the checklist taken afterwards earns.
   middle of one left open. They are information: every report already reads
   each as ending where its watcher was last seen in it, and the next watcher
   closes them when it starts.
+- **pause_times** - only when there are some: open pauses whose start is not a
+  time, by id. A warning: no report shows them and nothing can close them.
+  `kasl pauses remove ID` takes one out.
 
 ### Config
 
@@ -252,7 +255,7 @@ header: `STATE`, `SECTION`, `CHECK`, `MESSAGE`, `FIX`.
   `plugins`.
 - `check`: what was checked, as a stable word: `running`, `autostart`,
   `crashes`, `file`, `schema`, `integrity`, `foreign_keys`, `space`, `pauses`,
-  `legacy`, `read`, `sign_in`, `token`, `reachable`, `database`, `clock`,
+  `pause_times`, `legacy`, `read`, `sign_in`, `token`, `reachable`, `database`, `clock`,
   `queue`, `pulse`, `plugin`.
 - `state`: `ok`, `info`, `warning` or `problem`.
 - `detail`: more than the line holds - a crash's last words, every problem in

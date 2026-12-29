@@ -347,6 +347,7 @@ Schema history, in order:
 22. `imported_days` - `imports`, and `import_id` on `workdays`
 23. `pauses_seen` - adds `seen` to `pauses`
 24. `the_days_toasts` - `report_deliveries` (every day recorded so far marked `unknown`), `nudges` and `held_toasts`
+25. `moments_in_one_form` - brings the times of `pauses` and `workdays` that the first releases wrote in RFC 3339 with an offset to `YYYY-MM-DD HH:MM:SS`, the time the wall clock showed
 
 Each migration runs inside a transaction; a failure rolls back that migration.
 

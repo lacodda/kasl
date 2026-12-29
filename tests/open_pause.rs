@@ -3,7 +3,7 @@
 //! `end IS NULL` for good, and must not read as a break happening now.
 
 use chrono::{Duration, Local, Timelike};
-use kasl::db::pauses::Pauses;
+use kasl::db::pauses::{Pauses, left_open_in};
 use serial_test::serial;
 use tempfile::TempDir;
 
@@ -151,4 +151,65 @@ fn with_no_watcher_running_every_open_pause_was_left_open() {
     let left = pauses.left_open(None).unwrap();
     assert_eq!(left.len(), 1);
     assert!(left[0].until > start, "marked seen now, after it began");
+}
+
+/// A pause as the first releases stamped it: RFC 3339, with an offset.
+fn old_form(pauses: &Pauses, start: &str, end: Option<&str>) -> i64 {
+    let conn = pauses.conn.lock();
+    conn.execute("INSERT INTO pauses (start, end) VALUES (?1, ?2)", rusqlite::params![start, end])
+        .unwrap();
+    conn.last_insert_rowid()
+}
+
+#[test]
+#[serial]
+fn one_old_or_broken_row_does_not_keep_the_others_open() {
+    let _dir = sandbox();
+    let pauses = Pauses::new().unwrap();
+    let old = old_form(&pauses, "2025-06-20T21:17:07.661213600+02:00", None);
+    let broken = old_form(&pauses, "after lunch", None);
+    let left = Local::now().naive_local().with_nanosecond(0).unwrap() - Duration::hours(2);
+    pauses.insert_start_with_time(left).unwrap();
+    seen_at(&pauses, left + Duration::minutes(25));
+
+    let open = left_open_in(&pauses.conn.lock(), None).unwrap();
+    assert_eq!(open.unreadable, [broken]);
+    assert_eq!(open.left.iter().map(|pause| pause.id).collect::<Vec<_>>(), [old, broken + 1]);
+    assert_eq!(
+        open.left[0].start.to_string(),
+        "2025-06-20 21:17:07.661213600",
+        "the time the wall clock showed"
+    );
+
+    assert_eq!(pauses.close_left_open(None).unwrap(), 2);
+    let open = left_open_in(&pauses.conn.lock(), None).unwrap();
+    assert!(open.left.is_empty());
+    assert_eq!(open.unreadable, [broken], "what is no time stays, and is named");
+}
+
+#[test]
+#[serial]
+fn old_stamps_are_brought_to_the_one_form() {
+    let _dir = sandbox();
+    let pauses = Pauses::new().unwrap();
+    let evening = old_form(&pauses, "2025-06-20T21:17:07.661213600+02:00", Some("2025-06-20T21:40:00.000000001+02:00"));
+    // At half past midnight, which `date()` read as the day before.
+    let night = old_form(&pauses, "2025-06-21T00:30:00.5+02:00", Some("2025-06-21T01:00:00.5+02:00"));
+    let broken = old_form(&pauses, "after lunch", None);
+    pauses.conn.lock().execute("DELETE FROM migrations WHERE version >= 25", []).unwrap();
+
+    // The next time kasl opens the database.
+    let pauses = Pauses::new().unwrap();
+    let stored = |id: i64| -> (String, Option<String>) {
+        pauses
+            .conn
+            .lock()
+            .query_row("SELECT start, end FROM pauses WHERE id = ?1", [id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+    };
+    assert_eq!(stored(evening), ("2025-06-20 21:17:07".into(), Some("2025-06-20 21:40:00".into())));
+    assert_eq!(stored(night), ("2025-06-21 00:30:00".into(), Some("2025-06-21 01:00:00".into())));
+    assert_eq!(stored(broken), ("after lunch".into(), None));
+    let day = chrono::NaiveDate::from_ymd_opt(2025, 6, 21).unwrap();
+    assert_eq!(pauses.get_daily_pauses(day).unwrap().len(), 1);
 }

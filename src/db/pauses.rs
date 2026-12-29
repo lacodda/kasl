@@ -23,7 +23,7 @@ use crate::db::workdays::Workday;
 use crate::libs::config::Config;
 use crate::libs::pause::Pause;
 use anyhow::{Context, Result};
-use chrono::{Local, NaiveDate, NaiveDateTime, TimeDelta};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeDelta};
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Arc;
@@ -43,8 +43,6 @@ const SCHEMA_PAUSES: &str = "CREATE TABLE IF NOT EXISTS pauses (
 const INSERT_PAUSE: &str = "INSERT INTO pauses (start) VALUES (datetime(CURRENT_TIMESTAMP, 'localtime'))";
 
 const INSERT_PAUSE_WITH_TIME: &str = "INSERT INTO pauses (start) VALUES (?1)";
-
-const UPDATE_PAUSE: &str = "UPDATE pauses SET end = (datetime(CURRENT_TIMESTAMP, 'localtime')), duration = ?1 WHERE id = ?2";
 
 const SELECT_LAST_PAUSE: &str = "SELECT id, start FROM pauses WHERE end IS NULL ORDER BY id DESC LIMIT 1";
 
@@ -219,13 +217,11 @@ impl Pauses {
     /// ```
     pub fn insert_start_with_time(&self, start_time: NaiveDateTime) -> Result<()> {
         let conn_guard = self.conn.lock();
-        let start_str = start_time.format("%Y-%m-%d %H:%M:%S").to_string();
-        conn_guard.execute(INSERT_PAUSE_WITH_TIME, [&start_str])?;
+        conn_guard.execute(INSERT_PAUSE_WITH_TIME, [stamp(start_time)])?;
         Ok(())
     }
 
-    /// Closes the most recent open pause, computing its duration; a no-op
-    /// when no pause is open.
+    /// Closes the most recent open pause now; see [`Pauses::insert_end_at`].
     ///
     /// ```rust,no_run
     /// # use kasl::db::pauses::Pauses;
@@ -238,17 +234,31 @@ impl Pauses {
     /// # }
     /// ```
     pub fn insert_end(&self) -> Result<()> {
-        let end = Local::now().naive_local();
+        self.insert_end_at(Local::now().naive_local())
+    }
+
+    /// Closes the most recent open pause at a stated local time, computing its
+    /// duration; a no-op when no pause is open.
+    ///
+    /// A pause never ends before it began, whatever a clock set back says.
+    pub fn insert_end_at(&self, end: NaiveDateTime) -> Result<()> {
         let conn_guard = self.conn.lock();
-
-        let mut stmt = conn_guard.prepare(SELECT_LAST_PAUSE)?;
-        let pause_row = stmt.query_row([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)));
-        if let Ok((id, start_str)) = pause_row {
-            let start = NaiveDateTime::parse_from_str(&start_str, "%Y-%m-%d %H:%M:%S")?;
-            let duration = (end - start).num_seconds();
-            conn_guard.execute(UPDATE_PAUSE, [&duration.to_string(), &id.to_string()])?;
+        let open = conn_guard
+            .query_row(SELECT_LAST_PAUSE, [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+            .optional()
+            .context("cannot read the open pause")?;
+        if let Some((id, start)) = open {
+            let start = read_moment(&start).with_context(|| format!("the start of pause {id} is not a time: '{start}'"))?;
+            let end = end.max(start);
+            conn_guard.execute(CLOSE_PAUSE_AT, params![stamp(end), (end - start).num_seconds(), id])?;
         }
+        Ok(())
+    }
 
+    /// Records a pause that was over before anyone could open it: the machine
+    /// slept through it.
+    pub fn insert_whole(&self, start: NaiveDateTime, end: NaiveDateTime) -> Result<()> {
+        self.insert_manual(start, (end - start).max(TimeDelta::zero()), false, None)?;
         Ok(())
     }
 
@@ -263,13 +273,7 @@ impl Pauses {
         let conn_guard = self.conn.lock();
         conn_guard.execute(
             INSERT_MANUAL_PAUSE,
-            params![
-                start.format("%Y-%m-%d %H:%M:%S").to_string(),
-                end.format("%Y-%m-%d %H:%M:%S").to_string(),
-                duration.num_seconds(),
-                protected as i64,
-                reason,
-            ],
+            params![stamp(start), stamp(end), duration.num_seconds(), protected as i64, reason,],
         )?;
         Ok(conn_guard.last_insert_rowid())
     }
@@ -406,7 +410,7 @@ impl Pauses {
     /// whole seconds while `since` is not, so the comparison allows the second
     /// the watcher started in.
     pub fn open_since(&self, since: NaiveDateTime) -> Result<Option<NaiveDateTime>> {
-        let floor = (since - TimeDelta::seconds(1)).format("%Y-%m-%d %H:%M:%S").to_string();
+        let floor = stamp(since - TimeDelta::seconds(1));
         let conn_guard = self.conn.lock();
         let start = conn_guard
             .query_row(SELECT_OPEN_PAUSE_SINCE, [&floor], |row| row.get::<_, NaiveDateTime>(0))
@@ -421,9 +425,12 @@ impl Pauses {
     /// `live_since` is when the running watcher started
     /// ([`crate::libs::daemon::running_since`]); `None` when none runs, and
     /// then every open pause was left by one that is gone.
+    ///
+    /// A row whose start is not a time is not among them: it cannot be closed
+    /// where it was last seen, and `kasl doctor` names it.
     pub fn left_open(&self, live_since: Option<NaiveDateTime>) -> Result<Vec<LeftOpen>> {
         let conn_guard = self.conn.lock();
-        left_open_in(&conn_guard, live_since)
+        Ok(left_open_in(&conn_guard, live_since)?.left)
     }
 
     /// Closes the pauses a watcher that is gone left open, each where it was
@@ -440,14 +447,7 @@ impl Pauses {
         let conn_guard = self.conn.lock();
         let mut closed = 0;
         for pause in &left {
-            closed += conn_guard.execute(
-                CLOSE_PAUSE_AT,
-                params![
-                    pause.until.format("%Y-%m-%d %H:%M:%S").to_string(),
-                    (pause.until - pause.start).num_seconds(),
-                    pause.id
-                ],
-            )?;
+            closed += conn_guard.execute(CLOSE_PAUSE_AT, params![stamp(pause.until), (pause.until - pause.start).num_seconds(), pause.id])?;
         }
         Ok(closed)
     }
@@ -558,7 +558,9 @@ pub fn filter_pauses_to_workday(pauses: Vec<Pause>, workday: &Workday) -> Vec<Pa
 /// [`Pauses::left_open`] on a connection of its own - read-only will do, as
 /// `kasl doctor` opens one - whatever the schema's age: a database not yet
 /// brought to the version that notes `seen` reads every open pause as never seen.
-pub fn left_open_in(conn: &Connection, live_since: Option<NaiveDateTime>) -> Result<Vec<LeftOpen>> {
+///
+/// One row that cannot be read does not hide the others: it is named.
+pub fn left_open_in(conn: &Connection, live_since: Option<NaiveDateTime>) -> Result<OpenPauses> {
     let has_seen: bool = conn
         .query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('pauses') WHERE name = 'seen')", [], |row| {
             row.get(0)
@@ -572,19 +574,49 @@ pub fn left_open_in(conn: &Connection, live_since: Option<NaiveDateTime>) -> Res
     let mut stmt = conn.prepare(sql)?;
     let rows = stmt
         .query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, NaiveDateTime>(1)?, row.get::<_, Option<NaiveDateTime>>(2)?))
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()
         .context("cannot read the open pauses")?;
-    Ok(rows
-        .into_iter()
-        .filter(|(_, start, _)| !live_since.is_some_and(|since| opened_by(*start, since)))
-        .map(|(id, start, seen)| LeftOpen {
+
+    let mut open = OpenPauses::default();
+    for (id, start, seen) in rows {
+        let Some(start) = read_moment(&start) else {
+            open.unreadable.push(id);
+            continue;
+        };
+        if live_since.is_some_and(|since| opened_by(start, since)) {
+            continue;
+        }
+        let seen = seen.as_deref().and_then(read_moment);
+        open.left.push(LeftOpen {
             id,
             start,
             until: seen.unwrap_or(start).max(start),
-        })
-        .collect())
+        });
+    }
+    Ok(open)
+}
+
+/// A moment as every table of the day keeps it: local time, whole seconds.
+pub(crate) fn stamp(moment: NaiveDateTime) -> String {
+    moment.format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+/// Reads a stored local moment, whichever kasl wrote it; `None` when it is none.
+///
+/// The first releases wrote RFC 3339, `2025-06-20T21:17:07.66+02:00`. The time
+/// in front of the offset is what the clock on the wall showed, which is what
+/// every other row holds, so the offset is dropped, not converted: turned into
+/// today's zone, a day recorded in another one would move away from its own
+/// workday.
+pub(crate) fn read_moment(text: &str) -> Option<NaiveDateTime> {
+    if let Ok(moment) = DateTime::parse_from_rfc3339(text) {
+        return Some(moment.naive_local());
+    }
+    ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M"]
+        .iter()
+        .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
 }
 
 /// One row of `pauses` as it is stored.
@@ -595,6 +627,15 @@ struct Row {
     duration: i64,
     protected: bool,
     seen: Option<NaiveDateTime>,
+}
+
+/// The open pauses no running watcher has open.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenPauses {
+    /// The ones that can be closed, oldest first.
+    pub left: Vec<LeftOpen>,
+    /// The ids of rows whose start is not a time.
+    pub unreadable: Vec<i64>,
 }
 
 /// A pause a watcher that is gone left open, and where it was last seen.
@@ -698,6 +739,22 @@ mod tests {
             NaiveDateTime::parse_from_str("2026-07-29 10:10:00", "%Y-%m-%d %H:%M:%S").unwrap()
         );
         assert_eq!(filtered[0].duration.unwrap().num_minutes(), 10);
+    }
+
+    #[test]
+    fn a_stored_moment_reads_as_the_clock_on_the_wall_whoever_wrote_it() {
+        let at = NaiveDate::from_ymd_opt(2025, 6, 20).unwrap().and_hms_opt(21, 17, 7).unwrap();
+        for text in [
+            "2025-06-20 21:17:07",
+            "2025-06-20T21:17:07.661213600+02:00",
+            "2025-06-20T21:17:07-04:00",
+            "2025-06-20 21:17:07.661",
+            "2025-06-20T21:17:07",
+        ] {
+            assert_eq!(read_moment(text).map(|moment| stamp(moment)), Some(stamp(at)), "{text}");
+        }
+        assert_eq!(read_moment("lunch"), None);
+        assert_eq!(read_moment(""), None);
     }
 
     #[test]
