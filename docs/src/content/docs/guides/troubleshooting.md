@@ -76,7 +76,7 @@ starts it again. See [When the watcher crashes](/reference/watch/#when-the-watch
 
 ### Pauses are not detected, or are detected too eagerly
 
-`pause_threshold` (seconds of inactivity before a pause starts) and `min_pause_duration` (minutes before a pause is kept) control this - reconfigure with `kasl setup`. An absence spent away from the machine (meeting in another room, laptop closed) leaves no trace at all; record it by hand with [`kasl pauses add`](/reference/pauses/).
+`pause_threshold` (seconds of inactivity before a pause starts) and `min_pause_duration` (minutes before a pause is kept) control this - reconfigure with `kasl setup`. Time the machine was asleep is a pause as well. What kasl cannot tell is why nobody was typing - a meeting in another room reads as a break - and it saw nothing at all while the machine was off; what is missing is recorded by hand with [`kasl pauses add`](/reference/pauses/).
 
 ## Database issues
 

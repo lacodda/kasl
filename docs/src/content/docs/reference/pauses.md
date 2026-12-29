@@ -4,7 +4,7 @@ title: "pauses"
 
 The `pauses` command shows the absences recorded during a workday and lets you record the ones the activity monitor missed.
 
-Most pauses arrive on their own: the `watch` daemon notices that input has stopped and writes a pause when activity resumes. But the monitor only sees the keyboard and mouse, so an absence spent away from the machine - a meeting in another room, a walk with the laptop shut - leaves no trace. `pauses add` is how you put it on the record.
+Most pauses arrive on their own: the `watch` daemon notices that input has stopped and writes a pause when activity resumes. A machine asleep counts the same way: the pause runs from the last input before it to the first one after. An absence no watcher was there to see - the machine was off, the watcher was not running - leaves no trace. `pauses add` is how you put it on the record.
 
 ## Usage
 

@@ -20,6 +20,7 @@
 pub mod alias;
 pub mod anon;
 pub mod autostart;
+pub mod clock;
 pub mod config;
 pub mod daemon;
 pub mod data_storage;

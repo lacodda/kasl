@@ -1,8 +1,8 @@
 //! Pause viewing and manual pause recording.
 //!
 //! Shows the absences detected by the activity monitor and lets the user record
-//! the ones it missed - a walk with the laptop closed, a meeting away from the
-//! desk - by stating when they happened.
+//! the ones it could not see - the machine off, the watcher not running - by
+//! stating when they happened.
 //!
 //! ## Usage
 //!

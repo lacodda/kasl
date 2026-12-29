@@ -1,9 +1,13 @@
 //! The activity monitor: input events in, workdays and pauses out.
 //!
-//! A background thread listens to raw input via `rdev` and stamps
-//! `last_activity`; the async loop polls that timestamp and drives a
-//! two-state machine (Active / InPause) that writes workday and pause
-//! records.
+//! A background thread listens to raw input via `rdev` and notes when it came
+//! ([`Input`]); the async loop looks at that once a `poll_interval`
+//! ([`Monitor::tick`]) and drives a two-state machine (Active / InPause) that
+//! writes workday and pause records.
+//!
+//! What counts as quiet is measured on a clock that goes on while the machine
+//! sleeps ([`crate::libs::clock`]), so a closed lid is a pause like any other,
+//! and it begins at the last input before it.
 //!
 //! ```rust,no_run
 //! # async fn f() -> anyhow::Result<()> {
@@ -27,15 +31,15 @@
 
 use crate::db::pauses::Pauses;
 use crate::db::workdays::Workdays;
+use crate::libs::clock::{Moment, since_boot};
 use crate::libs::config::MonitorConfig;
 use crate::libs::messages::Message;
-use crate::{msg_debug, msg_error, msg_info};
+use crate::{msg_error, msg_info};
 use anyhow::Result;
-use chrono::{Local, NaiveDate};
 use rdev::{EventType, listen};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::time::{self, Duration, Instant};
+use tokio::time::{self, Duration};
 use tracing::{Level, debug, info, instrument, span, warn};
 
 /// How often the monitor notes that it is still in its pause.
@@ -51,8 +55,32 @@ enum State {
     InPause,
 }
 
-/// The monitor's moving parts: config, database handles, and the shared
-/// timestamps the input thread writes.
+/// When the keyboard and the mouse were used, on the clock that counts sleep.
+///
+/// Written by the listener's thread on every event, read by the loop.
+#[derive(Debug, Clone, Copy)]
+pub struct Input {
+    /// When input was last seen.
+    last: Duration,
+
+    /// Start of the current sustained-activity streak, or `None`.
+    ///
+    /// Set on the first input after quiet, cleared by a quiet as long as a
+    /// pause and when a workday is created. Requiring the streak to outlast
+    /// `activity_threshold` keeps a stray mouse nudge from starting a workday.
+    streak: Option<Duration>,
+}
+
+impl Input {
+    /// Takes one event.
+    pub fn note(&mut self, at: Duration) {
+        self.last = at;
+        self.streak.get_or_insert(at);
+    }
+}
+
+/// The monitor's moving parts: config, database handles, and what the input
+/// thread writes.
 pub struct Monitor {
     /// Thresholds and intervals; changes require a restart to apply.
     pub config: MonitorConfig,
@@ -63,16 +91,15 @@ pub struct Monitor {
     /// Workday table handle.
     pub workdays: Workdays,
 
-    /// When input was last seen; written by the listener thread.
-    pub last_activity: Arc<Mutex<Instant>>,
+    /// The input seen; shared with the listener's thread.
+    pub input: Arc<Mutex<Input>>,
 
-    /// Start of the current sustained-activity streak, or `None`.
+    /// The last input the loop has dealt with, on both clocks.
     ///
-    /// Set on the first input after quiet, cleared when a pause begins or a
-    /// workday is created. Requiring the streak to outlast
-    /// `activity_threshold` keeps a stray mouse nudge from starting a
-    /// workday.
-    pub activity_start: Arc<Mutex<Option<Instant>>>,
+    /// Read off the wall clock at the first look after it, so a pause begins
+    /// at the time the clock showed then - whatever happened to the clock or
+    /// its time zone while the machine slept.
+    worked: Moment,
 
     /// Current loop state.
     state: State,
@@ -86,7 +113,7 @@ pub struct Monitor {
     in_pause: Arc<AtomicBool>,
 
     /// When the open pause was last noted as seen ([`Pauses::mark_seen`]).
-    seen_noted: Option<Instant>,
+    seen_noted: Option<Duration>,
 
     /// Why the input listener stopped, once it has.
     ///
@@ -98,13 +125,9 @@ pub struct Monitor {
 }
 
 impl Monitor {
-    /// Opens the database handles and spawns the input listener thread.
+    /// Opens the database handles, and closes what a stopped watcher left open.
     ///
-    /// The listener updates `last_activity` on every keyboard/mouse event
-    /// and sets `activity_start` when a streak begins. A listener that stops
-    /// - an error from the input layer, a panic - ends [`Monitor::run`] with
-    /// the reason, so the watcher fails where it can be seen and started
-    /// again, instead of running on deaf.
+    /// Nothing is listened to yet: [`Monitor::run`] starts that.
     ///
     /// ```rust,no_run
     /// # async fn f() -> anyhow::Result<()> {
@@ -135,13 +158,31 @@ impl Monitor {
             Err(error) => warn!("The pauses a stopped watcher left open could not be closed: {error:#}"),
         }
 
-        let last_activity = Arc::new(Mutex::new(Instant::now()));
-        let activity_start = Arc::new(Mutex::new(None));
+        let now = Moment::now();
+        Ok(Monitor {
+            config,
+            pauses,
+            workdays,
+            input: Arc::new(Mutex::new(Input {
+                last: now.counted,
+                streak: None,
+            })),
+            worked: now,
+            state: State::Active,
+            in_pause: Arc::new(AtomicBool::new(false)),
+            seen_noted: None,
+            listener_stopped: Arc::new(Mutex::new(None)),
+        })
+    }
 
-        let last_activity_clone = Arc::clone(&last_activity);
-        let activity_start_clone = Arc::clone(&activity_start);
-        let listener_stopped = Arc::new(Mutex::new(None));
-        let listener_stopped_clone = Arc::clone(&listener_stopped);
+    /// Spawns the thread that hears the input.
+    ///
+    /// A listener that stops - an error from the input layer, a panic - says
+    /// why in `listener_stopped`, and the loop ends with it, so the watcher
+    /// fails where it can be seen and started again, instead of running on deaf.
+    fn listen(&self) {
+        let input = Arc::clone(&self.input);
+        let listener_stopped = Arc::clone(&self.listener_stopped);
 
         // The listener blocks its thread, so it gets its own.
         std::thread::spawn(move || {
@@ -152,20 +193,7 @@ impl Monitor {
                     | EventType::ButtonPress(_)
                     | EventType::ButtonRelease(_)
                     | EventType::MouseMove { .. }
-                    | EventType::Wheel { .. } => {
-                        {
-                            let mut last_activity = last_activity_clone.lock().unwrap();
-                            *last_activity = Instant::now();
-                        }
-
-                        {
-                            let mut activity_start = activity_start_clone.lock().unwrap();
-                            // First input after quiet starts the sustained-activity streak.
-                            if activity_start.is_none() {
-                                *activity_start = Some(Instant::now());
-                            }
-                        }
-                    }
+                    | EventType::Wheel { .. } => input.lock().unwrap().note(since_boot()),
                 })
             }));
             let reason = match outcome {
@@ -179,31 +207,18 @@ impl Monitor {
                     .unwrap_or_else(|| "it panicked".to_string()),
             };
             msg_error!(Message::ErrorInRdevListener(reason.clone()));
-            if let Ok(mut stopped) = listener_stopped_clone.lock() {
+            if let Ok(mut stopped) = listener_stopped.lock() {
                 *stopped = Some(reason);
             }
         });
-
-        Ok(Monitor {
-            config,
-            pauses,
-            workdays,
-            last_activity,
-            activity_start,
-            state: State::Active,
-            in_pause: Arc::new(AtomicBool::new(false)),
-            seen_noted: None,
-            listener_stopped,
-        })
     }
 
-    /// Runs the polling loop until the process is stopped.
+    /// Listens to input and looks at it until the process is stopped.
     ///
-    /// Each tick checks for recent input and dispatches on (state, activity):
-    /// Active+quiet may open a pause, InPause+input closes it, Active+input
-    /// keeps the workday going. Database errors inside a tick are logged and
-    /// the loop continues - a transient lock must not kill the daemon. The
-    /// input listener stopping ends the loop with an error naming why.
+    /// Each look is one [`Monitor::tick`]. A database error inside one is
+    /// logged and the loop goes on - a transient lock must not kill the
+    /// daemon, and the next look finds the same thing to write. The input
+    /// listener stopping ends the loop with an error naming why.
     ///
     /// `pause_threshold == 0` disables the loop entirely (returns at once).
     ///
@@ -237,51 +252,69 @@ impl Monitor {
             return Ok(());
         }
 
+        self.listen();
         loop {
             if let Some(reason) = self.listener_stopped.lock().ok().and_then(|stopped| stopped.clone()) {
                 anyhow::bail!("the input listener stopped: {reason}");
             }
-            let activity_detected = self.detect_activity();
-            let today = Local::now().date_naive();
-
-            match self.state {
-                State::Active if !activity_detected => {
-                    if let Err(e) = self.handle_inactivity() {
-                        msg_error!(Message::DatabaseOperationFailed {
-                            operation: "handle_inactivity".to_string(),
-                            error: e.to_string()
-                        });
-                    }
-                }
-                State::InPause if activity_detected => {
-                    if let Err(e) = self.handle_return_from_pause() {
-                        msg_error!(Message::DatabaseOperationFailed {
-                            operation: "handle_return_from_pause".to_string(),
-                            error: e.to_string()
-                        });
-                    }
-                }
-                State::Active if activity_detected => {
-                    if let Err(e) = self.ensure_workday_started(today) {
-                        msg_error!(Message::DatabaseOperationFailed {
-                            operation: "ensure_workday_started".to_string(),
-                            error: e.to_string()
-                        });
-                    }
-                }
-                // InPause with no activity: the pause goes on, and is seen to.
-                State::InPause => {
-                    if let Err(e) = self.note_pause_seen() {
-                        msg_error!(Message::DatabaseOperationFailed {
-                            operation: "note_pause_seen".to_string(),
-                            error: e.to_string()
-                        });
-                    }
-                }
-                _ => {}
+            if let Err(error) = self.tick(Moment::now()) {
+                msg_error!(Message::DatabaseOperationFailed {
+                    operation: "recording activity".to_string(),
+                    error: error.to_string()
+                });
             }
-
             time::sleep(Duration::from_millis(self.config.poll_interval)).await;
+        }
+    }
+
+    /// One look at the input, at the moment `now`.
+    ///
+    /// - A quiet of `pause_threshold` opens a pause, from the last input.
+    /// - Input ends it.
+    /// - Input after a quiet that no look saw - the machine slept, and was
+    ///   woken by a key - is a pause already over, recorded whole.
+    /// - Any other input keeps the day going, and starts it when sustained.
+    ///
+    /// What could not be written is found again by the next look.
+    pub fn tick(&mut self, now: Moment) -> Result<()> {
+        let quiet = Duration::from_secs(self.config.pause_threshold);
+        let seen = self.input.lock().unwrap().last;
+        let worked = self.worked;
+        let last = if seen == worked.counted { worked } else { now.earlier(seen) };
+
+        match self.state {
+            State::InPause if last.counted > worked.counted => {
+                msg_info!(Message::PauseEnded);
+                self.pauses.insert_end_at(last.local)?;
+                self.worked = last;
+                self.enter(State::Active);
+                Ok(())
+            }
+            // The pause goes on, and is seen to.
+            State::InPause => self.note_pause_seen(now),
+            State::Active if last.counted.saturating_sub(worked.counted) >= quiet => {
+                if self.workdays.fetch(worked.local.date())?.is_some() {
+                    msg_info!(Message::PauseStarted);
+                    self.pauses.insert_whole(worked.local, last.local)?;
+                    msg_info!(Message::PauseEnded);
+                }
+                self.worked = last;
+                self.input.lock().unwrap().streak = Some(last.counted);
+                Ok(())
+            }
+            State::Active if now.counted.saturating_sub(last.counted) >= quiet => {
+                self.worked = last;
+                // A workday started later requires sustained activity again.
+                self.input.lock().unwrap().streak = None;
+                self.begin_pause()
+            }
+            State::Active => {
+                self.worked = last;
+                if last.counted > worked.counted {
+                    self.ensure_workday_started(now)?;
+                }
+                Ok(())
+            }
         }
     }
 
@@ -299,77 +332,21 @@ impl Monitor {
         self.in_pause.store(state == State::InPause, Ordering::Relaxed);
     }
 
-    /// True when input was seen within the last poll interval.
+    /// Opens a pause at the last input.
     ///
-    /// ```rust,no_run
-    /// use kasl::libs::monitor::Monitor;
-    /// use kasl::libs::config::MonitorConfig;
-    ///
-    /// let monitor = Monitor::new(MonitorConfig::default())?;
-    ///
-    /// if monitor.detect_activity() {
-    ///     println!("User is active");
-    /// } else {
-    ///     println!("User appears inactive");
-    /// }
-    /// # Ok::<(), anyhow::Error>(())
-    /// ```
-    pub fn detect_activity(&self) -> bool {
-        let elapsed = self.last_activity.lock().unwrap().elapsed();
-        let is_active = elapsed < Duration::from_millis(self.config.poll_interval);
-
-        msg_debug!(format!(
-            "Activity check: elapsed={:?}, active={}, threshold={:?}",
-            elapsed,
-            is_active,
-            Duration::from_millis(self.config.poll_interval)
-        ));
-
-        is_active
-    }
-
-    /// Opens a pause once inactivity exceeds `pause_threshold`.
-    ///
-    /// The pause start is backdated by the threshold: the user stopped
-    /// working when the input stopped, not when the detector noticed.
-    /// Nothing is recorded before the workday exists - pre-work idle must
-    /// not become a pause ending seconds before the day starts.
-    ///
-    /// ```rust,no_run
-    /// use kasl::libs::config::MonitorConfig;
-    ///
-    /// // Called automatically by the monitoring loop; sensitivity comes
-    /// // from the config:
-    /// let config = MonitorConfig {
-    ///     pause_threshold: 30,  // Detect pauses after 30 seconds
-    ///     ..Default::default()
-    /// };
-    /// ```
-    fn handle_inactivity(&mut self) -> Result<()> {
-        let idle_time = self.last_activity.lock().unwrap().elapsed();
-
-        if idle_time >= Duration::from_secs(self.config.pause_threshold) {
-            let today = Local::now().date_naive();
-            // Do not record pauses before the workday has started — otherwise
-            // pre-work idle creates a pause that ends seconds before workdays.start.
-            if self.workdays.fetch(today)?.is_none() {
-                return Ok(());
-            }
-
-            msg_info!(Message::PauseStarted);
-
-            // Backdate the start: the pause began when input stopped.
-            let pause_start_time = Local::now().naive_local() - chrono::Duration::seconds(self.config.pause_threshold as i64);
-            self.pauses.insert_start_with_time(pause_start_time)?;
-
-            self.enter(State::InPause);
-            self.seen_noted = None;
-
-            // Reset the streak so a post-pause workday start requires
-            // sustained activity again.
-            *self.activity_start.lock().unwrap() = None;
+    /// The user stopped working when the input stopped, not when the watcher
+    /// noticed. Nothing is recorded before the workday exists - pre-work idle
+    /// must not become a pause ending seconds before the day starts. The
+    /// workday asked about is the one the work ended in: a machine that wakes
+    /// the next morning looks for yesterday's.
+    fn begin_pause(&mut self) -> Result<()> {
+        if self.workdays.fetch(self.worked.local.date())?.is_none() {
+            return Ok(());
         }
-
+        msg_info!(Message::PauseStarted);
+        self.pauses.insert_start_with_time(self.worked.local)?;
+        self.enter(State::InPause);
+        self.seen_noted = None;
         Ok(())
     }
 
@@ -379,25 +356,12 @@ impl Monitor {
     /// crash - and never close it. What it noted last is where the next
     /// watcher closes the pause ([`Pauses::close_left_open`]): within a
     /// minute of the truth, instead of at an unknown moment.
-    fn note_pause_seen(&mut self) -> Result<()> {
-        if self.seen_noted.is_some_and(|noted| noted.elapsed() < SEEN_EVERY) {
+    fn note_pause_seen(&mut self, now: Moment) -> Result<()> {
+        if self.seen_noted.is_some_and(|noted| now.counted.saturating_sub(noted) < SEEN_EVERY) {
             return Ok(());
         }
         self.pauses.mark_seen()?;
-        self.seen_noted = Some(Instant::now());
-        Ok(())
-    }
-
-    /// Closes the open pause and returns to Active.
-    ///
-    /// ```rust,no_run
-    /// // Called automatically by the monitoring loop when input resumes;
-    /// // completes the record opened by handle_inactivity.
-    /// ```
-    fn handle_return_from_pause(&mut self) -> Result<()> {
-        msg_info!(Message::PauseEnded);
-        self.pauses.insert_end()?;
-        self.enter(State::Active);
+        self.seen_noted = Some(now.counted);
         Ok(())
     }
 
@@ -405,36 +369,26 @@ impl Monitor {
     /// `activity_threshold`; the streak tracker is cleared afterwards so
     /// only one workday per date is created.
     ///
-    /// ```rust,no_run
-    /// // Called automatically during the monitoring loop. With
-    /// // activity_threshold = 30: first input sets the streak start,
-    /// // and 30s of continued input creates the workday.
-    /// ```
-    pub fn ensure_workday_started(&mut self, today: NaiveDate) -> Result<()> {
-        let activity_start_time = {
-            let activity_start_guard = self.activity_start.lock().unwrap();
-            *activity_start_guard
+    fn ensure_workday_started(&mut self, now: Moment) -> Result<()> {
+        let Some(streak) = self.input.lock().unwrap().streak else {
+            return Ok(());
         };
-
-        if let Some(start_time) = activity_start_time {
-            let activity_duration = start_time.elapsed();
-
-            if activity_duration >= Duration::from_secs(self.config.activity_threshold) && self.workdays.fetch(today)?.is_none() {
-                match self.workdays.insert_start(today) {
-                    Ok(()) => {
-                        msg_info!(Message::WorkdayStarting(today.to_string()));
-                        *self.activity_start.lock().unwrap() = None;
-                    }
-                    Err(e) => {
-                        // Log and keep monitoring; one failed insert must
-                        // not stop the daemon.
-                        msg_error!(Message::WorkdayCreateFailed);
-                        debug!("Workday creation error: {:?}", e);
-                    }
-                }
+        let today = now.local.date();
+        if now.counted.saturating_sub(streak) < Duration::from_secs(self.config.activity_threshold) || self.workdays.fetch(today)?.is_some() {
+            return Ok(());
+        }
+        match self.workdays.insert_start(today) {
+            Ok(()) => {
+                msg_info!(Message::WorkdayStarting(today.to_string()));
+                self.input.lock().unwrap().streak = None;
+            }
+            Err(error) => {
+                // Log and keep monitoring; one failed insert must not stop
+                // the daemon.
+                msg_error!(Message::WorkdayCreateFailed);
+                debug!("Workday creation error: {:?}", error);
             }
         }
-
         Ok(())
     }
 }

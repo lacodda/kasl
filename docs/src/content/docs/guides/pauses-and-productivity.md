@@ -16,8 +16,12 @@ were at the machine; it does not know why you were not.
 
 - **Sustained activity** starts the workday - a stray mouse nudge does not
   (`activity_threshold`, 30 seconds by default).
-- **Silence** past `pause_threshold` (60 seconds) opens a pause.
+- **Silence** past `pause_threshold` (60 seconds) opens a pause, from the last
+  thing you pressed or moved.
 - **Activity again** closes it.
+
+A machine that sleeps is silent too: the lid closed over lunch is a pause from
+the last input before it to the first one after.
 
 Two consecutive pauses separated by no more than `pause_merge_gap` (30 seconds)
 are treated as one, so a single keypress in the middle of a break does not split
