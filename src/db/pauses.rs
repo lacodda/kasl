@@ -751,7 +751,7 @@ mod tests {
             "2025-06-20 21:17:07.661",
             "2025-06-20T21:17:07",
         ] {
-            assert_eq!(read_moment(text).map(|moment| stamp(moment)), Some(stamp(at)), "{text}");
+            assert_eq!(read_moment(text).map(stamp), Some(stamp(at)), "{text}");
         }
         assert_eq!(read_moment("lunch"), None);
         assert_eq!(read_moment(""), None);
