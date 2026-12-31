@@ -29,7 +29,7 @@ const ASK_AGAIN: Duration = Duration::from_secs(60);
 pub fn follow(locked: &Arc<AtomicBool>) {
     let locked = Arc::downgrade(locked);
     std::thread::spawn(move || {
-        let mut screen = system::Screen::default();
+        let mut screen = system::Screen::new();
         let mut silent = false;
         while let Some(flag) = locked.upgrade() {
             let answer = screen.locked();
@@ -51,7 +51,7 @@ pub fn follow(locked: &Arc<AtomicBool>) {
 /// let _ = kasl::libs::screen_lock::locked();
 /// ```
 pub fn locked() -> Option<bool> {
-    system::Screen::default().locked()
+    system::Screen::new().locked()
 }
 
 #[cfg(windows)]
@@ -80,7 +80,7 @@ mod system {
     /// down in it make it.
     #[repr(C, align(8))]
     struct Session {
-        id: u32,
+        _id: u32,
         state: i32,
         flags: i32,
     }
@@ -91,10 +91,13 @@ mod system {
         fn WTSFreeMemory(memory: *mut c_void);
     }
 
-    #[derive(Default)]
     pub struct Screen;
 
     impl Screen {
+        pub fn new() -> Self {
+            Screen
+        }
+
         pub fn locked(&mut self) -> Option<bool> {
             let mut buffer = null_mut();
             let mut bytes = 0u32;
@@ -108,7 +111,7 @@ mod system {
                 // SAFETY: the buffer is a WTSINFOEXW of at least this size,
                 // allocated by the system and aligned for it.
                 let info = unsafe { &*buffer.cast::<InfoEx>() };
-                (info.level == 1).then(|| (info.session.id, info.session.state, info.session.flags))
+                (info.level == 1).then_some((info.session.state, info.session.flags))
             } else {
                 None
             };
@@ -116,8 +119,8 @@ mod system {
             unsafe { WTSFreeMemory(buffer) };
 
             match answer? {
-                (_, DISCONNECTED, _) | (_, _, LOCK) => Some(true),
-                (_, _, UNLOCK) => Some(false),
+                (DISCONNECTED, _) | (_, LOCK) => Some(true),
+                (_, UNLOCK) => Some(false),
                 _ => None,
             }
         }
@@ -147,10 +150,13 @@ mod system {
         fn CFRelease(value: Ref);
     }
 
-    #[derive(Default)]
     pub struct Screen;
 
     impl Screen {
+        pub fn new() -> Self {
+            Screen
+        }
+
         pub fn locked(&mut self) -> Option<bool> {
             // SAFETY: takes nothing; the dictionary it returns is ours to let go.
             let session = unsafe { CGSessionCopyCurrentDictionary() };
@@ -197,13 +203,16 @@ mod system {
     /// none, the one its user has on the screen.
     const SESSION: &str = "/org/freedesktop/login1/session/auto";
 
-    #[derive(Default)]
     pub struct Screen {
         /// Kept between two questions, dropped when it fails.
         bus: Option<Connection>,
     }
 
     impl Screen {
+        pub fn new() -> Self {
+            Screen { bus: None }
+        }
+
         pub fn locked(&mut self) -> Option<bool> {
             let bus = match self.bus.take() {
                 Some(bus) => bus,
