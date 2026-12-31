@@ -1,6 +1,10 @@
 //! Quiet hours: when no toast appears, whatever it is about.
 //!
-//! An entry of `notifications.quiet_hours` is days, a span of time, or both:
+//! The words a person writes them in, and whether a moment is inside. Holding
+//! a toast back is the program's to do, since only it knows which one is an
+//! answer to somebody who is there.
+//!
+//! An entry is days, a span of time, or both:
 //!
 //! * `22:00-08:00` - every day, across midnight;
 //! * `mon-fri 18:00-09:00` - the evenings of the working week. A span across
@@ -9,12 +13,11 @@
 //! * `mon,wed 14:00-15:00` - a meeting;
 //! * `sat-sun` - whole days.
 //!
-//! An entry that does not read is skipped and said - by `kasl config check`
-//! and in the watcher's log - and the others still hold.
+//! An entry that does not read is left out and named, and the others still hold.
 //!
 //! ```rust
 //! use chrono::NaiveDate;
-//! use kasl::libs::quiet_hours::QuietHours;
+//! use lacodda_toast::quiet::QuietHours;
 //!
 //! let (quiet, problems) = QuietHours::read(&["mon-fri 18:00-09:00".to_string()]);
 //! assert!(problems.is_empty());
@@ -23,8 +26,10 @@
 //! assert!(!quiet.cover(friday.and_hms_opt(12, 0, 0).unwrap()));
 //! ```
 
-use anyhow::{Result, bail};
 use chrono::{Datelike, NaiveDateTime, Timelike};
+
+/// Read, or the reason it does not read, as a sentence for whoever wrote it.
+type Result<T> = std::result::Result<T, String>;
 
 /// The days as an entry writes them, Monday first as chrono counts them.
 const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -48,7 +53,7 @@ impl Span {
             [only] if only.contains(':') => (None, Some(only)),
             [only] => (Some(only), None),
             [days, time] => (Some(days), Some(time)),
-            _ => bail!("'{entry}' is not quiet hours; write days, a span, or both: `mon-fri 18:00-09:00`"),
+            _ => return Err(format!("'{entry}' is not quiet hours; write days, a span, or both: `mon-fri 18:00-09:00`")),
         };
         let days = match days {
             Some(days) => parse_days(days)?,
@@ -72,8 +77,14 @@ impl Span {
     }
 }
 
-/// `mon`, `mon-fri`, `mon,wed`, `fri-sun,tue`; a range may run over the weekend.
-pub(crate) fn parse_days(text: &str) -> Result<[bool; 7]> {
+/// Reads days alone, Monday first: `mon`, `mon-fri`, `mon,wed`, `fri-sun,tue`.
+/// A range may run over the weekend.
+///
+/// ```rust
+/// let days = lacodda_toast::quiet::parse_days("mon-wed,sat").unwrap();
+/// assert_eq!(days, [true, true, true, false, false, true, false]);
+/// ```
+pub fn parse_days(text: &str) -> Result<[bool; 7]> {
     let mut days = [false; 7];
     for part in text.split(',') {
         let (first, last) = part.split_once('-').unwrap_or((part, part));
@@ -91,18 +102,18 @@ pub(crate) fn parse_days(text: &str) -> Result<[bool; 7]> {
 fn parse_day(text: &str) -> Result<usize> {
     match DAYS.iter().position(|day| *day == text) {
         Some(day) => Ok(day),
-        None => bail!("'{text}' is not a day; days are {}", DAYS.join(", ")),
+        None => Err(format!("'{text}' is not a day; days are {}", DAYS.join(", "))),
     }
 }
 
 /// `18:00-09:00`, as minutes of the day.
 fn parse_span(text: &str) -> Result<(u32, u32)> {
     let Some((from, to)) = text.split_once('-') else {
-        bail!("'{text}' is not a span of time; write it as 18:00-09:00");
+        return Err(format!("'{text}' is not a span of time; write it as 18:00-09:00"));
     };
     let (from, to) = (parse_time(from)?, parse_time(to)?);
     if from == to || from == DAY_MINUTES {
-        bail!("'{text}' covers no time; a whole day is its name alone, such as `sat`");
+        return Err(format!("'{text}' covers no time; a whole day is its name alone, such as `sat`"));
     }
     Ok((from, to))
 }
@@ -118,7 +129,7 @@ fn parse_time(text: &str) -> Result<u32> {
     });
     match parsed {
         Some((hours, minutes)) if minutes < 60 && hours * 60 + minutes <= DAY_MINUTES => Ok(hours * 60 + minutes),
-        _ => bail!("'{text}' is not a time of day; write it as 09:00"),
+        _ => Err(format!("'{text}' is not a time of day; write it as 09:00")),
     }
 }
 
@@ -129,7 +140,7 @@ pub struct QuietProblem {
     pub reason: String,
 }
 
-/// The quiet hours a config asks for.
+/// The quiet hours somebody asked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QuietHours {
     spans: Vec<Span>,
@@ -143,10 +154,7 @@ impl QuietHours {
         for (index, entry) in entries.iter().enumerate() {
             match Span::parse(entry) {
                 Ok(span) => spans.push(span),
-                Err(error) => problems.push(QuietProblem {
-                    index,
-                    reason: error.to_string(),
-                }),
+                Err(error) => problems.push(QuietProblem { index, reason: error }),
             }
         }
         (Self { spans }, problems)

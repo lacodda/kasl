@@ -19,9 +19,9 @@
 
 use crate::db::calendar::CalendarDays;
 use crate::libs::config::Config;
-use crate::libs::quiet_hours;
 use anyhow::{Context, Result, bail};
 use chrono::{Datelike, Days, Duration, NaiveDate};
+use lacodda_toast::quiet;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -261,7 +261,11 @@ pub struct Free {
 /// for somebody with no days of their own.
 pub fn weekdays(text: &str) -> Result<[bool; 7]> {
     let text = text.trim().to_lowercase();
-    if text.is_empty() { Ok([false; 7]) } else { quiet_hours::parse_days(&text) }
+    if text.is_empty() {
+        Ok([false; 7])
+    } else {
+        quiet::parse_days(&text).map_err(anyhow::Error::msg)
+    }
 }
 
 /// The dates from `from` to `to`, both included.

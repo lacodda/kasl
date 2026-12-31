@@ -116,7 +116,7 @@ unicode-width = "0.2.3"
 clap_complete = "4.6.12"
 keyring = { version = "4.2.0", features = ["apple-native-keyring-store", "windows-native-keyring-store", "zbus-secret-service-keyring-store"] }
 # Desktop toasts under kasl's own name, on every platform; in this workspace.
-lacodda-toast = { path = "crates/lacodda-toast", version = "0.1.0" }
+lacodda-toast = { path = "crates/lacodda-toast", version = "0.2.0", features = ["quiet-hours"] }
 # Plugins run as a process group (a job object on Windows), so stopping one at
 # its time limit stops whatever it started too - the same crate kilna uses.
 process-wrap = { version = "11.0.0", default-features = false, features = ["std", "job-object", "creation-flags", "process-group"] }

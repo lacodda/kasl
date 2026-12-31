@@ -15,9 +15,9 @@
 
 use crate::libs::config::Config;
 use crate::libs::data_storage::DataStorage;
-use crate::libs::quiet_hours::QuietHours;
 use crate::libs::toast_action::{Ask, Mailbox, ToastRequest};
 use chrono::{Local, NaiveDateTime};
+use lacodda_toast::quiet::QuietHours;
 use lacodda_toast::{Button, Press, Sender, Stay, Toast};
 use std::path::PathBuf;
 use tracing::{debug, warn};

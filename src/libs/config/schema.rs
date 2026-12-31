@@ -16,7 +16,7 @@ use crate::libs::calendar;
 use crate::libs::hotkey::{self, Hotkey};
 use crate::libs::inbox_filter::{InboxPreset, parse_window};
 use crate::libs::inbox_rules::InboxRule;
-use crate::libs::quiet_hours::QuietHours;
+use lacodda_toast::quiet::QuietHours;
 use schemars::generate::SchemaSettings;
 use serde::Serialize;
 use serde_json::{Map, Value, json};

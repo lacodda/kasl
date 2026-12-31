@@ -56,7 +56,6 @@ pub mod plugin;
 pub mod productivity;
 pub mod prompt;
 pub mod pulse;
-pub mod quiet_hours;
 pub mod report;
 pub mod report_due;
 pub mod report_template;

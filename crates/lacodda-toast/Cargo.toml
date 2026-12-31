@@ -3,10 +3,10 @@ name = "lacodda-toast"
 # Its own version, not kasl's: a crate other projects of the line depend on
 # must not make them move because kasl shipped
 # (docs/adr/0022-lacodda-toast-in-this-workspace.md).
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
-description = "Desktop notifications for command-line programs: under the program's own name and icon, with buttons that work after it has exited"
+description = "Desktop notifications under the program's own name and icon: with a picture, buttons that work after it has exited, and quiet hours"
 authors = ["Kirill Lakhtachev <lahtachev@gmail.com> (https://lacodda.com)"]
 license = "MIT"
 repository = "https://github.com/lacodda/kasl.git"
@@ -16,7 +16,15 @@ readme = "README.md"
 keywords = ["notification", "toast", "desktop", "windows", "cli"]
 categories = ["command-line-interface", "os"]
 
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# When no toast appears, as a person writes it: `mon-fri 18:00-09:00`.
+quiet-hours = ["dep:chrono"]
+
 [dependencies]
+chrono = { version = "0.4.45", default-features = false, optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
@@ -24,7 +32,7 @@ thiserror = "2.0.21"
 # Toasts go through WinRT directly: only a toast of our own XML carries
 # protocol activation, which the shell carries out after the program exited.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.101", features = ["Data_Xml_Dom", "UI_Notifications"] }
+windows = { version = "0.101", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }
 windows-registry = "0.101"
 
 # D-Bus notifications on Linux, the notification centre on macOS.

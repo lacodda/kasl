@@ -1,6 +1,8 @@
 //! Linux and the other XDG desktops: D-Bus notifications with actions.
 
 use crate::{Error, Press, Sender, Shown, Stay, Toast};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The action a click on the notification itself sends.
 const BODY: &str = "default";
@@ -10,6 +12,12 @@ pub fn show(sender: &Sender, toast: &Toast, pressed: impl FnOnce(Press) + Send +
     notification.appname(&sender.name).summary(&toast.title).body(&body(toast));
     if let Some(icon) = &sender.icon {
         notification.icon(&icon.to_string_lossy());
+    }
+    if let Some(picture) = toast.seen() {
+        notification.image_path(&picture.path.to_string_lossy());
+    }
+    if toast.silent {
+        notification.hint(notify_rust::Hint::SuppressSound(true));
     }
     if toast.stay == Stay::UntilAnswered {
         notification.urgency(notify_rust::Urgency::Critical);
@@ -27,16 +35,19 @@ pub fn show(sender: &Sender, toast: &Toast, pressed: impl FnOnce(Press) + Send +
     }
     // Waiting blocks until the notification is closed, so it has a thread of
     // its own.
-    let waiter = std::thread::spawn(move || {
+    let over = Arc::new(AtomicBool::new(false));
+    let done = over.clone();
+    std::thread::spawn(move || {
         handle.wait_for_action(|action| {
             if let Some(press) = press(action) {
                 pressed(press);
             }
         });
+        done.store(true, Ordering::Release);
     });
     Ok(Shown {
         unsigned: None,
-        waiter: Some(waiter),
+        over: Some(over),
     })
 }
 

@@ -1,6 +1,6 @@
 # ADR 0022: kasl shows its own toasts, through a crate that lives here
 
-- Status: accepted
+- Status: accepted, extended by [ADR 0031](0031-the-toast-crate-serves-an-application-too.md)
 - Date: 2026-12-11
 
 ## Context

@@ -1,17 +1,19 @@
-//! Desktop notifications for command-line programs.
+//! Desktop notifications under the program's own name and icon.
 //!
 //! A program in a terminal speaks there. One in the background - a watcher, a
-//! build nobody is looking at - has only the desktop, and a notification is
-//! worth its interruption only if it says who is speaking and leads somewhere.
-//! This crate shows a toast under the program's own name and icon, with a
-//! place to open and buttons, on three systems that differ in how far a click
-//! can go:
+//! build nobody is looking at, an application whose window is hidden - has only
+//! the desktop, and a notification is worth its interruption only if it says
+//! who is speaking and leads somewhere. This crate shows a toast with a
+//! picture, a place to open and buttons, on three systems that differ in how
+//! far a click can go:
 //!
 //! - **Windows**: WinRT directly, with protocol activation. The shell carries
 //!   a click out, so the toast and its buttons work long after the program has
-//!   exited, from the notification centre too. The program registers itself as
-//!   the sender, so its toasts carry its name and can be switched off on their
-//!   own in the Windows settings. No PowerShell, no shortcut in the Start menu.
+//!   exited, from the notification centre too. A program that stays
+//!   ([`Sender::listens`]) hears its presses itself instead. The program
+//!   registers itself as the sender, so its toasts carry its name and can be
+//!   switched off on their own in the Windows settings. No PowerShell, no
+//!   shortcut in the Start menu.
 //! - **Linux**: D-Bus notifications with actions. A click comes back to the
 //!   process that showed the toast, which has to be alive to hear it; what it
 //!   does then is the `pressed` callback of [`Sender::show`].
@@ -34,6 +36,9 @@
 //! # }
 //! ```
 //!
+//! When to hold a toast back is the program's to decide; the words people write
+//! quiet hours in are read by [`quiet`], behind the `quiet-hours` feature.
+//!
 //! A test run must not pop real toasts on a developer's desktop, and a CI
 //! runner has no desktop to pop them on: [`Sender::record_to`] writes each
 //! toast to a file instead, one JSON object per line.
@@ -41,6 +46,11 @@
 use serde::Serialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(feature = "quiet-hours")]
+pub mod quiet;
 
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
@@ -81,16 +91,72 @@ pub enum Stay {
     UntilAnswered,
 }
 
+/// Where a toast puts its picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape {
+    /// Across the whole toast, above the words: a frame of a video. Windows
+    /// shows it 364 by 180, and cuts what does not fit.
+    Wide,
+    /// A square beside the words: a cover, a face.
+    Square,
+}
+
+/// A picture of what a toast is about.
+///
+/// A file on this machine; one that is not there leaves the toast without a
+/// picture. Windows takes PNG, JPEG and GIF, of up to 3 MB. Linux and macOS
+/// have one place for a picture and put either shape in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Picture {
+    pub path: PathBuf,
+    pub shape: Shape,
+    /// What is on it, for somebody who is read the toast aloud.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub alt: String,
+}
+
+impl Picture {
+    /// A picture across the toast.
+    pub fn wide(path: impl Into<PathBuf>) -> Self {
+        Self::shaped(path.into(), Shape::Wide)
+    }
+
+    /// A picture beside the words.
+    pub fn square(path: impl Into<PathBuf>) -> Self {
+        Self::shaped(path.into(), Shape::Square)
+    }
+
+    fn shaped(path: PathBuf, shape: Shape) -> Self {
+        Self {
+            path,
+            shape,
+            alt: String::new(),
+        }
+    }
+
+    /// What is on it.
+    #[must_use]
+    pub fn alt(mut self, alt: impl Into<String>) -> Self {
+        self.alt = alt.into();
+        self
+    }
+}
+
 /// A button on a toast.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Button {
     pub label: String,
     /// The address the shell opens on a press, on Windows: a URL, or a
-    /// `file:` one. A button without it is not shown there, because a button
-    /// that does nothing is worse than none. On Linux the press comes back to
-    /// the caller ([`Press::Button`]) whether it has an address or not.
+    /// `file:` one. A button without it needs a program that is there to hear
+    /// it ([`Sender::listens`]) and is not shown there otherwise, because a
+    /// button that does nothing is worse than none. On Linux every press comes
+    /// back to the caller ([`Press::Button`]), with an address or without.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open: Option<String>,
+    /// Whether it only takes the toast away; see [`Button::closing`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub closes: bool,
 }
 
 impl Button {
@@ -98,6 +164,18 @@ impl Button {
         Self {
             label: label.into(),
             open: None,
+            closes: false,
+        }
+    }
+
+    /// A button that takes the toast away and does nothing else: "Not now".
+    ///
+    /// Windows does it by itself, whether the program is there or not. On
+    /// Linux the press comes back like any other.
+    pub fn closing(label: impl Into<String>) -> Self {
+        Self {
+            closes: true,
+            ..Self::new(label)
         }
     }
 
@@ -123,7 +201,12 @@ pub struct Toast {
     pub open: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub buttons: Vec<Button>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
     pub stay: Stay,
+    /// Whether it appears without a sound. macOS is silent either way.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub silent: bool,
 }
 
 impl Toast {
@@ -156,11 +239,30 @@ impl Toast {
         self
     }
 
+    /// A picture of what it is about.
+    #[must_use]
+    pub fn picture(mut self, picture: Picture) -> Self {
+        self.picture = Some(picture);
+        self
+    }
+
     /// How long it stays on screen.
     #[must_use]
     pub fn stay(mut self, stay: Stay) -> Self {
         self.stay = stay;
         self
+    }
+
+    /// Makes no sound.
+    #[must_use]
+    pub fn silent(mut self) -> Self {
+        self.silent = true;
+        self
+    }
+
+    /// The picture, if its file is there.
+    fn seen(&self) -> Option<&Picture> {
+        self.picture.as_ref().filter(|picture| picture.path.is_file())
     }
 }
 
@@ -181,17 +283,22 @@ pub struct Shown {
     /// Only Windows keeps a register of senders. A toast that could not be
     /// signed is still shown, under its bare id.
     pub unsigned: Option<String>,
-    waiter: Option<std::thread::JoinHandle<()>>,
+    /// Set once nothing more can be pressed on the toast, where presses come
+    /// back to the program.
+    over: Option<Arc<AtomicBool>>,
 }
 
 impl Shown {
     /// Whether this process is still waiting for a press on the toast.
     ///
-    /// True on Linux until the toast is pressed or closed: a process that
-    /// exits before that leaves a toast whose buttons do nothing. Elsewhere
-    /// there is nothing to wait for, and it is false from the start.
+    /// True until the toast is pressed or taken away - on Linux, and on
+    /// Windows for a sender that [listens](Sender::listens): a process that
+    /// exits before that leaves a toast whose buttons do nothing. A toast in
+    /// the notification centre can still be pressed, so on Windows that may be
+    /// long. Elsewhere there is nothing to wait for, and it is false from the
+    /// start.
     pub fn waiting(&self) -> bool {
-        self.waiter.as_ref().is_some_and(|waiter| !waiter.is_finished())
+        self.over.as_ref().is_some_and(|over| !over.load(Ordering::Acquire))
     }
 }
 
@@ -202,6 +309,7 @@ pub struct Sender {
     name: String,
     icon: Option<PathBuf>,
     record: Option<PathBuf>,
+    listens: bool,
 }
 
 impl Sender {
@@ -217,6 +325,7 @@ impl Sender {
             name: name.into(),
             icon: None,
             record: None,
+            listens: false,
         }
     }
 
@@ -226,6 +335,20 @@ impl Sender {
     #[must_use]
     pub fn icon(mut self, path: impl Into<PathBuf>) -> Self {
         self.icon = Some(path.into());
+        self
+    }
+
+    /// Says that the program is still there when its toast is pressed: an
+    /// application with a window, not a command that shows a toast and ends.
+    ///
+    /// On Windows a press on something without an address then comes back to
+    /// `pressed`, as it does on Linux, and buttons without an address are
+    /// shown. What has an address is still the shell's to open. Once the
+    /// program has ended, a press on what is left of its toasts does nothing.
+    /// It changes nothing on the other systems.
+    #[must_use]
+    pub fn listens(mut self) -> Self {
+        self.listens = true;
         self
     }
 
@@ -240,9 +363,9 @@ impl Sender {
     /// Shows a toast, and returns as soon as the system has it.
     ///
     /// `pressed` hears what was pressed where the press comes back to the
-    /// program: on Linux, on a thread of its own, at most once. On Windows the
-    /// shell opens the address itself and `pressed` is never called; on macOS
-    /// nothing can be pressed.
+    /// program - on Linux, and on Windows for a sender that
+    /// [listens](Self::listens) - on a thread of its own, at most once. What
+    /// the shell opens itself is not told, and on macOS nothing can be pressed.
     pub fn show(&self, toast: &Toast, pressed: impl FnOnce(Press) + Send + 'static) -> Result<Shown, Error> {
         match &self.record {
             Some(path) => record(path, toast).map(|()| Shown::default()),
@@ -293,8 +416,10 @@ mod tests {
             .note("myapp logs")
             .open("https://example.com")
             .button(Button::new("Log").open("file:///x.log"))
-            .button(Button::new("Later"))
-            .stay(Stay::UntilAnswered);
+            .button(Button::closing("Later"))
+            .picture(Picture::wide("frame.png").alt("A frame"))
+            .stay(Stay::UntilAnswered)
+            .silent();
         let shown = sender.show(&toast, |_| {}).unwrap();
 
         assert!(!shown.waiting());
@@ -303,7 +428,7 @@ mod tests {
             concat!(
                 r#"{"title":"One","body":"two\nlines","stay":"short"}"#,
                 "\n",
-                r#"{"title":"Two","body":"","note":"myapp logs","open":"https://example.com","buttons":[{"label":"Log","open":"file:///x.log"},{"label":"Later"}],"stay":"until_answered"}"#,
+                r#"{"title":"Two","body":"","note":"myapp logs","open":"https://example.com","buttons":[{"label":"Log","open":"file:///x.log"},{"label":"Later","closes":true}],"picture":{"path":"frame.png","shape":"wide","alt":"A frame"},"stay":"until_answered","silent":true}"#,
                 "\n",
             )
         );

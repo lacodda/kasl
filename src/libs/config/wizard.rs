@@ -8,11 +8,11 @@ use super::{Config, ConfigModule, InboxConfig, JiraCustomField, MonitorConfig, N
 use crate::api::jira::JiraConfig;
 use crate::api::si::SiConfig;
 use crate::libs::messages::Message;
-use crate::libs::quiet_hours::QuietHours;
 use crate::libs::task::normalize_task_name;
 use crate::{msg_info, msg_print, msg_success, msg_warning};
 use anyhow::Result;
 use dialoguer::{Confirm, Input, MultiSelect, theme::ColorfulTheme};
+use lacodda_toast::quiet::QuietHours;
 
 impl Config {
     /// Runs the setup wizard: pick modules, prompt each one's settings,
