@@ -71,7 +71,7 @@ Paused at 15:00: meeting (work)
 `kasl resume` ends it, and so does getting back to work.
 ```
 
-Send the day when it is done:
+`kasl end` closes the day: it sums it up, asks which of the open tasks are done, and offers to send the report. Sending is a command of its own as well:
 
 ```console
 $ kasl report --send
@@ -79,7 +79,7 @@ Your report dated August 8, 2026 has been successfully submitted
 Wait for a message to your email address
 ```
 
-The next morning `kasl standup --last` has the day written as markdown, and `kasl sum` shows the month accumulating - both transcripts are in [A day with kasl](https://kasl.lacodda.com/guides/a-day-with-kasl/).
+The next morning `kasl morning` says where you left off, `kasl standup --last` has the day written as markdown, and `kasl sum` shows the month accumulating - the transcripts are in [A day with kasl](https://kasl.lacodda.com/guides/a-day-with-kasl/).
 
 ## What you get
 

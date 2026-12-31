@@ -210,7 +210,7 @@ fn tools() -> Vec<Value> {
         tool(
             "day",
             "One day",
-            "One day as `kasl report --json` prints it: when the workday began and ended (null for a day nothing was recorded on), the work intervals between pauses with short ones left out, their sum as work_seconds, productivity and whether it is below the configured minimum, the day's tasks, the inbox counts, and imported_from - the tracker the day was brought in from by `kasl import`, or null.",
+            "One day as `kasl report --json` prints it: when the workday began and ended (null for a day nothing was recorded on), the work intervals between pauses with short ones left out, their sum as work_seconds, productivity and whether it is below the configured minimum, the time away that has a reason and whether it was work (`away`), the day's tasks, what the person wrote of the day (`note`), the inbox counts, and imported_from - the tracker the day was brought in from by `kasl import`, or null.",
             json!({ "date": date_arg("The day, YYYY-MM-DD; today when omitted") }),
             &[],
             Reach::Local,
@@ -226,7 +226,7 @@ fn tools() -> Vec<Value> {
         tool(
             "pauses",
             "A day's pauses",
-            "The pauses of one day as `kasl pauses list --json` prints them: each with its start, end, length and whether it was recorded by hand, and their total. Pauses shorter than min_minutes are left out unless kept by hand.",
+            "The pauses of one day as `kasl pauses list --json` prints them: each with its start, end, length, the reason given for it, whether it was recorded by hand and whether it was work all the same - a meeting - and the total taken off the day. Pauses shorter than min_minutes are left out unless kept by hand.",
             json!({
                 "date": date_arg("The day, YYYY-MM-DD; today when omitted"),
                 "min_minutes": { "type": "integer", "minimum": 0, "description": "The shortest pause to list, in minutes; the configured minimum when omitted" },
@@ -237,7 +237,7 @@ fn tools() -> Vec<Value> {
         tool(
             "week",
             "One week",
-            "A week, Monday to Sunday, as `kasl week --json` prints it: each recorded day's work time - the same work_seconds `day` gives it - its productivity, its longest stretch without a break and its tasks, company rest days counted as full days; the total, the average per day and the average productivity; the time worked without rest days, the week's tasks and how many are done, and every stretch of more than three hours without a break. Asks the company calendar for rest days when the reporting API is configured.",
+            "A week, Monday to Sunday, as `kasl week --json` prints it: each recorded day's work time - the same work_seconds `day` gives it - its productivity, its longest stretch without a break, its tasks and its kind - a vacation, an illness, a holiday - company rest days counted as full days; what the week asks for and how far the days that are over are from it (`norm_seconds`, `balance_seconds`); the total, the average per day and the average productivity; the time worked without rest days, the week's tasks and how many are done, and every stretch of more than three hours without a break. Asks the company calendar for rest days when the reporting API is configured.",
             json!({ "date": date_arg("Any day of the week, YYYY-MM-DD; this week when omitted") }),
             &[],
             Reach::Network,
@@ -245,7 +245,7 @@ fn tools() -> Vec<Value> {
         tool(
             "month",
             "One month",
-            "A month as `kasl sum --json` prints it: each recorded day's work time and productivity, company rest days counted as full days, the total, the average per day and the average productivity. Asks the company calendar for rest days when the reporting API is configured.",
+            "A month as `kasl sum --json` prints it: each day's work time, productivity and kind - a vacation, an illness, a holiday - company rest days counted as full days, the total, the norm the month asks for and the balance, the average per day and the average productivity. Asks the company calendar for rest days when the reporting API is configured.",
             json!({ "month": { "type": "string", "description": "The month, YYYY-MM; this month when omitted" } }),
             &[],
             Reach::Network,
@@ -301,7 +301,7 @@ fn tools() -> Vec<Value> {
         tool(
             "server_status",
             "Team server connection",
-            "Whether this machine's connection to the team's kasl-server works, as `kasl server status --json` prints it: the address, whether the agent token is in the OS keyring, whether the server answers, its version, whose token it is, the first check that failed, and how the pulse is going. Asks the server; all null but `connected` when no server is connected.",
+            "Whether this machine's connection to the team's kasl-server works, as `kasl server status --json` prints it: the address, whether the agent token is in the OS keyring, whether the server answers, its version, whose token it is, how much it keeps of a day (`privacy_level`), the first check that failed, and how the pulse is going. Asks the server; all null but `connected` when no server is connected.",
             json!({}),
             &[],
             Reach::Network,

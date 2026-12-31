@@ -292,17 +292,18 @@ kasl export report --format excel --hourly
 
 ## What this costs you per day
 
-Two commands worth of attention: `kasl task find` in the morning and
-`kasl report --send` at the end, plus a `kasl pause` whenever you step away from
-the keyboard for something that counts. Everything else the daemon did while you
+Two commands worth of attention: `kasl morning` at the start and `kasl end` at
+the end, plus a `kasl pause` whenever you step away from the keyboard for
+something that counts. Everything else the daemon did while you
 were working.
 
 ## Related pages
 
+- [`morning`](/reference/morning/) and [`end`](/reference/end/) - the two ends of the day
 - [`watch`](/reference/watch/) - the daemon and its settings
 - [`report`](/reference/report/) - the daily report and submission
 - [`pause`](/reference/pause/) - leaving the desk, with a reason
-- [`day`](/reference/day/) and [`calendar`](/reference/calendar/) - days off, holidays and the norm
+- [`day`](/reference/day/) and [`calendar`](/reference/calendar/) - a day put right, days off, holidays and the norm
 - [`pauses`](/reference/pauses/) - recording absences the monitor missed
 - [`standup`](/reference/standup/) - the day or the week as markdown
 - [`week`](/reference/week/) - the week, day by day and in one sentence
