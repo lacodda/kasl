@@ -38,15 +38,17 @@ const SELECT_TASKS: &str = "SELECT * FROM tasks";
 const WHERE_DATE: &str = "WHERE date(timestamp) = date(?1)";
 const WHERE_ID_IN: &str = "WHERE id IN";
 
-// Incomplete = the latest completion state per task_id over the last 15 days,
-// still under 100%, and not already re-listed today.
-const WHERE_INCOMPLETE: &str = "WHERE
-  completeness < 100 AND
-  task_id NOT IN (SELECT task_id FROM tasks WHERE DATE(timestamp) = DATE('now')) AND
-  (task_id, completeness) IN (SELECT task_id, MAX(completeness) FROM tasks
-  WHERE DATE(timestamp) BETWEEN datetime(CURRENT_TIMESTAMP, 'localtime', '-15 day') AND datetime(CURRENT_TIMESTAMP, 'localtime', '-1 day')
-  GROUP BY task_id)
-  GROUP BY task_id";
+// Incomplete = where a task got to in the last 15 days is under 100%, and it
+// was not already written down again today.
+const WHERE_INCOMPLETE: &str = "WHERE completeness < 100
+  AND date(timestamp) BETWEEN date('now', 'localtime', '-15 day') AND date('now', 'localtime', '-1 day')
+  AND NOT EXISTS (SELECT 1 FROM tasks later WHERE later.task_id = tasks.task_id AND (later.timestamp, later.id) > (tasks.timestamp, tasks.id))
+  ORDER BY timestamp, id";
+
+// Left open = written that day, under 100%, and not carried on since.
+const WHERE_LEFT_OPEN: &str = "WHERE date(timestamp) = date(?1) AND completeness < 100
+  AND NOT EXISTS (SELECT 1 FROM tasks later WHERE later.task_id = tasks.task_id AND (later.timestamp, later.id) > (tasks.timestamp, tasks.id))
+  ORDER BY timestamp, id";
 
 const WHERE_ISSUE_KEY: &str = "WHERE issue_key = ?1";
 // A tag is on the task - the chain of its daily rows - so every row of a
@@ -161,6 +163,7 @@ impl Tasks {
             TaskFilter::All => (self.conn.prepare(SELECT_TASKS)?, vec![]),
             TaskFilter::Date(date) => (self.conn.prepare(&format!("{} {}", SELECT_TASKS, WHERE_DATE))?, vec![Box::new(date)]),
             TaskFilter::Incomplete => (self.conn.prepare(&format!("{} {}", SELECT_TASKS, WHERE_INCOMPLETE))?, vec![]),
+            TaskFilter::LeftOpen(date) => (self.conn.prepare(&format!("{} {}", SELECT_TASKS, WHERE_LEFT_OPEN))?, vec![Box::new(date)]),
             TaskFilter::ByIds(ids) => {
                 let ids_params: Vec<Box<dyn ToSql>> = ids.clone().into_iter().map(|id| Box::new(id) as Box<dyn ToSql>).collect();
                 (self.conn.prepare(&Self::query_by_ids(&ids))?, ids_params)

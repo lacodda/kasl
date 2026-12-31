@@ -265,16 +265,21 @@ pub enum TaskFilter {
     /// ```
     Date(NaiveDate),
 
-    /// Tasks below 100% done; `completeness: None` counts as incomplete.
+    /// Tasks of the last two weeks that got under 100% done, and were not
+    /// written down again today.
     ///
     /// ```rust
     /// use kasl::libs::task::TaskFilter;
     ///
     /// let incomplete_filter = TaskFilter::Incomplete;
-    /// // Returns tasks with completeness: None, Some(0), Some(50), etc.
-    /// // Excludes tasks with completeness: Some(100)
+    /// // Returns tasks at 0, 50 or 99; a task at 100 today or on any day
+    /// // since is done.
     /// ```
     Incomplete,
+
+    /// Tasks written on the given local date that got under 100% done and
+    /// have no later day of their own.
+    LeftOpen(NaiveDate),
 
     /// Tasks with the given database ids.
     ///
@@ -469,6 +474,15 @@ pub fn is_ignored_name(name: &str, ignore_names: &[String]) -> bool {
         let p = normalize_task_name(pat);
         !p.is_empty() && (n == p || n.starts_with(&p))
     })
+}
+
+/// `5 tasks (3 done)`, or `no tasks recorded`: how a day and a week count theirs.
+pub fn tasks_said(tasks: usize, done: usize) -> String {
+    match tasks {
+        0 => "no tasks recorded".to_string(),
+        1 => format!("1 task ({done} done)"),
+        tasks => format!("{tasks} tasks ({done} done)"),
+    }
 }
 
 /// Where each task got to: the last of its rows among `tasks`, in the order

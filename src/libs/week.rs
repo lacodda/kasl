@@ -11,7 +11,7 @@ use crate::libs::json;
 use crate::libs::report::WorkInterval;
 use crate::libs::stretch;
 use crate::libs::summary::{DailySummary, Norm, Summary, week_bounds};
-use crate::libs::task::{Task, TaskFilter, latest_in_chains};
+use crate::libs::task::{Task, TaskFilter, latest_in_chains, tasks_said};
 use anyhow::Result;
 use chrono::{Datelike, Duration, NaiveDate};
 
@@ -121,11 +121,7 @@ impl Week {
     /// The last part is left out of a week that had none.
     pub fn sentence(&self) -> String {
         let mut said = vec![format!("{} worked", format_span(&self.worked))];
-        said.push(match self.tasks {
-            0 => "no tasks recorded".to_string(),
-            1 => format!("1 task ({} done)", self.tasks_done),
-            tasks => format!("{tasks} tasks ({} done)", self.tasks_done),
-        });
+        said.push(tasks_said(self.tasks, self.tasks_done));
         match self.long_stretches.len() {
             0 => {}
             1 => said.push(format!("1 stretch over {}h without a break", stretch::LONG_HOURS)),
