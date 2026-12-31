@@ -10,6 +10,7 @@ A background daemon (`kasl watch`) watches keyboard and mouse input and turns it
 
 - **Workday start**: begins once continuous activity reaches `activity_threshold`.
 - **Pause detection**: an inactivity gap of `pause_threshold` or more, the machine asleep included, opens a pause at the last input; it closes and is kept if it lasted at least `min_pause_duration`.
+- **Locking the screen**: a pause at once, until you unlock it.
 - **Background operation**: runs as a daemon; `kasl watch --foreground` runs it in the current terminal with live output instead.
 
 ```json title="config.json"

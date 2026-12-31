@@ -54,6 +54,7 @@ pub mod pulse;
 pub mod quiet_hours;
 pub mod report;
 pub mod report_template;
+pub mod screen_lock;
 pub mod secret;
 pub mod standup;
 pub mod status;

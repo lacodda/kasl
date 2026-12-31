@@ -135,6 +135,12 @@ winres = "0.1.12" # Windows resource embedding
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32.0", features = ["process", "poll", "time"] }
 
+# Platform-specific dependencies for Linux
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# Asks logind whether the screen is locked; the version the keyring's store is
+# built on, so nothing new is compiled for it.
+zbus = { version = "5.19.2", default-features = false, features = ["async-io", "blocking-api"] }
+
 # Platform-specific dependencies for Windows
 [target.'cfg(windows)'.dependencies]
 winapi = { version = "0.3", features = [

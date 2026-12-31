@@ -282,6 +282,8 @@ pub struct Pause {
     pub work: bool,
     /// The product that recorded it (`pauses add --from`).
     pub from: Option<String>,
+    /// The watcher found the screen locked during it.
+    pub locked: bool,
 }
 
 impl From<&crate::libs::pause::Pause> for Pause {
@@ -295,7 +297,8 @@ impl From<&crate::libs::pause::Pause> for Pause {
             kept: pause.protected,
             reason: pause.reason.clone(),
             work: pause.work,
-            from: pause.source.clone(),
+            from: pause.source.clone().filter(|_| !pause.locked()),
+            locked: pause.locked(),
         }
     }
 }

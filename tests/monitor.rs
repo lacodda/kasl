@@ -392,3 +392,125 @@ fn a_watcher_started_during_the_pause_takes_work_for_a_return() {
     desk.work(HOUR, HOUR + DAY_AFTER);
     assert_eq!(desk.pauses(), [whole(0, HOUR)]);
 }
+
+impl Desk {
+    /// Locks or unlocks the screen, and looks.
+    fn lock(&mut self, locked: bool, seconds: u64) {
+        self.monitor.locked.store(locked, std::sync::atomic::Ordering::Relaxed);
+        self.look(seconds);
+    }
+
+    /// Whether each stored pause is marked as one with the screen locked.
+    fn locked(&self) -> Vec<bool> {
+        let pauses = Pauses::new().unwrap();
+        let conn = pauses.conn.lock();
+        let mut stmt = conn.prepare("SELECT source IS 'screen-lock' FROM pauses ORDER BY id").unwrap();
+        stmt.query_map([], |row| row.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+}
+
+#[test]
+#[serial]
+fn a_locked_screen_is_a_pause_at_once_and_until_it_is_unlocked() {
+    let mut desk = Desk::at_work();
+    desk.work(0, 300);
+    desk.input(304);
+    desk.lock(true, 305);
+    assert_eq!(desk.pauses(), [(after(304).to_string(), None)], "without waiting for the quiet");
+    assert!(desk.monitor.pause_flag().load(std::sync::atomic::Ordering::Relaxed));
+
+    // A sleeve on the mouse, then a password: neither is work.
+    desk.work(400, 460);
+    desk.input(300 + HOUR);
+    desk.look(300 + HOUR);
+    assert_eq!(desk.pauses(), [(after(304).to_string(), None)]);
+    desk.lock(false, 302 + HOUR);
+    assert_eq!(desk.pauses(), [whole(304, 302 + HOUR)]);
+    assert_eq!(desk.locked(), [true]);
+    assert!(!desk.monitor.pause_flag().load(std::sync::atomic::Ordering::Relaxed));
+
+    desk.work(310 + HOUR, 400 + HOUR);
+    assert_eq!(desk.pauses().len(), 1);
+}
+
+#[test]
+#[serial]
+fn a_screen_that_locks_itself_goes_on_with_the_pause_the_quiet_began() {
+    let mut desk = Desk::at_work();
+    desk.work(0, 300);
+    desk.look(300 + PAUSE_AFTER);
+    desk.lock(true, 900);
+    desk.lock(false, 2000);
+    assert_eq!(desk.pauses(), [whole(300, 2000)]);
+    assert_eq!(desk.locked(), [true]);
+}
+
+#[test]
+#[serial]
+fn a_moment_of_a_locked_screen_leaves_nothing() {
+    let mut desk = Desk::at_work();
+    desk.work(0, 300);
+    desk.lock(true, 301);
+    assert_eq!(desk.pauses().len(), 1);
+    desk.lock(false, 300 + PAUSE_AFTER - 1);
+    assert_eq!(desk.pauses(), []);
+    desk.work(300 + PAUSE_AFTER, 500);
+    assert_eq!(desk.pauses(), []);
+}
+
+#[test]
+#[serial]
+fn a_machine_that_wakes_up_locked_slept_from_the_last_input_before() {
+    let mut desk = Desk::at_work();
+    desk.work(0, 300);
+    // The key that woke it was heard before the lock was seen.
+    desk.input(300 + HOUR);
+    desk.lock(true, 301 + HOUR);
+    desk.lock(false, 330 + HOUR);
+    assert_eq!(desk.pauses(), [whole(300, 330 + HOUR)]);
+}
+
+#[test]
+#[serial]
+fn a_locked_screen_before_the_workday_is_nothing() {
+    let mut desk = Desk::new();
+    desk.lock(true, 10);
+    desk.look(HOUR);
+    desk.lock(false, 2 * HOUR);
+    assert_eq!(desk.pauses(), []);
+    assert!(
+        Workdays::new().unwrap().fetch(noon().date()).unwrap().is_none(),
+        "unlocking is not the workday's start"
+    );
+    desk.work(2 * HOUR + 1, 2 * HOUR + 1 + DAY_AFTER + 10);
+    assert!(Workdays::new().unwrap().fetch(noon().date()).unwrap().is_some(), "work is");
+}
+
+#[test]
+#[serial]
+fn whoever_took_a_pause_and_locked_the_screen_has_left() {
+    let mut desk = Desk::at_work();
+    desk.work(0, 300);
+    pause_by_hand(300, true, false);
+    desk.lock(true, 302);
+    desk.look(302 + HOUR);
+    desk.lock(false, 310 + HOUR);
+    // Unlocked, looked at the clock, and still away: only work ends it.
+    assert_eq!(desk.pauses(), [(after(300).to_string(), None)]);
+    desk.work(320 + HOUR, 320 + HOUR + DAY_AFTER);
+    assert_eq!(desk.pauses(), [whole(300, 320 + HOUR)]);
+}
+
+#[test]
+#[serial]
+fn a_pause_resumed_from_elsewhere_leaves_the_locked_one() {
+    let mut desk = Desk::at_work();
+    desk.work(0, 300);
+    let taken = pause_by_hand(300, false, false);
+    desk.lock(true, 302);
+    Pauses::new().unwrap().end_by_hand(&taken, after(1000)).unwrap();
+    desk.look(1001);
+    desk.lock(false, 2000);
+    assert_eq!(desk.pauses(), [whole(300, 1000), whole(1001, 2000)]);
+    assert_eq!(desk.locked(), [false, true]);
+}

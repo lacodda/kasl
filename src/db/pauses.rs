@@ -21,7 +21,7 @@ use crate::db::db::Db;
 use crate::db::trash::{self, Kind};
 use crate::db::workdays::Workday;
 use crate::libs::config::Config;
-use crate::libs::pause::Pause;
+use crate::libs::pause::{Pause, SCREEN_LOCK};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeDelta};
 use parking_lot::Mutex;
@@ -80,6 +80,13 @@ const CLOSE_PAUSE_AT: &str = "UPDATE pauses SET end = ?1, duration = ?2 WHERE id
 /// Marks the newest pause a watcher has open as seen now.
 const UPDATE_PAUSE_SEEN: &str = "UPDATE pauses SET seen = datetime(CURRENT_TIMESTAMP, 'localtime')
     WHERE id = (SELECT id FROM pauses WHERE end IS NULL AND protected = 0 ORDER BY id DESC LIMIT 1)";
+
+/// Notes on the newest pause a watcher has open that the screen is locked.
+const UPDATE_PAUSE_LOCKED: &str =
+    "UPDATE pauses SET source = ?1 WHERE id = (SELECT id FROM pauses WHERE end IS NULL AND protected = 0 ORDER BY id DESC LIMIT 1)";
+
+/// Drops the newest pause a watcher has open.
+const DELETE_OPEN_PAUSE: &str = "DELETE FROM pauses WHERE id = (SELECT id FROM pauses WHERE end IS NULL AND protected = 0 ORDER BY id DESC LIMIT 1)";
 
 /// Insert a complete manual pause with explicit start, end and duration.
 ///
@@ -182,6 +189,7 @@ impl Pauses {
                     };
                     last.end = new_end;
                     last.reason = last.reason.take().or(pause.reason);
+                    last.source = last.source.take().or(pause.source);
                     if let Some(end) = last.end {
                         last.duration = Some(TimeDelta::seconds((end - last.start).num_seconds()));
                     }
@@ -609,6 +617,22 @@ impl Pauses {
     pub fn mark_seen(&self) -> Result<()> {
         let conn_guard = self.conn.lock();
         conn_guard.execute(UPDATE_PAUSE_SEEN, []).context("cannot mark the open pause as seen")?;
+        Ok(())
+    }
+
+    /// Notes on the watcher's open pause that the screen is locked.
+    pub fn mark_locked(&self) -> Result<()> {
+        let conn_guard = self.conn.lock();
+        conn_guard
+            .execute(UPDATE_PAUSE_LOCKED, [SCREEN_LOCK])
+            .context("cannot note the locked screen")?;
+        Ok(())
+    }
+
+    /// Takes the watcher's open pause back: it was over before it was one.
+    pub fn forget_open(&self) -> Result<()> {
+        let conn_guard = self.conn.lock();
+        conn_guard.execute(DELETE_OPEN_PAUSE, []).context("cannot drop the open pause")?;
         Ok(())
     }
 

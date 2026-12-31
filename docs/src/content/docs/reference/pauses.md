@@ -4,7 +4,7 @@ title: "pauses"
 
 The `pauses` command shows the absences recorded during a workday and lets you record the ones the activity monitor missed.
 
-Most pauses arrive on their own: the `watch` daemon notices that input has stopped and writes a pause when activity resumes. A machine asleep counts the same way: the pause runs from the last input before it to the first one after. [`kasl pause`](/reference/pause/) takes one in the moment, with its reason. An absence no watcher was there to see - the machine was off, the watcher was not running - leaves no trace, and one it did see it cannot explain. `pauses add` is how you put either on the record afterwards.
+Most pauses arrive on their own: the `watch` daemon notices that input has stopped and writes a pause when activity resumes. A machine asleep counts the same way: the pause runs from the last input before it to the first one after. A locked screen is a pause from the moment you lock it until you unlock it, and is listed as `screen locked`. [`kasl pause`](/reference/pause/) takes one in the moment, with its reason. An absence no watcher was there to see - the machine was off, the watcher was not running - leaves no trace, and one it did see it cannot explain. `pauses add` is how you put either on the record afterwards.
 
 ## Usage
 
@@ -140,7 +140,7 @@ Pauses for August 8, 2026
 +---------+-------+-------+----------+----------------+
 | 214     | 10:30 | 11:15 | 00:45    | meeting (work) |
 | 217     | 12:00 | 13:00 | 01:00    | lunch          |
-| 221     | 15:15 | 15:40 | 00:25    |                |
+| 221     | 15:15 | 15:40 | 00:25    | screen locked  |
 |         |       |       |          |                |
 | TOTAL   |       |       | 01:25    |                |
 | AS WORK |       |       | 00:45    |                |
@@ -160,9 +160,9 @@ document (conventions: [kasl in scripts and CI](/guides/scripting/#json-for-prog
   "date": "2026-08-08",
   "min_minutes": 15,
   "pauses": [
-    { "id": 214, "start": "2026-08-08T10:30:00", "end": "2026-08-08T11:15:00", "seconds": 2700, "kept": true, "reason": "meeting", "work": true, "from": null },
-    { "id": 217, "start": "2026-08-08T12:00:00", "end": "2026-08-08T13:00:00", "seconds": 3600, "kept": true, "reason": "lunch", "work": false, "from": null },
-    { "id": 221, "start": "2026-08-08T15:15:00", "end": "2026-08-08T15:40:00", "seconds": 1500, "kept": false, "reason": null, "work": false, "from": null }
+    { "id": 214, "start": "2026-08-08T10:30:00", "end": "2026-08-08T11:15:00", "seconds": 2700, "kept": true, "reason": "meeting", "work": true, "from": null, "locked": false },
+    { "id": 217, "start": "2026-08-08T12:00:00", "end": "2026-08-08T13:00:00", "seconds": 3600, "kept": true, "reason": "lunch", "work": false, "from": null, "locked": false },
+    { "id": 221, "start": "2026-08-08T15:15:00", "end": "2026-08-08T15:40:00", "seconds": 1500, "kept": false, "reason": null, "work": false, "from": null, "locked": true }
   ],
   "total_seconds": 5100
 }
@@ -171,7 +171,8 @@ document (conventions: [kasl in scripts and CI](/guides/scripting/#json-for-prog
 `min_minutes` is the threshold the list was cut at - `--min-duration`, or the
 configured `min_pause_duration`. `kept` marks a [protected pause](#protected-pauses---keep).
 `work` marks time away that counts as work, which `total_seconds` leaves out.
-`from` names the program that recorded it.
+`from` names the program that recorded it. `locked` says the screen was locked
+during it.
 A pause still running ends, for the arithmetic, at this moment.
 
 ## How pauses affect productivity

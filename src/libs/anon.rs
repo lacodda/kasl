@@ -227,7 +227,10 @@ impl Mask {
     pub fn pause(&self, pause: &Pause) -> Pause {
         Pause {
             reason: pause.reason.as_deref().map(|reason| self.reason(reason)),
-            source: pause.source.as_deref().map(|source| self.slug("program", source)),
+            source: pause
+                .source
+                .as_deref()
+                .map(|source| if pause.locked() { source.to_string() } else { self.slug("program", source) }),
             ..pause.clone()
         }
     }

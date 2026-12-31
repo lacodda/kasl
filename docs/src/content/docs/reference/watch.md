@@ -19,6 +19,18 @@ kasl watch [OPTIONS]
 
 Running `kasl watch` with no options starts the background daemon - the normal way to use it day to day.
 
+## When you are away
+
+- **Quiet** as long as `pause_threshold` - a minute, unless you
+  [changed it](/concepts/configuration/#monitor) - is a pause from the last
+  input to the next. A machine asleep is quiet too.
+- **A locked screen** is a pause from the moment you lock it to the moment you
+  unlock it; what moves the mouse meanwhile is not work. A lock shorter than
+  `pause_threshold` leaves nothing behind. On Linux this needs a desktop that
+  tells logind about the lock, as GNOME and KDE do; without one the quiet
+  speaks for itself.
+- **[`kasl pause`](/reference/pause/)** is a pause from the moment you say so.
+
 ## The day's own toasts
 
 While you work, the watcher looks at the day once a minute and says four

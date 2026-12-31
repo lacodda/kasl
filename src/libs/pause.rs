@@ -54,9 +54,13 @@ pub struct Pause {
     /// stretch is shown among the pauses and takes nothing off the day.
     pub work: bool,
 
-    /// The product that recorded it with `kasl pauses add --from`.
+    /// The product that recorded it with `kasl pauses add --from`, or
+    /// [`SCREEN_LOCK`] on a pause of the watcher's.
     pub source: Option<String>,
 }
+
+/// The `source` of a pause during which the screen was locked.
+pub const SCREEN_LOCK: &str = "screen-lock";
 
 impl Pause {
     /// Builds a monitor-detected pause (not protected).
@@ -76,16 +80,23 @@ impl Pause {
         }
     }
 
+    /// Whether the watcher found the screen locked during this pause.
+    pub fn locked(&self) -> bool {
+        self.source.as_deref() == Some(SCREEN_LOCK)
+    }
+
     /// The reason and what it does to the day, as a person reads it:
-    /// `lunch`, `meeting (work)`, `learning (work, from hilvan)`; empty when
-    /// there is nothing to say.
+    /// `lunch`, `meeting (work)`, `learning (work, from tutor)`,
+    /// `screen locked`; empty when there is nothing to say.
     pub fn because(&self) -> String {
         let mut notes = Vec::new();
         if self.work {
             notes.push("work".to_string());
         }
-        if let Some(source) = &self.source {
-            notes.push(format!("from {source}"));
+        match &self.source {
+            Some(_) if self.locked() => notes.push("screen locked".to_string()),
+            Some(source) => notes.push(format!("from {source}")),
+            None => {}
         }
         let reason = self.reason.as_deref().unwrap_or_default();
         match (reason.is_empty(), notes.is_empty()) {

@@ -1853,6 +1853,7 @@ dependencies = [
  "winapi",
  "winres",
  "wiremock",
+ "zbus 5.19.2",
 ]
 
 [[package]]
