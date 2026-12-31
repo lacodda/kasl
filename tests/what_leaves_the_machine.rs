@@ -252,7 +252,7 @@ mod tests {
     #[serial]
     #[tokio::test]
     async fn the_preview_names_exactly_the_fields_the_request_carries() {
-        use wiremock::matchers::{method, path};
+        use wiremock::matchers::method;
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let dir = TempDir::new().unwrap();
@@ -270,8 +270,9 @@ mod tests {
 
         seed_a_day_with_a_task(dir.path());
 
+        // Any of its addresses: on the last working day of a month the month
+        // goes with the day.
         Mock::given(method("POST"))
-            .and(path("/report-card/send-daily-report"))
             .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
             .mount(&server)
             .await;
@@ -351,6 +352,54 @@ posted: {posted_fields:?}"
         );
         let today = chrono::Local::now().date_naive();
         assert!(kasl::libs::report_due::is_owed(today, true).unwrap());
+    }
+
+    /// Friday the 30th is the last day October 2026 asks anyone to work: its
+    /// report takes the month's along, and a month SiServer did not take is
+    /// said, though the day has gone.
+    #[serial]
+    #[tokio::test]
+    async fn the_month_goes_with_its_last_day_and_its_failure_is_not_silent() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let dir = TempDir::new().unwrap();
+        let server = MockServer::start().await;
+        write_config(
+            dir.path(),
+            serde_json::json!({
+                "si": { "login": "employee", "auth_url": server.uri(), "api_url": server.uri() }
+            }),
+        );
+        std::fs::write(data_dir(dir.path()).join(".si_session_id"), "cached-session").unwrap();
+        seed_a_day_with_a_task(dir.path());
+        let conn = kasl::db::workdays::Workdays::new().unwrap().conn;
+        conn.execute(
+            "UPDATE workdays SET date = '2026-10-30', start = '2026-10-30 09:00:00', end = '2026-10-30 18:00:00'",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE tasks SET timestamp = '2026-10-30 12:00:00'", []).unwrap();
+        for (what, status) in [("daily", 200), ("monthly", 500)] {
+            Mock::given(method("POST"))
+                .and(path(format!("/report-card/send-{what}-report")))
+                .respond_with(ResponseTemplate::new(status))
+                .mount(&server)
+                .await;
+        }
+
+        let sent = kasl_cmd(dir.path()).args(["report", "--send", "--date", "2026-10-30"]).output().unwrap();
+
+        assert!(
+            stdout_of(&sent).contains("October 30, 2026 has been successfully submitted"),
+            "{}",
+            stdout_of(&sent)
+        );
+        let complaint = String::from_utf8_lossy(&sent.stderr);
+        assert!(complaint.contains("Failed to send monthly report"), "{complaint}");
+        assert_eq!(sent.status.code(), Some(1));
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 10, 30).unwrap();
+        assert!(!kasl::libs::report_due::is_owed(day, true).unwrap(), "the day itself has gone");
     }
 
     #[serial]
