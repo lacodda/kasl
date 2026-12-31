@@ -243,12 +243,8 @@ kasl report
    kasl report
    ```
 
-2. **Submit report** (if configured):
-   ```bash
-   kasl report --send
-   ```
-
-3. **End workday manually** (if needed):
+2. **End the workday**: it says what the day came to, asks which open tasks are
+   done, and offers to send the report where one is configured:
    ```bash
    kasl end
    ```

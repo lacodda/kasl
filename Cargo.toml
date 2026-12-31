@@ -171,9 +171,11 @@ winapi = { version = "0.3", features = [
 # Development dependencies for testing
 [dev-dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+portable-pty = "0.9.0"
 serial_test = "4.0.1"
 tempfile = "3.27.0"    # Temporary files for tests
 test-context = "0.5.8" # Test setup/teardown utilities
+vt100 = "0.18.1"
 wiremock = "0.6.5"
 
 # Line-table debug info keeps backtraces readable while cutting the .pdb weight

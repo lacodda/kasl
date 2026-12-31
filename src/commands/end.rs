@@ -1,0 +1,194 @@
+//! Ending the workday, and what is left to do about it.
+//!
+//! `kasl end` writes the end, says what the day came to, and goes through what
+//! an evening leaves behind: the tasks still open, and a report that has not
+//! been sent. On a terminal it asks about both; anywhere else it names them,
+//! so a script or a scheduled task runs through.
+//!
+//! The end is written first, before any question: whoever closes the terminal
+//! on a question has still ended the day. The questions about tasks come
+//! before the plugins are told, so what they are handed is the day as it was
+//! left.
+//!
+//! `--date` closes a day that was forgotten, by the same rule as everywhere
+//! ([`crate::libs::day_end`]): at the last activity seen on it.
+
+use crate::commands::report::{self, Channels};
+use crate::commands::task::finished_issue_key;
+use crate::db::tasks::Tasks;
+use crate::db::workdays::Workdays;
+use crate::libs::day_end::{self, Closed};
+use crate::libs::formatter::{format_span, parse_date};
+use crate::libs::messages::Message;
+use crate::libs::plugin::events;
+use crate::libs::prompt::is_interactive;
+use crate::libs::report::DayReport;
+use crate::libs::task::{Task, TaskFilter};
+use crate::libs::week::Week;
+use crate::libs::{jira_bridge, pick, report_due};
+use crate::{msg_error_anyhow, msg_info, msg_print, msg_success, msg_warning};
+use anyhow::{Result, bail};
+use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
+use clap::Args;
+use dialoguer::{Confirm, theme::ColorfulTheme};
+use std::cell::LazyCell;
+
+/// Arguments for the end command.
+#[derive(Debug, Args)]
+pub struct EndArgs {
+    /// The day to close, for one that was forgotten (YYYY-MM-DD or `yesterday`)
+    ///
+    /// Today ends now. An earlier day ends at the last activity seen on it,
+    /// and one that was closed already keeps its end.
+    #[arg(long, short, value_name = "DATE", default_value = "today")]
+    date: String,
+
+    /// Send the day's report as well, without asking about it
+    #[arg(long)]
+    send: bool,
+
+    /// Ask nothing: name what is left open, as a run outside a terminal does
+    #[arg(long)]
+    no_ask: bool,
+}
+
+/// Executes the end command.
+///
+/// A day that was never opened is a refusal, not a success: saying "ended"
+/// over an empty database taught users to trust a stamp that is not there.
+pub async fn cmd(args: EndArgs) -> Result<()> {
+    let today = Local::now().date_naive();
+    let date = parse_date(&args.date)?;
+    if date > today {
+        bail!("{date} has not begun yet, so there is nothing to end");
+    }
+    // Finding the plugins starts each of them, which takes a second or two:
+    // done beside the rest, it is not waited for before the day ends.
+    let finding = std::thread::spawn(events::installed);
+    let plugins = LazyCell::new(move || finding.join().unwrap_or_default());
+    // Except by a send. As `report --send` has it, one with nowhere to go
+    // must not close the day on its way to saying so.
+    if args.send && Channels::among(&plugins)?.is_empty() {
+        return Err(msg_error_anyhow!(Message::ReportHasNowhereToGo));
+    }
+
+    let before = Workdays::new()?.fetch(date)?.and_then(|workday| workday.end);
+    let closed = day_end::close(date)?;
+    if closed == Closed::NeverStarted {
+        return Err(msg_error_anyhow!(Message::WorkdayNeverStarted(date.to_string())));
+    }
+    say_ended(date, today, closed, before)?;
+
+    let asks = !args.no_ask && is_interactive();
+    settle_tasks(date, asks).await?;
+    if matches!(closed, Closed::Ended(_)) {
+        day_end::tell_those(&plugins, date);
+    }
+
+    let channels = Channels::among(&plugins)?;
+    if args.send {
+        return report::send_closed(date, channels).await;
+    }
+    offer_report(date, today, channels, asks).await
+}
+
+/// Says when the day ended and what it came to.
+fn say_ended(date: NaiveDate, today: NaiveDate, closed: Closed, before: Option<NaiveDateTime>) -> Result<()> {
+    let day = DayReport::read(date)?;
+    let (Some(workday), Some(sentence)) = (&day.workday, day.sentence()) else {
+        return Ok(());
+    };
+    let end = match closed {
+        Closed::Ended(end) | Closed::Kept(end) => end,
+        Closed::NeverStarted => return Ok(()),
+    };
+    let span = format!("{} - {}", workday.start.format("%H:%M"), end.format("%H:%M"));
+    let named = date.format("%A, %B %-d").to_string();
+    match closed {
+        Closed::Kept(_) => msg_info!(Message::DayWasEnded { day: named, span }),
+        _ if date == today => msg_success!(Message::WorkdayEnded(span)),
+        _ => msg_success!(Message::DayEndedWhereSeen { day: named, span }),
+    }
+    // Ending a day twice moves its end, which is worth saying once it shows.
+    if let Some(before) = before
+        && matches!(closed, Closed::Ended(_))
+        && end - before >= Duration::minutes(1)
+    {
+        msg_info!(Message::WorkdayEndMoved(before.format("%H:%M").to_string()));
+    }
+    msg_print!(format!("{sentence}."));
+
+    if date == today {
+        let week = Week::read_local(today)?;
+        let norm = week.norm.sentence().map(|norm| format!(" {norm}.")).unwrap_or_default();
+        msg_print!(format!("This week: {} worked.{norm}", format_span(&week.worked)));
+    }
+    Ok(())
+}
+
+/// Goes through the day's tasks that are not finished: asks which of them are,
+/// or names them.
+///
+/// A question that cannot be asked, or is left unanswered, changes nothing:
+/// the day has ended either way.
+async fn settle_tasks(date: NaiveDate, asks: bool) -> Result<()> {
+    let mut tasks = Tasks::new()?;
+    let open = tasks.fetch(TaskFilter::LeftOpen(date))?;
+    if open.is_empty() {
+        return Ok(());
+    }
+    if !asks {
+        msg_info!(Message::TasksLeftOpen);
+        for task in &open {
+            msg_print!(format!("  {}", pick::task_label(task)));
+        }
+        return Ok(());
+    }
+
+    let done = match pick::done_tasks(&open, &Message::PromptTasksDone.to_string()) {
+        Ok(done) => done,
+        Err(error) => {
+            msg_warning!(Message::TasksLeftAsTheyAre(error.to_string()));
+            return Ok(());
+        }
+    };
+    for before in &done {
+        let after = Task {
+            completeness: Some(100),
+            ..before.clone()
+        };
+        tasks.update(&after)?;
+        msg_success!(Message::TaskUpdatedWithName(before.name.clone()));
+        if let Some(key) = finished_issue_key(before, &after) {
+            jira_bridge::offer_after_done(&key).await;
+        }
+    }
+    Ok(())
+}
+
+/// Offers to send the report of a day that has none on record, where there is
+/// somewhere to send it.
+///
+/// Leaving it is the default: Enter on a question about sending something out
+/// should send nothing. `--send` is the answer for whoever always sends.
+async fn offer_report(date: NaiveDate, today: NaiveDate, channels: Channels, asks: bool) -> Result<()> {
+    if channels.is_empty() || !report_due::is_owed(date, channels.si())? {
+        return Ok(());
+    }
+    if let Some(reason) = report::unready(&DayReport::read(date)?) {
+        msg_warning!(reason);
+        return Ok(());
+    }
+    if !asks {
+        msg_info!(Message::ReportNotSentYet(report_due::command(date, today)));
+        return Ok(());
+    }
+    let answer = Confirm::with_theme(&ColorfulTheme::default())
+        .with_prompt(Message::PromptSendReport(channels.names()).to_string())
+        .default(false)
+        .interact_opt()?;
+    if answer == Some(true) {
+        report::send_closed(date, channels).await?;
+    }
+    Ok(())
+}

@@ -51,6 +51,9 @@ kasl server manifest < /dev/null
 kasl report --send --show < /dev/null
 ```
 
+`end` asks its questions only on a terminal; here it names what is left open
+instead. `--no-ask` does the same on a terminal, for a job that runs in one.
+
 `report` and `sum` print whatever the database has (or a "no workday record"
 message) and exit 0; `export` exits 1 if there is nothing to export, same as
 it would interactively.

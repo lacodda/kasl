@@ -345,6 +345,69 @@ fn sending_the_day_hands_it_to_report_ready_without_siserver() {
     );
 }
 
+/// `kasl end` closes the day once and says what is left; `--send` answers.
+#[test]
+#[serial]
+fn ending_the_day_offers_its_report_and_send_takes_the_offer() {
+    let dir = sandbox();
+    let mut config = Config::read().unwrap();
+    config.productivity = Some(ProductivityConfig {
+        min_productivity_threshold: 0.0,
+        ..Default::default()
+    });
+    config.save().unwrap();
+
+    a_working_day();
+    let refused = kasl(dir.path(), &["end", "--send"]);
+    assert!(!refused.status.success());
+    let today = Local::now().date_naive();
+    let day = || Workdays::new().unwrap().fetch(today).unwrap().unwrap();
+    assert!(day().end.is_none(), "a send with nowhere to go closes nothing:\n{}", text(&refused));
+
+    let mail = Fixture::install("mail", manifest(json!({"events": ["report_ready", "workday_end"]})), 0);
+    let said = ok(dir.path(), &["end"]);
+    assert!(said.contains("`kasl report --send` sends it"), "{said}");
+    assert_eq!(mail.calls().len(), 1, "the end is told, and the report waits for a word");
+
+    let said = ok(dir.path(), &["end", "--send"]);
+    let events: Vec<Value> = mail.calls().iter().skip(1).map(|call| call["event"].clone()).collect();
+    assert_eq!(events, vec![json!("workday_end"), json!("report_ready")], "{said}");
+
+    let said = ok(dir.path(), &["end"]);
+    assert!(!said.contains("--send"), "a report that went out is not offered again:\n{said}");
+}
+
+/// A day that cannot be sent is a failure of the command that was to send it:
+/// a nightly job reads the exit code and nothing else.
+#[test]
+#[serial]
+fn a_day_that_cannot_be_sent_fails_the_send() {
+    let dir = sandbox();
+    let mail = Fixture::install("mail", manifest(json!({"events": ["report_ready"]})), 0);
+    let mut workdays = Workdays::new().unwrap();
+    let today = Local::now().date_naive();
+    workdays.insert_start(today).unwrap();
+
+    let refused = kasl(dir.path(), &["report", "--send"]);
+    assert_eq!(refused.status.code(), Some(1), "no tasks:\n{}", text(&refused));
+
+    let mut config = Config::read().unwrap();
+    config.productivity = Some(ProductivityConfig {
+        min_productivity_threshold: 101.0,
+        ..Default::default()
+    });
+    config.save().unwrap();
+    Tasks::new().unwrap().insert(&Task::new("Write the plugin protocol", "", Some(100))).unwrap();
+    let refused = kasl(dir.path(), &["report", "--send"]);
+    assert_eq!(refused.status.code(), Some(1), "under the minimum:\n{}", text(&refused));
+    assert!(text(&refused).contains("is below minimum 101.0%"), "{}", text(&refused));
+    assert!(mail.calls().is_empty(), "and it goes nowhere");
+
+    // Ending it is another matter: that is done, and says why it stays here.
+    let said = ok(dir.path(), &["end"]);
+    assert!(said.contains("is below minimum 101.0%"), "{said}");
+}
+
 #[test]
 #[serial]
 fn a_plugin_source_fills_the_inbox_and_judges_only_its_own_rows() {

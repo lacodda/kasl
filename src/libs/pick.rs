@@ -87,17 +87,29 @@ pub fn tasks(tasks: &[Task], prompt: &str) -> Result<Vec<i32>> {
     }
     ensure_interactive("task id is required; pass ID outside a terminal")?;
 
-    let labels: Vec<String> = tasks
-        .iter()
-        .map(|t| format!("[{}] {} ({}%)", t.id.unwrap_or(0), t.name, t.completeness.unwrap_or(0)))
-        .collect();
-
+    let labels: Vec<String> = tasks.iter().map(task_label).collect();
     let chosen = MultiSelect::with_theme(&ColorfulTheme::default())
         .with_prompt(prompt)
         .items(&labels)
         .interact()?;
 
     Ok(chosen.into_iter().filter_map(|i| tasks[i].id).collect())
+}
+
+/// `[12] Fix the login (60%)`: a task in one line, as pickers and lists name it.
+pub fn task_label(task: &Task) -> String {
+    format!("[{}] {} ({}%)", task.id.unwrap_or(0), task.name, task.completeness.unwrap_or(0))
+}
+
+/// Asks which of `tasks` are done. Enter with none marked, and Esc, are both "none".
+pub fn done_tasks(tasks: &[Task], prompt: &str) -> Result<Vec<Task>> {
+    ensure_interactive("which tasks are done is asked on a terminal; `kasl task edit ID` says it for one")?;
+    let labels: Vec<String> = tasks.iter().map(task_label).collect();
+    let chosen = MultiSelect::with_theme(&ColorfulTheme::default())
+        .with_prompt(prompt)
+        .items(&labels)
+        .interact_opt()?;
+    Ok(chosen.unwrap_or_default().into_iter().map(|index| tasks[index].clone()).collect())
 }
 
 /// Picks a template by name, showing the task title it would create.

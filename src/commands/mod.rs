@@ -18,6 +18,7 @@ pub mod config;
 pub mod day;
 pub mod demo;
 pub mod doctor;
+pub mod end;
 pub mod export;
 pub mod import;
 pub mod inbox;
@@ -43,8 +44,8 @@ pub mod watch;
 pub mod week;
 
 use crate::{
-    libs::{anon, day_end, demo as demo_lib, messages::types::Message, output},
-    msg_error_anyhow, msg_info, msg_warning,
+    libs::{anon, demo as demo_lib, messages::types::Message, output},
+    msg_warning,
 };
 use anyhow::{Result, bail};
 use chrono::Local;
@@ -86,12 +87,13 @@ enum Commands {
     #[command(about = "Create task")]
     Task(task::TaskArgs),
 
-    /// Manually end the current workday
+    /// End the workday
     ///
-    /// Records the end timestamp for today's work session. Typically used
-    /// when the automatic monitoring needs to be manually finalized.
-    #[command(about = "Write end timestamp to database")]
-    End,
+    /// Writes the day's end, says what the day came to, and goes through what
+    /// is left: the tasks still open and the report not sent yet. `--date`
+    /// closes a day that was forgotten.
+    #[command(about = "End the workday: what it came to, the tasks still open, the report")]
+    End(end::EndArgs),
 
     /// Display monthly working hours summary
     ///
@@ -465,19 +467,7 @@ impl Cli {
             }
             Commands::Config(args) => config::cmd(args),
             Commands::Task(args) => task::cmd(args).await,
-            Commands::End => {
-                // Manually end the current workday. A day that was never
-                // opened is a refusal, not a success: saying "ended" over an
-                // empty database taught users to trust a stamp that is not
-                // there.
-                let today = Local::now().date_naive();
-                if day_end::close(today)? == day_end::Closed::NeverStarted {
-                    return Err(msg_error_anyhow!(Message::WorkdayNeverStarted(today.to_string())));
-                }
-                msg_info!(Message::WorkdayEnded);
-                day_end::tell(today);
-                Ok(())
-            }
+            Commands::End(args) => end::cmd(args).await,
             Commands::Sum(args) => sum::cmd(args).await,
             Commands::Week(args) => week::cmd(args).await,
             Commands::Status(args) => status::cmd(args),

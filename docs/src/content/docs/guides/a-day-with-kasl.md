@@ -157,29 +157,33 @@ standup carry it:
 kasl note Network down until noon, moved the release to Friday
 ```
 
-When the day reads true, file it:
+When the day reads true, end it. One command says what it came to, asks which of
+the open tasks are done, and offers to send the report where there is somewhere
+to send it:
 
-```bash
-kasl report --send
+```console
+$ kasl end
+✅ Workday ended: 09:10 - 17:37.
+7h 28m worked, 93% productive, 2 tasks (0 done).
+This week: 23h 35m worked. Norm 40h: 16h 25m to go, 7m ahead so far.
+? Which of these are done? Space marks, Enter goes on ›
+❯ ⬚ [91] Profile the predictor (50%)
+  ⬚ [92] ORBIT-455 Signal strength history (25%)
 ```
 
 You do not have to watch the clock for it: when the day reaches its eight
 hours and is still open, a toast says so and offers **End the day**.
 
-Forgot yesterday? A toast says that too, at the start of the next day, and
-`kasl report --last --send` files it.
+Forgot yesterday? `kasl end --date yesterday` closes it at the last activity seen
+that day, not at the moment you remember, and asks the same about it. A report
+that never went is said in a toast at the start of the next day, and `kasl
+report --last --send` files it.
 
 Keep the day where the rest of your notes live: `--append` writes the summary
 into a daily note, and running it again replaces what it wrote before.
 
 ```bash
 kasl standup --append ~/vault/Daily/{date}.md
-```
-
-Closing the day by hand is only needed when the daemon did not do it for you:
-
-```bash
-kasl end
 ```
 
 ## End of week

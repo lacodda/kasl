@@ -127,8 +127,32 @@ pub enum Message {
     TaskCompletenessRange,
 
     // === WORKDAY MESSAGES ===
-    #[display("Workday ended for today.")]
-    WorkdayEnded,
+    /// Today was ended: from when to when it ran.
+    #[display("Workday ended: {_0}.")]
+    WorkdayEnded(String),
+    /// Today had been ended before: the end it had.
+    #[display("It had ended at {_0} until now.")]
+    WorkdayEndMoved(String),
+    /// A forgotten day was closed: which one, from when to when.
+    #[display("{day} ended: {span}, the last activity seen that day.")]
+    DayEndedWhereSeen { day: String, span: String },
+    /// `end --date` on a day that has its end, and keeps it.
+    #[display("{day} was ended already: {span}.")]
+    DayWasEnded { day: String, span: String },
+    /// Heads the list of the day's tasks that are not finished.
+    #[display("Still open; `kasl task edit ID` finishes one:")]
+    TasksLeftOpen,
+    #[display("Which of these are done? Space marks, Enter goes on")]
+    PromptTasksDone,
+    /// The question about open tasks could not be asked: why.
+    #[display("The open tasks are left as they are: {_0}")]
+    TasksLeftAsTheyAre(String),
+    /// A closed day whose report is still here: the command that sends it.
+    #[display("The report has not been sent; `{_0}` sends it.")]
+    ReportNotSentYet(String),
+    /// Offered once the day has ended: where the report goes.
+    #[display("Send the report to {_0}?")]
+    PromptSendReport(String),
     /// `end` was asked to close a day that was never opened.
     #[display("No workday was started on {_0}, so there is nothing to end. `kasl watch` opens the day, and `kasl report` shows what is recorded.")]
     WorkdayNeverStarted(String), // date

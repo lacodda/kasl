@@ -18,6 +18,7 @@ use crate::libs::inbox_rules;
 use crate::libs::inbox_source;
 use crate::libs::jira_bridge::{Goal, MoveOptions, Moved};
 use crate::libs::pause::Pause;
+use crate::libs::report::DayReport;
 use crate::libs::task::{Task, TaskFilter};
 use crate::libs::toast_action::{ToastAction, ToastRequest};
 use anyhow::Result;
@@ -51,8 +52,8 @@ pub enum Applied {
     /// No such key in the inbox - it was synced away between the toast and
     /// the click.
     NotFound,
-    /// The workday was ended, at this moment.
-    DayEnded { date: NaiveDate, end: NaiveDateTime },
+    /// The workday was ended, at this moment; what it came to, in a line.
+    DayEnded { date: NaiveDate, end: NaiveDateTime, came_to: String },
     /// The workday had ended already, at this moment.
     DayOver { date: NaiveDate, end: NaiveDateTime },
     /// No workday is recorded on that date.
@@ -86,7 +87,7 @@ impl Applied {
             Applied::AlreadyDone(name) => format!("{} was already done", task_named(key, name)),
             Applied::NoTask => format!("{key} was never taken as a task"),
             Applied::NotFound => format!("{key} is no longer in the inbox"),
-            Applied::DayEnded { date, end } => format!("{} ended at {}", date.format("%A"), end.format("%H:%M")),
+            Applied::DayEnded { date, end, came_to } => format!("{} ended at {}: {came_to}", date.format("%A"), end.format("%H:%M")),
             Applied::DayOver { date, end } => format!("{} was ended already, at {}", date.format("%A"), end.format("%H:%M")),
             Applied::NoDay => format!("No workday is recorded on {key}"),
             Applied::Named(pause) => match pause.end {
@@ -162,7 +163,11 @@ pub async fn follow_up(outcome: &Applied) {
 fn end_day(date: &str) -> Result<Applied> {
     let date = NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| anyhow::anyhow!("'{date}' is not a date"))?;
     Ok(match day_end::close(date)? {
-        Closed::Ended(end) => Applied::DayEnded { date, end },
+        Closed::Ended(end) => Applied::DayEnded {
+            date,
+            end,
+            came_to: DayReport::read(date)?.sentence().unwrap_or_default(),
+        },
         Closed::Kept(end) => Applied::DayOver { date, end },
         Closed::NeverStarted => Applied::NoDay,
     })
