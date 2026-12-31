@@ -1838,7 +1838,7 @@ dependencies = [
 
 [[package]]
 name = "kasl-cli"
-version = "1.29.1"
+version = "1.30.0"
 dependencies = [
  "aes",
  "anyhow",

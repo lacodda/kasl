@@ -2,6 +2,39 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.30.0] - 2026-12-31
+
+### Bug Fixes
+- Merge a split break without a monitor block in the config
+- Show the ids that kasl pauses remove takes
+- Read what is still open by the local date
+- Fail when the day was not sent
+- Keep what is said to this machine off a proxy
+- Leave the night after an unended day out of its edit
+
+### Documentation
+- Bring two examples to the code they show
+- The day from its morning to its end
+
+### Features
+- Take a pause by hand, with a reason
+- Take a locked screen for a pause at once
+- Ask about a long absence, and take a pause by one key
+- Days off, holidays from a file, and the norm
+- One line about the day
+- Sum the day up and go through what is left
+- Where the last day was left and what came in since
+- Put a recorded day right in one list
+- A picture, presses heard by the program, quiet hours
+
+### Style
+- Satisfy two lints of clippy 1.101
+- Satisfy clippy on Windows and macOS
+
+### Testing
+- Give the day taken back a key to begin with
+- Let the month go with its last day
+
 ## [1.29.1] - 2026-12-29
 
 ### Bug Fixes
