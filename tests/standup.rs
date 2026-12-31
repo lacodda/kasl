@@ -199,3 +199,43 @@ fn nothing_recorded_writes_nothing() {
     assert!(stdout(&out).contains("Nothing was recorded for Monday, January 1, 2001"), "{}", stdout(&out));
     assert!(!note.exists(), "nothing to say, so no note");
 }
+
+#[test]
+#[serial]
+fn a_day_keeps_one_note_and_every_reader_has_it() {
+    let dir = sandbox();
+    seed(dir.path());
+    let says = |args: &[&str]| {
+        let out = run(dir.path(), args);
+        assert!(out.status.success(), "kasl {args:?}: {}", stderr(&out));
+        format!("{}{}", stdout(&out), stderr(&out))
+    };
+
+    // Words as they come, without quotes; the date said the way a person does.
+    says(&["note", "--date", "yesterday", "Network", "down", "until", "noon"]);
+    assert_eq!(stdout(&run(dir.path(), &["note", "--date", "yesterday"])), "Network down until noon\n");
+    let replaced = says(&["note", "--date", "yesterday", "Release moved\nto Friday"]);
+    assert!(replaced.contains("It said: Network down until noon"), "{replaced}");
+
+    let note = "Release moved to Friday";
+    assert!(says(&["standup", "--last"]).contains(note));
+    assert!(says(&["report", "--last"]).contains(&format!("Note: {note}")));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&run(dir.path(), &["report", "--last", "--json"]))).unwrap();
+    assert_eq!(json["note"], note);
+
+    // Among stand-ins it is one of them, and a stand-in is nothing to write.
+    for args in [
+        &["--anon", "standup", "--last"][..],
+        &["--anon", "report", "--last"],
+        &["--anon", "note", "-d", "yesterday"],
+    ] {
+        let hidden = says(args);
+        assert!(!hidden.contains("Friday") && hidden.contains("Note"), "{args:?}: {hidden}");
+    }
+    assert!(!run(dir.path(), &["--anon", "note", "a new one"]).status.success());
+
+    let gone = says(&["note", "--date", "yesterday", "--clear"]);
+    assert!(gone.contains("is gone. It said: Release moved to Friday"), "{gone}");
+    assert!(says(&["note", "--date", "yesterday"]).contains("has no note"));
+    assert!(!says(&["report", "--last"]).contains("Note:"));
+}

@@ -23,6 +23,7 @@
 //! are the same demo, and a screenshot can be taken again.
 
 use crate::db::db::Db;
+use crate::libs::calendar::Leave;
 use crate::libs::data_storage::DataStorage;
 use anyhow::{Context, Result, bail};
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
@@ -149,6 +150,7 @@ pub struct Summary {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Demo {
     pub days: Vec<Day>,
+    pub days_off: Vec<(NaiveDate, Leave)>,
     pub tags: Vec<(&'static str, &'static str)>,
     pub templates: Vec<Template>,
     pub tasks: Vec<TaskRow>,
@@ -165,6 +167,7 @@ pub struct Day {
     /// `None` for today's day, which is still running.
     pub end: Option<NaiveDateTime>,
     pub pauses: Vec<Pause>,
+    pub note: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -387,8 +390,8 @@ impl Rng {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Ordinary,
-    /// Not worked: a day of leave.
-    Off,
+    /// Not worked, and why.
+    Off(Leave),
     /// Ten hours and more.
     Long,
     /// An appointment in the middle of it, recorded by hand.
@@ -412,7 +415,8 @@ fn first_day(today: NaiveDate) -> NaiveDate {
 fn shape(date: NaiveDate, first: NaiveDate) -> Shape {
     let week = (date - first).num_days() / 7;
     match (week, date.weekday()) {
-        (2, Weekday::Thu) | (5, Weekday::Fri) => Shape::Off,
+        (2, Weekday::Thu) => Shape::Off(Leave::DayOff),
+        (5, Weekday::Fri) => Shape::Off(Leave::Sick),
         (3, Weekday::Tue) => Shape::Appointment,
         (4, Weekday::Wed) | (6, Weekday::Mon) => Shape::Long,
         (5, Weekday::Wed) => Shape::Scattered,
@@ -427,6 +431,7 @@ impl Demo {
         let first = first_day(today);
 
         let mut days = Vec::new();
+        let mut days_off = Vec::new();
         for date in first.iter_days().take_while(|date| *date <= today) {
             if !is_weekday(date) {
                 continue;
@@ -435,7 +440,10 @@ impl Demo {
                 Day::running(date, now)
             } else {
                 match shape(date, first) {
-                    Shape::Off => None,
+                    Shape::Off(leave) => {
+                        days_off.push((date, leave));
+                        None
+                    }
                     shape => Some(Day::past(date, shape)),
                 }
             };
@@ -446,6 +454,7 @@ impl Demo {
         let issues = inbox(now, &in_hand, &finished);
         Demo {
             days,
+            days_off,
             tags: TAGS.to_vec(),
             templates: TEMPLATES.to_vec(),
             tasks,
@@ -493,6 +502,12 @@ impl Demo {
                     ],
                 )?;
             }
+            if let Some(note) = day.note {
+                tx.execute("INSERT INTO day_notes (date, note) VALUES (?1, ?2)", params![day.date, note])?;
+            }
+        }
+        for (date, leave) in &self.days_off {
+            tx.execute("INSERT INTO days_off (date, kind) VALUES (?1, ?2)", params![date, leave.as_str()])?;
         }
 
         for (name, color) in &self.tags {
@@ -641,6 +656,7 @@ impl Day {
             start,
             end: Some(end),
             pauses,
+            note: (shape == Shape::Scattered).then_some("On call: four alerts and a handover"),
         }
     }
 
@@ -929,7 +945,12 @@ mod tests {
             demo.days.iter().any(|day| day.pauses.iter().any(|pause| pause.reason.is_some())),
             "a pause recorded by hand"
         );
-        assert!(demo.days.iter().any(|day| day.pauses.len() >= 12), "a scattered day");
+        assert!(
+            demo.days.iter().any(|day| day.pauses.len() >= 12 && day.note.is_some()),
+            "a scattered day, and why it was one"
+        );
+        let reasons: Vec<Leave> = demo.days_off.iter().map(|(_, leave)| *leave).collect();
+        assert_eq!(reasons, [Leave::DayOff, Leave::Sick]);
     }
 
     #[test]

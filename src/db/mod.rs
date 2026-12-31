@@ -54,6 +54,9 @@ pub mod inbox_statuses;
 /// The holidays of a calendar, and the days somebody took off.
 pub mod calendar;
 
+/// One line about a day.
+pub mod day_notes;
+
 /// The day's nudges already given.
 pub mod nudges;
 

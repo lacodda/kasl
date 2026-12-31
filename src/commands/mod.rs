@@ -24,6 +24,7 @@ pub mod inbox;
 pub mod init;
 pub mod mcp;
 pub mod migrations;
+pub mod note;
 pub mod pause;
 pub mod pauses;
 pub mod plugin;
@@ -210,6 +211,13 @@ enum Commands {
     #[command(about = "View pauses and record ones the monitor missed")]
     Pauses(pauses::PausesArgs),
 
+    /// Say in one line what kind of day it was
+    ///
+    /// Shown with the day in the report and the standup, where intervals and
+    /// tasks do not tell why the day looks the way it does.
+    #[command(about = "Say in one line what the day was like")]
+    Note(note::NoteArgs),
+
     /// Take a day off, or make it a working day again
     ///
     /// A vacation, an illness or a day off: the watcher starts no workday on
@@ -393,7 +401,7 @@ impl Cli {
         if self.anon && !self.command.only_shows_records() {
             bail!(
                 "--anon is for the commands that show records and change nothing: status, report, standup, task list, \
-                 task show ID, pauses list, inbox list, inbox show KEY, tag list, template list"
+                 task show ID, pauses list, inbox list, inbox show KEY, tag list, template list, note"
             );
         }
         anon::init(self.anon)
@@ -488,6 +496,7 @@ impl Cli {
             Commands::Pause(args) => pause::pause(args),
             Commands::Resume => pause::resume(),
             Commands::Pauses(args) => pauses::cmd(args).await,
+            Commands::Note(args) => note::cmd(args),
             Commands::Day(args) => day::cmd(args),
             Commands::Calendar(args) => calendar::cmd(args),
             Commands::Undo(args) => undo::cmd(args),
@@ -550,6 +559,7 @@ impl Commands {
             Commands::Report(args) => args.only_shows(),
             Commands::Pauses(args) => args.only_shows(),
             Commands::Standup(args) => args.only_shows(),
+            Commands::Note(args) => args.only_shows(),
             Commands::Task(args) => args.only_shows(),
             Commands::Inbox(args) => args.only_shows(),
             Commands::Tag(args) => args.only_shows(),

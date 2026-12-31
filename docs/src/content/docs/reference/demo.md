@@ -49,9 +49,10 @@ One invented person's work on one invented product:
 
 - **Workdays** - every weekday of the last eight weeks, this week included,
   ending today. Today's day is open, as a day being worked is. Among them a
-  couple of days of leave, two long days, one with an appointment recorded by
-  hand, and one interrupted often enough to fall under the productivity
-  minimum - so `sum` and `report` show what they say about each.
+  [day off](/reference/day/) and a sick day, two long days, one with an
+  appointment recorded by hand, and one interrupted often enough to fall under
+  the productivity minimum, with a [note](/reference/note/) that says why - so
+  `sum` and `report` show what they say about each.
 - **Pauses** - lunch every day, a longer break most afternoons, and the short
   absences productivity is measured by.
 - **Tasks** - two pieces of work in hand at a time, each carried over its days

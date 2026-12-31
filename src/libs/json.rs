@@ -157,6 +157,8 @@ pub struct Day {
     pub imported_from: Option<&'static str>,
     /// The time away somebody gave a reason for, by reason, longest first.
     pub away: Vec<Away>,
+    /// What `kasl note` was told of the day.
+    pub note: Option<String>,
 }
 
 /// The time one reason took on a day.

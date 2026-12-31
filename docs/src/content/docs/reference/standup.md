@@ -48,6 +48,8 @@ Worked 7h 37m, 09:12-18:04.
   runs from the start of the workday to its end - or, for a day that was never
   closed, to its last counted interval. Today's day, still open, reads
   `Worked 4h 10m so far, since 09:12.`
+- **The day's note**, if you wrote one with [`kasl note`](/reference/note/), is a
+  paragraph after the hours.
 - **Done** are the day's tasks at 100% (a task with no progress recorded counts
   as done, as the task table shows it); **In progress** the rest, with how far
   each got. A task's comment follows its name.
@@ -140,6 +142,7 @@ kasl standup | pbcopy
 
 ## Related commands
 
+- [`note`](/reference/note/) - The day in one line of your own
 - [`report`](/reference/report/) - The whole day the summary is made from
 - [`week`](/reference/week/) - The same week in figures: hours, the longest stretches, the number of tasks
 - [`task`](/reference/task/) - The tasks it lists, and their progress

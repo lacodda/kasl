@@ -24,6 +24,7 @@
 //! two comment markers ([`place`]), so running it again replaces what it
 //! wrote rather than adding a second copy.
 
+use crate::db::day_notes::DayNotes;
 use crate::db::inbox::Inbox;
 use crate::db::tasks::Tasks;
 use crate::db::workdays::{Workday, Workdays};
@@ -89,11 +90,13 @@ pub struct Day {
     /// Where the counted work ends: the last interval's end.
     pub last_interval_end: Option<NaiveDateTime>,
     pub tasks: Vec<Task>,
+    /// What `kasl note` was told of the day.
+    pub note: Option<String>,
 }
 
 impl Day {
     fn is_empty(&self) -> bool {
-        self.workday.is_none() && self.tasks.is_empty()
+        self.workday.is_none() && self.tasks.is_empty() && self.note.is_none()
     }
 }
 
@@ -117,6 +120,7 @@ impl Standup {
         let mut workdays = Workdays::new()?;
         let mut tasks_db = Tasks::new()?;
         let inbox = Inbox::new()?;
+        let notes = DayNotes::new()?;
 
         let mut days = Vec::new();
         let mut links = HashMap::new();
@@ -144,6 +148,7 @@ impl Standup {
                 work,
                 last_interval_end,
                 tasks,
+                note: notes.get(date)?,
             };
             if !day.is_empty() {
                 days.push(day);
@@ -180,6 +185,7 @@ impl Standup {
                 .iter()
                 .map(|day| Day {
                     tasks: day.tasks.iter().map(|task| mask.task(task)).collect(),
+                    note: day.note.as_deref().map(|note| mask.note(note)),
                     ..day.clone()
                 })
                 .collect(),
@@ -205,6 +211,10 @@ impl Standup {
 
         out.push(String::new());
         out.push(self.worked_sentence(day));
+        if let Some(note) = &day.note {
+            out.push(String::new());
+            out.push(escape(note));
+        }
         let (done, open): (Vec<&Task>, Vec<&Task>) = day.tasks.iter().partition(|task| task.is_done());
         self.push_tasks(&mut out, &done, &open);
         if day.tasks.is_empty() {
@@ -231,10 +241,16 @@ impl Standup {
                 count,
                 if count == 1 { "day" } else { "days" }
             ));
+        }
+        // A day nobody worked is here for its note alone.
+        let listed: Vec<&Day> = self.days.iter().filter(|day| day.workday.is_some() || day.note.is_some()).collect();
+        if !listed.is_empty() {
             out.push(String::new());
-            for day in &worked {
-                out.push(format!("- {}: {}", day.date.format("%A, %B %-d"), format_span(&day.work)));
-            }
+        }
+        for day in listed {
+            let work = day.workday.as_ref().map(|_| format_span(&day.work));
+            let said: Vec<String> = work.into_iter().chain(day.note.as_deref().map(escape)).collect();
+            out.push(format!("- {}: {}", day.date.format("%A, %B %-d"), said.join(" - ")));
         }
 
         // A task carried across days is one chain; the week says where the
@@ -423,6 +439,7 @@ mod tests {
             work: Duration::minutes(work_minutes),
             last_interval_end: Some(at(day_of_month, 17, 30)),
             tasks,
+            note: None,
         }
     }
 
@@ -504,6 +521,33 @@ mod tests {
              **In progress**\n\
              \n\
              - Review PR #318 (50%)"
+        );
+    }
+
+    #[test]
+    fn a_note_stands_with_its_day() {
+        let monday = Day {
+            note: Some("Interviews *all* day".to_string()),
+            ..day(9, 480, Some((17, 30)), vec![])
+        };
+        assert!(
+            standup(Period::Day(date(9)), vec![monday.clone()])
+                .markdown()
+                .contains("Worked 8h, 09:12-17:30.\n\nInterviews \\*all\\* day\n")
+        );
+
+        // Tuesday nobody worked; its note says why.
+        let tuesday = Day {
+            workday: None,
+            work: Duration::zero(),
+            note: Some("Moving house".to_string()),
+            ..day(10, 0, None, vec![])
+        };
+        let week = standup(Period::Week(date(9)), vec![monday, tuesday]).markdown();
+        assert!(week.contains("Worked 8h over 1 day."), "{week}");
+        assert!(
+            week.contains("- Monday, November 9: 8h - Interviews \\*all\\* day\n- Tuesday, November 10: Moving house"),
+            "{week}"
         );
     }
 

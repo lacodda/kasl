@@ -242,6 +242,16 @@ pub enum Message {
     WeekHeader { number: u32, from: NaiveDate, to: NaiveDate },
     #[display("Nothing is recorded in week {number}, {}.", date_range(*from, *to))]
     WeekNothingRecorded { number: u32, from: NaiveDate, to: NaiveDate },
+    // === THE DAY'S NOTE ===
+    #[display("{day}: {note}")]
+    DayNoteKept { day: String, note: String },
+    #[display("It said: {_0}")]
+    DayNoteWas(String), // the note replaced
+    #[display("The note of {day} is gone. It said: {note}")]
+    DayNoteCleared { day: String, note: String },
+    #[display("{_0} has no note. `kasl note <TEXT>` writes one.")]
+    DayNoteNone(String), // date
+
     // === CALENDAR MESSAGES ===
     #[display("{days}: {leave}.")]
     DaysTakenOff { days: String, leave: &'static str },

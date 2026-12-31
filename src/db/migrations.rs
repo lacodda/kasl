@@ -728,6 +728,12 @@ impl MigrationManager {
             tx.execute(crate::db::calendar::SCHEMA_DAYS_OFF, [])?;
             Ok(())
         });
+
+        // One line about a day.
+        self.add_migration(28, "day_notes", |tx| {
+            tx.execute(crate::db::day_notes::SCHEMA_DAY_NOTES, [])?;
+            Ok(())
+        });
     }
 
     /// Registers a single migration in the migration system.

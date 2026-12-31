@@ -259,7 +259,7 @@ A transcript for a bug report or a question is taken from your own records,
 and those name real work. `--anon` prints the same output with every word that
 is yours replaced: task names and comments, tag and template names, issue
 keys, summaries, projects and addresses, the names of inbox rules, why you took
-a pause and which program recorded it. Hours, percentages, ids, dates and
+a pause and which program recorded it, the day's note. Hours, percentages, ids, dates and
 statuses are as they were.
 
 ```console
@@ -288,6 +288,7 @@ and change nothing:
 - `task list`, `task show <id>`
 - `inbox`, `inbox list`, `inbox show <key>` (not with `--why`)
 - `tag list`, `template list`
+- `note`, when it shows one
 
 Anywhere else it is refused, with this list - a flag that hides names must not
 be accepted and then do nothing. Filters still take the real words, since they

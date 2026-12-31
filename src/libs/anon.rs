@@ -218,6 +218,11 @@ impl Mask {
         }
     }
 
+    /// What was written of a day.
+    pub fn note(&self, note: &str) -> String {
+        self.label("Note", note)
+    }
+
     /// Why somebody was away. One word under any spelling, as the report adds
     /// them up: `Lunch` and `lunch` are one stand-in.
     pub fn reason(&self, reason: &str) -> String {
@@ -319,6 +324,14 @@ pub fn reason(reason: &str) -> Cow<'_, str> {
     match mask() {
         Some(mask) => Cow::Owned(mask.reason(reason)),
         None => Cow::Borrowed(reason),
+    }
+}
+
+/// A day's note as this run prints it.
+pub fn note(note: &str) -> Cow<'_, str> {
+    match mask() {
+        Some(mask) => Cow::Owned(mask.note(note)),
+        None => Cow::Borrowed(note),
     }
 }
 

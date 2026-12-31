@@ -90,6 +90,9 @@ Away: lunch 00:48, dentist 00:30
 Counted as work: planning meeting 01:00
 ```
 
+What you said of the day with [`kasl note`](/reference/note/) stands above them:
+`Note: Network down until noon`.
+
 When the inbox holds anything, the report closes with a line about what is
 still waiting - the day is not only what got done:
 
@@ -274,7 +277,8 @@ every kasl document keeps are in
   "imported_from": null,
   "away": [
     { "reason": "lunch", "work": false, "seconds": 2880 }
-  ]
+  ],
+  "note": null
 }
 ```
 
@@ -290,6 +294,7 @@ every kasl document keeps are in
 | `inbox` | What the closing line counts: issues waiting, of them new, of them taken. |
 | `imported_from` | The tracker the day was [imported](/reference/import/) from - `toggl` or `clockify` - or `null` for a day kasl recorded itself. |
 | `away` | The time away somebody gave a reason for, by reason, longest first. `work` marks time that counts as work and is in `work_seconds`; `reason` is `null` for time marked as work with none given. |
+| `note` | What [`kasl note`](/reference/note/) was told of the day, or `null`. |
 
 ## An imported day
 

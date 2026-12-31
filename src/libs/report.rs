@@ -461,16 +461,19 @@ pub struct DayReport {
     pub imported_from: Option<crate::libs::import::Source>,
     /// The time away somebody gave a reason for, by reason.
     pub away: Vec<Away>,
+    /// What was written of the day.
+    pub note: Option<String>,
 }
 
 impl DayReport {
     /// Reads the day as `kasl report` shows it.
     pub fn read(date: NaiveDate) -> Result<DayReport> {
-        use crate::db::{db::Db, imports, inbox::Inbox, tasks::Tasks, workdays::Workdays};
+        use crate::db::{day_notes::DayNotes, db::Db, imports, inbox::Inbox, tasks::Tasks, workdays::Workdays};
         use crate::libs::{config::Config, task::TaskFilter};
 
         let tasks = Tasks::new()?.fetch(TaskFilter::Date(date))?;
         let inbox = Inbox::new()?.counts()?;
+        let note = DayNotes::new()?.get(date)?;
         let Some(workday) = Workdays::new()?.fetch(date)? else {
             return Ok(DayReport {
                 date,
@@ -485,6 +488,7 @@ impl DayReport {
                 inbox,
                 imported_from: None,
                 away: Vec::new(),
+                note,
             });
         };
         let imported_from = imports::source_of(&Db::new()?.conn, date)?;
@@ -504,6 +508,7 @@ impl DayReport {
             workday: Some(workday),
             imported_from,
             away: day.away,
+            note,
         })
     }
 
@@ -540,6 +545,7 @@ impl DayReport {
                     seconds: json::seconds(&away.time),
                 })
                 .collect(),
+            note: self.note.as_deref().map(|note| crate::libs::anon::note(note).into_owned()),
         }
     }
 }

@@ -297,6 +297,15 @@ CREATE TABLE days_off (
 
 - `kind` is `vacation`, `sick` or `day_off`; or `work` for a day taken back while a team server is connected, which has to be told so.
 
+#### `day_notes`
+The [note](/reference/note/) of each day that has one:
+```sql
+CREATE TABLE day_notes (
+    date TEXT PRIMARY KEY,
+    note TEXT NOT NULL
+);
+```
+
 #### `held_toasts`
 What the inbox had to say in the [quiet hours](/concepts/configuration/#quiet-hours), one row per issue until they end:
 ```sql
@@ -377,6 +386,7 @@ Schema history, in order:
 25. `moments_in_one_form` - brings the times of `pauses` and `workdays` that the first releases wrote in RFC 3339 with an offset to `YYYY-MM-DD HH:MM:SS`, the time the wall clock showed
 26. `pauses_by_hand` - adds `work`, `held` and `source` to `pauses`, and an index of the open ones
 27. `calendar` - `calendar_days` and `days_off`
+28. `day_notes`
 
 Each migration runs inside a transaction; a failure rolls back that migration.
 

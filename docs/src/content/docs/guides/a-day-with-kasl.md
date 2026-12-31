@@ -150,6 +150,13 @@ If the productivity figure looks wrong, it usually means an absence is missing
 rather than that the day went badly - see [Pauses](/reference/pauses/). Record
 it and look again.
 
+What the figures cannot say goes in a line of your own; the report and the
+standup carry it:
+
+```bash
+kasl note Network down until noon, moved the release to Friday
+```
+
 When the day reads true, file it:
 
 ```bash
