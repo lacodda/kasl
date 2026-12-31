@@ -18,7 +18,7 @@ use crate::libs::report::DayReport;
 use crate::libs::{day_delivery, day_end, report_due};
 use crate::{msg_info, msg_print, msg_success};
 use anyhow::{Result, bail};
-use chrono::{NaiveDate, NaiveTime};
+use chrono::{Duration, NaiveDate, NaiveTime};
 use clap::Args;
 use dialoguer::{Input, Select, theme::ColorfulTheme};
 
@@ -138,7 +138,12 @@ fn label(line: &Line, day: &Timeline) -> String {
                     (format!("{why}{on}"), if pause.work { "  " } else { "" })
                 }
             };
-            let span = format_span(&(row.end() - row.start()));
+            let length = row.end() - row.start();
+            let span = if length < Duration::minutes(1) {
+                "<1m".to_string()
+            } else {
+                format_span(&length)
+            };
             format!("{inside}{} - {}  {span:>7}  {what}", row.start().format("%H:%M"), row.end().format("%H:%M"))
         }
         Line::Ended => match day.ended {

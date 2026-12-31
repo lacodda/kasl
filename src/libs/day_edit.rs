@@ -127,7 +127,17 @@ impl Timeline {
             counted: !interval.is_short(monitor.min_work_interval),
         });
         let mut rows: Vec<Row> = work.collect();
-        rows.extend(pauses.into_iter().map(|pause| Row::Away {
+        // The night after a day nobody ended is a pause up to the next morning:
+        // the day was over where it began.
+        let of_the_day = pauses.into_iter().filter(|pause| pause.start < until).map(|pause| {
+            let end = pause.end.unwrap_or(until).min(until);
+            Pause {
+                end: Some(end),
+                duration: Some(end - pause.start),
+                ..pause
+            }
+        });
+        rows.extend(of_the_day.map(|pause| Row::Away {
             on: on == Some(i64::from(pause.id)),
             pause,
         }));

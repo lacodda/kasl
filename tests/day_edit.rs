@@ -202,6 +202,21 @@ fn a_day_reads_stretch_by_stretch() {
     );
 }
 
+/// Nobody ended the day, and the watcher saw a quiet that lasted until the
+/// next morning: that is a night, not a stretch of the day to correct.
+#[test]
+#[serial]
+fn the_night_after_an_unended_day_is_not_in_it() {
+    let _desk = Desk::new();
+    workday("09:00:00", None);
+    seen("13:00:00", "13:45:00");
+    let night = at("17:30:00");
+    Pauses::new().unwrap().insert_whole(night, night + Duration::hours(15)).unwrap();
+
+    assert_eq!(told(), ["09:00-13:00 work", "13:00-13:45 away", "13:45-17:30 work"]);
+    assert_eq!(timeline().until, night);
+}
+
 /// What the watcher saw stays in the record whatever is said about it, so a
 /// correction can be taken back.
 #[test]
