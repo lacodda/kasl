@@ -371,7 +371,8 @@ impl Pauses {
         // single continuous pause before filtering. The tolerance is the small,
         // dedicated `pause_merge_gap` setting (in seconds): genuine work periods
         // between pauses are longer than this and remain separate.
-        let max_gap_secs = Config::read().ok().and_then(|c| c.monitor).map(|m| m.pause_merge_gap as i64).unwrap_or(0);
+        let monitor = Config::read().unwrap_or_default().monitor.unwrap_or_default();
+        let max_gap_secs = i64::try_from(monitor.pause_merge_gap).unwrap_or(i64::MAX);
         let pauses = Self::merge_consecutive_pauses(pauses, max_gap_secs);
 
         // Apply the configured duration threshold to the merged pauses.
