@@ -484,8 +484,9 @@ fn a_day_off_gets_no_workday_however_long_the_typing() {
     }
     assert!(Workdays::new().unwrap().fetch(today).unwrap().is_none(), "a letter answered on vacation");
 
-    // Taken back, the same typing is the day's beginning.
+    // Taken back, the next key begins the day.
     CalendarDays::new().unwrap().take_back(today, today, false).unwrap();
+    desk.input(DAY_AFTER * 4);
     desk.look(DAY_AFTER * 4);
     assert!(Workdays::new().unwrap().fetch(today).unwrap().is_some());
 }
