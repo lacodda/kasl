@@ -985,7 +985,7 @@ mod tests {
             duration: Some(TimeDelta::minutes(7)),
             ..pause(1, "2026-07-29 10:00:00", "2026-07-29 11:00:00")
         };
-        assert_eq!(stated_first(vec![odd.clone()]), [odd.clone()]);
+        assert_eq!(stated_first(vec![odd.clone()]), std::slice::from_ref(&odd));
         let elsewhere = stated(2, "2026-07-29 14:00:00", "2026-07-29 14:10:00");
         assert_eq!(stated_first(vec![odd.clone(), elsewhere.clone()]), [odd, elsewhere]);
     }

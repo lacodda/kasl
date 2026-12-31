@@ -188,8 +188,8 @@ enum Commands {
     /// Leave the desk: a pause from this moment
     ///
     /// Opens a pause now, with its reason if one is given, instead of leaving
-    /// it to the watcher to notice the quiet. A reason in `monitor.work_reasons`
-    /// - a meeting - counts as work. `kasl resume` ends the pause, and so does
+    /// it to the watcher to notice the quiet. A reason in `monitor.work_reasons`,
+    /// as a meeting is, counts as work. `kasl resume` ends the pause, and so does
     /// coming back and working, unless it was taken with `--hold`.
     #[command(about = "Leave the desk: start a pause now, with a reason")]
     Pause(pause::PauseArgs),
