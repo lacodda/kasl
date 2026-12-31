@@ -233,7 +233,7 @@ fn a_stretch_off_leaves_the_weekends_and_holidays_as_they_are() {
 
     // Back a day early; and a Saturday taken by its name.
     let said = desk.says(&["day", "on", "2026-10-13"]);
-    assert!(said.contains("October 13: working days again."), "{said}");
+    assert!(said.contains("October 13: a working day again."), "{said}");
     desk.says(&["day", "off", "2026-10-17"]);
     let off = desk.json(&["calendar", "2026", "--json"])["days_off"].clone();
     assert_eq!(

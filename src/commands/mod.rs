@@ -16,6 +16,7 @@ pub mod autostart;
 pub mod calendar;
 pub mod config;
 pub mod day;
+pub mod day_edit;
 pub mod demo;
 pub mod doctor;
 pub mod end;

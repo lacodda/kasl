@@ -88,6 +88,7 @@ Every line below is a section of [Features](https://kasl.lacodda.com/concepts/fe
 - **A workday that records itself** - the daemon starts the day on sustained activity and closes pauses when you come back.
 - **Pauses with a reason** - `kasl pause lunch` as you leave; a meeting stays in the day's hours.
 - **A watcher that does not die quietly** - restarted after a crash, with `kasl doctor --fix` to check everything it depends on and put it right.
+- **A day you can put right** - `kasl day edit` lists it stretch by stretch: say what a pause was, or when the day really began.
 - **Days off and the norm** - `kasl day off --vacation`, holidays from a calendar file, and the week and the month held against what is left.
 - **A morning and an evening, a command each** - `kasl morning` says where you left off and what came in since; `kasl end` sums the day up, asks which tasks are done and offers to send the report.
 - **Tasks you do not have to remember** - commits and issues from GitLab and Jira arrive as candidates, and one inbox holds what waits on you.

@@ -120,6 +120,11 @@ kasl pauses remove 42       # asks for confirmation
 kasl pauses remove 42 --yes # skips it, for scripts
 ```
 
+A pause the watcher saw while you were reading was not a mistake of its own: the
+keyboard was quiet. Rather than remove it, say that it was work - [`kasl day
+edit`](/reference/day/#kasl-day-edit) does so, and changes the times and the
+reasons of a day's pauses in one list.
+
 ## Tuning the thresholds
 
 Every number above lives in the configuration and can be changed:

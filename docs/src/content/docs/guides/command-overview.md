@@ -26,7 +26,7 @@ kasl provides a comprehensive set of commands for work activity tracking, task m
 - **[`morning`](/reference/morning/)** - Start the day: how the last one was left, the tasks in progress, the inbox since
 - **[`end`](/reference/end/)** - End the workday: what it came to, the tasks still open, the report
 - **[`note`](/reference/note/)** - One line about the day, shown with it in the report and the standup
-- **[`day`](/reference/day/)** - Take a day off: a vacation, an illness, or just a day
+- **[`day`](/reference/day/)** - Put a recorded day right, or take a day off: a vacation, an illness, or just a day
 - **[`calendar`](/reference/calendar/)** - The year's holidays and days off, read from a calendar file, and the norm they make
 
 ### Data Management

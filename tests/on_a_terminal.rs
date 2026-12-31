@@ -4,10 +4,12 @@
 //! These run it in a pseudo-terminal - ConPTY on Windows, a pty elsewhere -
 //! press the keys a person would, and read the screen a person would see.
 
-use chrono::Local;
+use chrono::{Local, NaiveDate};
+use kasl::db::pauses::Pauses;
 use kasl::db::tasks::Tasks;
 use kasl::db::workdays::Workdays;
 use kasl::libs::data_storage::DataStorage;
+use kasl::libs::day_edit::{Row, Timeline};
 use kasl::libs::task::{Task, TaskFilter};
 use portable_pty::{Child, CommandBuilder, PtySize, native_pty_system};
 use serial_test::serial;
@@ -191,6 +193,132 @@ fn enter_on_the_question_about_tasks_changes_none() {
     // And whoever wants no questions gets none.
     let screen = Terminal::run(dir.path(), &["end", "--no-ask"]).ends();
     assert!(screen.contains("Still open") && !screen.contains("Which of these"), "{screen}");
+}
+
+/// Wednesday, August 12, 2026, from 09:00 to 18:00, with a quiet the watcher
+/// saw from 13:00 to 13:45.
+fn a_day_of_august() -> NaiveDate {
+    let date: NaiveDate = "2026-08-12".parse().unwrap();
+    let at = |hour, minute| date.and_hms_opt(hour, minute, 0).unwrap();
+    let mut workdays = Workdays::new().unwrap();
+    workdays.insert_start(date).unwrap();
+    workdays.update_start(date, at(9, 0)).unwrap();
+    workdays.update_end(date, Some(at(18, 0))).unwrap();
+    Pauses::new().unwrap().insert_whole(at(13, 0), at(13, 45)).unwrap();
+    date
+}
+
+/// The day as `09:00-13:00`, `13:00-13:45 lunch`: away with its reason.
+fn stretches(date: NaiveDate) -> Vec<String> {
+    let day = Timeline::read(date).unwrap().unwrap();
+    let told = |row: &Row| {
+        let why = match row {
+            Row::Work { .. } => "work".to_string(),
+            Row::Away { pause, .. } => format!("away {}", pause.because()),
+        };
+        format!("{}-{} {why}", row.start().format("%H:%M"), row.end().format("%H:%M"))
+    };
+    day.rows.iter().map(told).collect()
+}
+
+#[test]
+#[serial]
+fn a_day_is_put_right_line_by_line() {
+    let dir = sandbox();
+    let date = a_day_of_august();
+
+    let terminal = Terminal::run(dir.path(), &["day", "edit", "2026-08-12"]);
+    let screen = terminal.shows("Wednesday, August 12: 8h 15m worked");
+    for line in [
+        "Began at 09:00",
+        "09:00 - 13:00       4h  work",
+        "13:00 - 13:45      45m  pause",
+        "Ended at 18:00",
+        "Done",
+    ] {
+        assert!(screen.contains(line), "no '{line}':\n{screen}");
+    }
+
+    // The quiet was lunch.
+    terminal.press(&format!("{DOWN}{DOWN}{ENTER}"));
+    terminal.shows("Say why");
+    terminal.press(ENTER);
+    terminal.shows("Why?");
+    terminal.press(&format!("lunch{ENTER}"));
+    terminal.shows("13:00 - 13:45: lunch.");
+    terminal.shows("45m  lunch");
+
+    // The list stays where it was: the next line down is the afternoon, and
+    // an hour of it was the dentist's. A first answer past the day is refused.
+    terminal.press(&format!("{DOWN}{ENTER}"));
+    terminal.shows("Away when? 13:45-18:00");
+    terminal.press(&format!("17:00-19:00{ENTER}"));
+    terminal.shows("the day is 09:00 - 18:00");
+    terminal.press(&format!("{}15:00-16:00{ENTER}", "\x08".repeat(11)));
+    terminal.shows("Why?");
+    terminal.press(&format!("dentist{ENTER}"));
+    terminal.shows("7h 15m worked");
+
+    terminal.press("\x1b");
+    let screen = terminal.ends();
+    assert!(screen.contains("7h 15m worked, "), "the day is summed up at the end:\n{screen}");
+    assert_eq!(
+        stretches(date),
+        [
+            "09:00-13:00 work",
+            "13:00-13:45 away lunch",
+            "13:45-15:00 work",
+            "15:00-16:00 away dentist",
+            "16:00-18:00 work"
+        ]
+    );
+}
+
+#[test]
+#[serial]
+fn a_day_looked_at_and_left_is_as_it_was() {
+    let dir = sandbox();
+    let date = a_day_of_august();
+    let before = stretches(date);
+
+    let terminal = Terminal::run(dir.path(), &["day", "edit", "2026-08-12"]);
+    terminal.shows("Began at 09:00");
+    // Enter on its beginning, and Enter again on the time it offers.
+    terminal.press(ENTER);
+    terminal.shows("When did the day begin?");
+    terminal.press(ENTER);
+    terminal.shows("is 09:00 - 18:00 already");
+    // Enter on a stretch of work, and nothing said about it.
+    terminal.press(&format!("{DOWN}{ENTER}"));
+    terminal.shows("Away when?");
+    terminal.press(ENTER);
+    terminal.shows("Ended at 18:00");
+    terminal.press("\x1b");
+    let screen = terminal.ends();
+    assert!(!screen.contains("productive"), "nothing changed, so there is nothing to sum up:\n{screen}");
+    assert_eq!(stretches(date), before);
+}
+
+#[test]
+#[serial]
+fn a_day_nobody_recorded_is_asked_about() {
+    let dir = sandbox();
+    let date = "2026-08-12".parse().unwrap();
+
+    let terminal = Terminal::run(dir.path(), &["day", "edit", "2026-08-12"]);
+    terminal.shows("Nothing was recorded on Wednesday, August 12.");
+    terminal.shows("When did you work?");
+    terminal.press(ENTER);
+    terminal.ends();
+    assert!(Timeline::read(date).unwrap().is_none());
+
+    let terminal = Terminal::run(dir.path(), &["day", "edit", "2026-08-12"]);
+    terminal.shows("When did you work?");
+    terminal.press(&format!("10:00-16:00{ENTER}"));
+    terminal.shows("Wednesday, August 12: 6h worked");
+    terminal.press("\x1b");
+    terminal.ends();
+    assert_eq!(stretches(date), ["10:00-16:00 work"]);
 }
 
 #[serial]

@@ -1,4 +1,5 @@
-//! One day and what kind of day it is: `kasl day off` and `kasl day on`.
+//! One day: what kind of day it is, with `kasl day off` and `kasl day on`, and
+//! what was recorded of it, with `kasl day edit` ([`crate::commands::day_edit`]).
 //!
 //! A vacation, an illness, a day off for moving house: days on which a
 //! recorded hour would be a mistake and a missing one is none. The watcher
@@ -12,8 +13,10 @@
 //! kasl day off --sick
 //! kasl day off 2026-08-03 --to 2026-08-14 --vacation
 //! kasl day on 2026-08-14                             # back a day early
+//! kasl day edit yesterday                            # what was recorded wrong
 //! ```
 
+use crate::commands::day_edit::{self, EditArgs};
 use crate::db::calendar::CalendarDays;
 use crate::db::workdays::Workdays;
 use crate::libs::calendar::{self, Calendar, Leave};
@@ -52,6 +55,13 @@ enum DayCommand {
     /// Make days off working days again
     #[command(about = "Make days off working days again")]
     On(OnArgs),
+
+    /// Put a recorded day right: its times, its pauses, their reasons
+    ///
+    /// Shows the day stretch by stretch and asks about the one you choose.
+    /// With `--start` or `--end` nothing is asked.
+    #[command(about = "Put a recorded day right: its times, its pauses, their reasons")]
+    Edit(EditArgs),
 }
 
 #[derive(Debug, Args)]
@@ -109,6 +119,7 @@ pub fn cmd(args: DayArgs) -> Result<()> {
     match args.command {
         DayCommand::Off(args) => off(args),
         DayCommand::On(args) => on(args),
+        DayCommand::Edit(args) => day_edit::cmd(args),
     }
 }
 
@@ -156,7 +167,10 @@ fn on(args: OnArgs) -> Result<()> {
         msg_info!(Message::NoDaysOff { from, to });
         return Ok(());
     }
-    msg_success!(Message::DaysTakenBack(spoken(&dates)));
+    msg_success!(Message::DaysTakenBack {
+        days: spoken(&dates),
+        one: dates.len() == 1,
+    });
 
     // Taking today off ended its workday; back at work, it goes on.
     let today = Local::now().date_naive();

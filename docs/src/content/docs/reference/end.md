@@ -91,7 +91,8 @@ $ kasl end --date yesterday
 ```
 
 It is not stretched to the moment you close it. A day that has an end keeps it,
-and the command says so. The questions are the same, about that day's tasks and
+and the command says so; [`kasl day edit`](/reference/day/#kasl-day-edit) is what
+moves an end. The questions are the same, about that day's tasks and
 that day's report; a task you have carried on since is not asked about.
 
 ## When you need it

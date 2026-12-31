@@ -419,6 +419,27 @@ impl Pauses {
         Ok(())
     }
 
+    /// Writes a stated pause anew where it stands: its times, its reason, and
+    /// whether it was work.
+    pub fn restate(&self, pause: &Pause) -> Result<()> {
+        let end = pause.end.context("a pause changed whole has an end")?;
+        let conn_guard = self.conn.lock();
+        conn_guard
+            .execute(
+                "UPDATE pauses SET start = ?1, end = ?2, duration = ?3, reason = ?4, work = ?5 WHERE id = ?6 AND protected = 1",
+                params![
+                    stamp(pause.start),
+                    stamp(end),
+                    (end - pause.start).num_seconds(),
+                    pause.reason,
+                    pause.work as i64,
+                    pause.id
+                ],
+            )
+            .context("cannot change the pause")?;
+        Ok(())
+    }
+
     /// Ends a pause taken by hand, and returns how long it was.
     ///
     /// `None` for one shorter than [`SHORTEST_BY_HAND`], which leaves nothing

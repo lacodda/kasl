@@ -116,6 +116,15 @@ destructive command doesn't get to assume "yes" just because nobody could say
 days, and [`kasl undo`](/reference/undo/) puts the latest removal back -
 `kasl undo --json` says what it returned.
 
+### `day edit`
+
+```bash
+kasl day edit 2026-12-28 --start 10:00 --end 16:30
+```
+
+With `--start` or `--end` it asks nothing; with neither it is refused here. Its
+pauses are `pauses add` and `pauses remove`.
+
 ### `pause`, `pauses add` and `inbox` subcommands
 
 ```bash

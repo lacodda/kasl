@@ -195,6 +195,7 @@ Recording a genuine absence therefore raises productivity: the time no longer co
 
 ## Related commands
 
+- **[`day edit`](/reference/day/#kasl-day-edit)** - The whole day in a list, to put several things right at once
 - **[`pause`](/reference/pause/)** and **[`resume`](/reference/resume/)** - Take a pause as it happens
 - **[`report`](/reference/report/)** - View the complete workday summary including pauses
 - **[`watch`](/reference/watch/)** - Monitor activity and detect pauses automatically

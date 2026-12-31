@@ -169,7 +169,9 @@ kasl report
 
 If the productivity figure looks wrong, it usually means an absence is missing
 rather than that the day went badly - see [Pauses](/reference/pauses/). Record
-it and look again.
+it and look again. When more than one thing is off, [`kasl day
+edit`](/reference/day/#kasl-day-edit) lists the day stretch by stretch and asks
+what each one really was.
 
 What the figures cannot say goes in a line of your own; the report and the
 standup carry it:

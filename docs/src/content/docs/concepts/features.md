@@ -75,6 +75,10 @@ kasl day off 2027-07-05 --to 2027-07-16 --vacation
 
 [`kasl morning`](/reference/morning/) is where to start: how the last day you worked was left, with the command for whatever it still needs, the tasks in progress, and what the inbox did in between - over the weekend on a Monday, over all of a vacation after one. [`kasl end`](/reference/end/) is where to stop: what the day came to and where the week stands, which of the open tasks are done, and the report, sent on a yes. A day nobody closed is closed the next morning with `kasl end --date yesterday`, at the last activity seen on it.
 
+## A Day Put Right
+
+A quiet keyboard was lunch, or a printed page being read; the first hour was a call on the way in. [`kasl day edit`](/reference/day/#kasl-day-edit) shows a day stretch by stretch, as the report counts it, and asks about the line you choose: when, why, and whether it was work. What was recorded stays underneath, so a correction can be taken back.
+
 ## Productivity
 
 ```text

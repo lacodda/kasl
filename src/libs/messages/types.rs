@@ -294,10 +294,26 @@ pub enum Message {
     NothingToTakeOff { from: NaiveDate, to: NaiveDate },
     #[display("Today's workday ended at {_0}.")]
     DayOffEndsTheDay(String), // HH:MM
-    #[display("{_0}: working days again.")]
-    DaysTakenBack(String),
+    #[display("{days}: {} again.", if *one { "a working day" } else { "working days" })]
+    DaysTakenBack { days: String, one: bool },
     #[display("Today's workday is open again.")]
     DayIsOpenAgain,
+
+    // === A DAY EDITED ===
+    #[display("Nothing was recorded on {_0}.")]
+    NothingRecordedOn(String), // `Monday, December 28`
+    /// A day's own times were said anew.
+    #[display("{day}: {span}{}.", before.as_ref().map(|before| format!(" (was {before})")).unwrap_or_default())]
+    DayTimesNow { day: String, span: String, before: Option<String> },
+    #[display("{day} is {span} already.")]
+    DayTimesKept { day: String, span: String },
+    /// A stretch of the day as it stands after an edit.
+    #[display("{_0}.")]
+    StretchNow(String), // `13:00 - 13:45: lunch`
+    #[display("{from} - {to} counts as work.")]
+    StretchCountsAsWork { from: String, to: String },
+    #[display("The report of this day has gone; `{_0}` sends it as it is now.")]
+    ReportWentBefore(String), // the command
     #[display("{} was taken off.", if from == to { format!("{from}: nothing") } else { format!("From {from} to {to} nothing") })]
     NoDaysOff { from: NaiveDate, to: NaiveDate },
     #[display("{_0}")]
