@@ -512,6 +512,20 @@ impl DayReport {
         })
     }
 
+    /// `7h 40m worked, 82% productive, 5 tasks (3 done)`: the day in one line.
+    ///
+    /// `None` for a day nothing was recorded on.
+    pub fn sentence(&self) -> Option<String> {
+        self.workday.as_ref()?;
+        let mut said = vec![format!("{} worked", crate::libs::formatter::format_span(&self.work))];
+        if let Some(productivity) = self.productivity {
+            said.push(format!("{productivity:.0}% productive"));
+        }
+        let done = self.tasks.iter().filter(|task| task.is_done()).count();
+        said.push(crate::libs::task::tasks_said(self.tasks.len(), done));
+        Some(said.join(", "))
+    }
+
     /// The day as `--json` prints it.
     pub fn to_json(&self) -> crate::libs::json::Day {
         use crate::libs::json;

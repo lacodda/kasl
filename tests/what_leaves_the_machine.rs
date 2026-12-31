@@ -324,6 +324,36 @@ posted: {posted_fields:?}"
     }
 
     #[serial]
+    #[tokio::test]
+    async fn a_report_siserver_did_not_take_is_a_failure_and_stays_owed() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let dir = TempDir::new().unwrap();
+        let server = MockServer::start().await;
+        write_config(
+            dir.path(),
+            serde_json::json!({
+                "si": { "login": "employee", "auth_url": server.uri(), "api_url": server.uri() }
+            }),
+        );
+        std::fs::write(data_dir(dir.path()).join(".si_session_id"), "cached-session").unwrap();
+        seed_a_day_with_a_task(dir.path());
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(500)).mount(&server).await;
+
+        let sent = kasl_cmd(dir.path()).args(["report", "--send"]).output().unwrap();
+
+        assert_eq!(sent.status.code(), Some(1), "{}", stdout_of(&sent));
+        assert!(
+            String::from_utf8_lossy(&sent.stderr).contains("500"),
+            "{}",
+            String::from_utf8_lossy(&sent.stderr)
+        );
+        let today = chrono::Local::now().date_naive();
+        assert!(kasl::libs::report_due::is_owed(today, true).unwrap());
+    }
+
+    #[serial]
     #[test]
     fn the_manifest_needs_a_connected_server_and_says_so() {
         let dir = TempDir::new().unwrap();

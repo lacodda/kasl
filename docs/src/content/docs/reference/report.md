@@ -124,17 +124,21 @@ Wait for a message to your email address
    ends now, a past day at its last activity, a closed past day keeps its end.
    An end newly written is a `workday_end` for the plugins that hear it.
 3. **The day is checked.** It needs its tasks, and productivity over the
-   configured minimum; a day that fails either is not sent anywhere.
+   configured minimum; a day that fails either is not sent anywhere, and the
+   command fails with exit code 1.
 4. **Each channel gets it on its own.** SiServer is posted the form below;
    each `report_ready` plugin is handed the day as `kasl report --json` prints
-   it. One failing does not stop the other, and a plugin's failure is a
-   warning naming it.
+   it. One failing does not stop the other. SiServer not taking the day is the
+   command's failure, exit code 1, once the plugins have had theirs; a plugin's
+   is a warning naming it.
 
 ```
 $ kasl report --send
 Your report dated August 8, 2026 has been successfully submitted
 [i] outlook: Mailed the day to me@example.com
 ```
+
+[`kasl end`](/reference/end/) closes the day too, and offers to send it.
 
 With SiServer the day that ends the month sends the month too, as
 `kasl report --month` does. That is the last day the month asks you to work: not

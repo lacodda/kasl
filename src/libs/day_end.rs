@@ -20,8 +20,8 @@
 
 use crate::db::pauses::Pauses;
 use crate::db::workdays::Workdays;
-use crate::libs::plugin::events;
 use crate::libs::plugin::manifest::Event;
+use crate::libs::plugin::{Plugin, events};
 use crate::libs::report::{DayReport, workday_end_time};
 use anyhow::Result;
 use chrono::{Local, NaiveDate, NaiveDateTime, Timelike};
@@ -79,8 +79,17 @@ pub fn close_open(today: NaiveDate) -> Result<Closed> {
 /// The day they are handed is read now, after the end is in place, so it is
 /// the day as `kasl report --json` prints it, its end included.
 pub fn tell(date: NaiveDate) {
+    tell_those(&events::installed(), date);
+}
+
+/// [`tell`] to plugins found earlier, by a caller that needs them again.
+pub fn tell_those(plugins: &[Plugin], date: NaiveDate) {
+    let listeners = events::hearing(plugins, Event::WorkdayEnd);
+    if listeners.is_empty() {
+        return;
+    }
     match day_document(date) {
-        Ok(subject) => events::tell(Event::WorkdayEnd, &subject),
+        Ok(subject) => events::announce(Event::WorkdayEnd, &events::fire_to(&listeners, Event::WorkdayEnd, &subject)),
         Err(error) => debug!("plugins: could not read {date} for workday_end: {error:#}"),
     }
 }

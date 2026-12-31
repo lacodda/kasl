@@ -6,7 +6,7 @@
 //! Productivity module.
 
 use crate::{
-    api::si::{Si, daily_report_fields},
+    api::si::{Si, SiConfig, daily_report_fields},
     db::{
         report_deliveries::{ReportDeliveries, SI, plugin_channel},
         tasks::Tasks,
@@ -21,7 +21,7 @@ use crate::{
         json,
         messages::Message,
         output::{self, Format},
-        plugin::{events, manifest::Event},
+        plugin::{Plugin, events, manifest::Event},
         report::{self, DayReport, DayWork},
         task::{FormatTasks, Task, TaskFilter},
         view::View,
@@ -138,13 +138,13 @@ pub async fn cmd(args: ReportArgs) -> Result<()> {
     if args.show {
         show_daily_payload(date, json).await
     } else if args.month {
-        handle_monthly_report(date).await
+        send_monthly_report(date.date_naive()).await
     } else if args.send && json {
         // Sending prints what happened to the request, not data; the payload
         // it would post is what `--send --show --json` prints.
         bail!("--json prints the day, or with --send --show the payload; sending itself has no JSON form")
     } else if args.send {
-        send_daily_report(date).await
+        send_daily_report(date.date_naive()).await
     } else {
         display_daily_report(date, json)
     }
@@ -167,26 +167,16 @@ fn determine_report_date(is_last_day: bool, date: Option<&str>) -> Result<DateTi
     }
 }
 
-/// Handles the submission of monthly summary reports.
-///
-/// Generates and submits aggregate monthly statistics to the configured
-/// reporting API. This is typically used for organizational reporting
-/// requirements and payroll integration.
-async fn handle_monthly_report(date: DateTime<Local>) -> Result<()> {
-    let mut si = get_si_service()?;
-    let naive_date = date.date_naive();
-
-    match si.send_monthly(&naive_date).await {
-        Ok(status) => {
-            if status.is_success() {
-                msg_info!(Message::MonthlyReportSent(date.format("%B %-d, %Y").to_string()));
-            } else {
-                msg_error!(Message::MonthlyReportSendFailed(status.to_string()));
-            }
-        }
-        Err(e) => msg_error!(Message::ErrorSendingMonthlyReport(e.to_string())),
+/// Submits the summary of the month `date` falls in to SiServer.
+async fn send_monthly_report(date: NaiveDate) -> Result<()> {
+    let status = get_si_service()?
+        .send_monthly(&date)
+        .await
+        .map_err(|error| msg_error_anyhow!(Message::ErrorSendingMonthlyReport(error.to_string())))?;
+    if !status.is_success() {
+        return Err(msg_error_anyhow!(Message::MonthlyReportSendFailed(status.to_string())));
     }
-
+    msg_info!(Message::MonthlyReportSent(date.format("%B %-d, %Y").to_string()));
     Ok(())
 }
 
@@ -402,92 +392,128 @@ async fn show_daily_payload(date: DateTime<Local>, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Sends the day to every channel it goes to: SiServer, and the plugins that hear `report_ready`.
+/// Where a day's report goes: SiServer, and the plugins that hear `report_ready`.
+pub(crate) struct Channels {
+    si: Option<SiConfig>,
+    listeners: Vec<Plugin>,
+}
+
+impl Channels {
+    /// The channels of this machine, with these plugins installed.
+    pub(crate) fn among(plugins: &[Plugin]) -> Result<Channels> {
+        Ok(Channels {
+            si: Config::read()?.si,
+            listeners: events::hearing(plugins, Event::ReportReady),
+        })
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.si.is_none() && self.listeners.is_empty()
+    }
+
+    /// Whether SiServer is among them.
+    pub(crate) fn si(&self) -> bool {
+        self.si.is_some()
+    }
+
+    /// Their names, for a sentence: `SiServer, outlook`.
+    pub(crate) fn names(&self) -> String {
+        let si = self.si.iter().map(|_| "SiServer");
+        si.chain(self.listeners.iter().map(|plugin| plugin.name.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Closes the day and sends it to every channel it goes to.
 ///
 /// The channels are found first, before anything is written: a send with
 /// nowhere to go must not close the day on its way to saying so. Then the
 /// day is closed by the one rule a day's end follows ([`day_end`]) - a past
-/// day keeps the end it has - and checked: tasks there, productivity over
-/// the minimum. A day that passes is ready, and each channel gets it on its
-/// own: SiServer failing does not keep the plugins from hearing, nor the
-/// other way round.
-async fn send_daily_report(date: DateTime<Local>) -> Result<()> {
-    let naive_date = date.date_naive();
-    let si_config = Config::read()?.si;
-    let listeners = events::listeners(Event::ReportReady);
-    if si_config.is_none() && listeners.is_empty() {
+/// day keeps the end it has - and sent as [`send_closed`] sends it.
+async fn send_daily_report(date: NaiveDate) -> Result<()> {
+    let plugins = events::installed();
+    let channels = Channels::among(&plugins)?;
+    if channels.is_empty() {
         return Err(msg_error_anyhow!(Message::ReportHasNowhereToGo));
     }
-    let mut workdays_db = Workdays::new()?;
-
     // A day that was never started cannot be sent, and saying so here beats
-    // the fetch below failing with "could not find after finalizing".
-    match day_end::close(naive_date)? {
-        Closed::NeverStarted => return Err(msg_error_anyhow!(Message::WorkdayNeverStarted(naive_date.to_string()))),
-        Closed::Ended(_) => day_end::tell(naive_date),
+    // the send failing with "no workday record found".
+    match day_end::close(date)? {
+        Closed::NeverStarted => return Err(msg_error_anyhow!(Message::WorkdayNeverStarted(date.to_string()))),
+        Closed::Ended(_) => day_end::tell_those(&plugins, date),
         Closed::Kept(_) => {}
     }
+    send_closed(date, channels).await
+}
 
-    // Load the finalized workday data
-    let workday = workdays_db
-        .fetch(naive_date)?
-        .ok_or_else(|| msg_error_anyhow!(Message::WorkdayCouldNotFindAfterFinalizing(naive_date.to_string())))?;
+/// Why a day cannot be sent as it stands, or `None` when it can: it has no
+/// tasks, or its productivity is under the configured minimum.
+pub(crate) fn unready(day: &DayReport) -> Option<Message> {
+    if day.tasks.is_empty() {
+        return Some(Message::TasksNotFoundForDate(day.date.format("%B %-d, %Y").to_string()));
+    }
+    match (day.productivity, day.threshold) {
+        (Some(current), Some(threshold)) if current < threshold => Some(Message::ProductivityTooLowToSend { current, threshold }),
+        _ => None,
+    }
+}
 
-    // Validate that tasks exist for the reporting day
-    let mut tasks = Tasks::new()?.fetch(TaskFilter::Date(naive_date))?;
-    if tasks.is_empty() {
-        msg_error!(Message::TasksNotFoundForDate(date.format("%B %-d, %Y").to_string()));
-        return Ok(());
+/// Sends a day that has been closed to each of `channels`.
+///
+/// The day is checked first. One that passes is ready, and each channel gets
+/// it on its own: SiServer failing does not keep the plugins from hearing, nor
+/// the other way round. SiServer's failure is the command's, said after the
+/// plugins have the day; a plugin's is a warning, as with every event.
+pub(crate) async fn send_closed(date: NaiveDate, channels: Channels) -> Result<()> {
+    let day = DayReport::read(date)?;
+    let Some(workday) = &day.workday else {
+        return Err(msg_error_anyhow!(Message::WorkdayNotFoundForDate(date.to_string())));
+    };
+    if let Some(reason) = unready(&day) {
+        return Err(msg_error_anyhow!(reason));
     }
 
-    // The day as the report counts it: intervals between long pauses, short
-    // ones left out, productivity against the configured minimum.
-    let day = DayWork::of(&workday, &Config::read()?.monitor.unwrap_or_default())?;
-    if day.productivity < day.threshold {
-        msg_error!(Message::ProductivityTooLowToSend {
-            current: day.productivity,
-            threshold: day.threshold,
-        });
-        return Ok(());
+    let mut failed = None;
+    if let Some(si_config) = &channels.si
+        && let Err(error) = send_to_si(si_config, workday, &day).await
+    {
+        failed = Some(error);
     }
 
-    if let Some(si_config) = si_config {
-        let report_json = build_report_payload(&workday, &mut tasks, &day.intervals);
-        let events_json = serde_json::to_string(&report_json)?;
-        let mut si = Si::new(&si_config);
-
-        // Submit the report to external API
-        match si.send(&events_json, &naive_date).await {
-            Ok(status) => {
-                if status.is_success() {
-                    note_delivery(naive_date, SI);
-                    msg_info!(Message::DailyReportSent(date.format("%B %-d, %Y").to_string()));
-
-                    // Check if monthly report should be automatically triggered
-                    let calendar = Calendar::read(&Config::read()?, naive_date, naive_date + Days::new(31))?;
-                    if calendar.is_last_worked_of_month(naive_date) {
-                        msg_info!(Message::MonthlyReportTriggered);
-                        handle_monthly_report(date).await?;
-                    }
-                } else {
-                    msg_error!(Message::ReportSendFailed(status.to_string()));
-                }
-            }
-            Err(e) => msg_error!(Message::ErrorSendingEvents(e.to_string())),
-        }
-    }
-
-    if !listeners.is_empty() {
-        let subject = day_end::day_document(naive_date)?;
-        let deliveries = tokio::task::spawn_blocking(move || events::fire_to(&listeners, Event::ReportReady, &subject))
+    if !channels.listeners.is_empty() {
+        let subject = day_end::day_document(date)?;
+        let deliveries = tokio::task::spawn_blocking(move || events::fire_to(&channels.listeners, Event::ReportReady, &subject))
             .await
             .map_err(|error| anyhow::anyhow!("handing the day to plugins stopped: {error}"))?;
         for delivery in deliveries.iter().filter(|delivery| delivery.outcome.is_ok()) {
-            note_delivery(naive_date, &plugin_channel(&delivery.plugin));
+            note_delivery(date, &plugin_channel(&delivery.plugin));
         }
         events::announce(Event::ReportReady, &deliveries);
     }
 
+    failed.map_or(Ok(()), Err)
+}
+
+/// Posts the day to SiServer, and the month with it when the day ends one.
+async fn send_to_si(si_config: &SiConfig, workday: &Workday, day: &DayReport) -> Result<()> {
+    let date = day.date;
+    let payload = build_report_payload(workday, &mut day.tasks.clone(), &day.intervals);
+    let status = Si::new(si_config)
+        .send(&serde_json::to_string(&payload)?, &date)
+        .await
+        .map_err(|error| msg_error_anyhow!(Message::ErrorSendingEvents(error.to_string())))?;
+    if !status.is_success() {
+        return Err(msg_error_anyhow!(Message::ReportSendFailed(status.to_string())));
+    }
+    note_delivery(date, SI);
+    msg_info!(Message::DailyReportSent(date.format("%B %-d, %Y").to_string()));
+
+    let calendar = Calendar::read(&Config::read()?, date, date + Days::new(31))?;
+    if calendar.is_last_worked_of_month(date) {
+        msg_info!(Message::MonthlyReportTriggered);
+        send_monthly_report(date).await?;
+    }
     Ok(())
 }
 

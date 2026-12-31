@@ -33,16 +33,22 @@ pub struct Delivery {
 /// Read by `kasl report --send --show`, which owes the person the whole of
 /// where their day goes before it goes there.
 pub fn listeners(event: Event) -> Vec<Plugin> {
-    match discover() {
-        Ok(plugins) => plugins
-            .into_iter()
-            .filter(|plugin| plugin.ready() && plugin.manifest.as_ref().is_some_and(|m| m.hears(event)))
-            .collect(),
-        Err(error) => {
-            debug!("plugins: could not look for listeners of {}: {error:#}", event.as_str());
-            Vec::new()
-        }
-    }
+    hearing(&installed(), event)
+}
+
+/// Every plugin installed, for a caller with more than one event to tell:
+/// finding them starts each one, and once a run is enough.
+pub fn installed() -> Vec<Plugin> {
+    discover().unwrap_or_else(|error| {
+        debug!("plugins: could not look for listeners: {error:#}");
+        Vec::new()
+    })
+}
+
+/// Those of `plugins` that are set up and hear `event`.
+pub fn hearing(plugins: &[Plugin], event: Event) -> Vec<Plugin> {
+    let hears = |plugin: &&Plugin| plugin.ready() && plugin.manifest.as_ref().is_some_and(|manifest| manifest.hears(event));
+    plugins.iter().filter(hears).cloned().collect()
 }
 
 /// Tells every listener of `event` about `subject`, and waits for each.

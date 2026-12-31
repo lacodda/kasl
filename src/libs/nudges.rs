@@ -22,19 +22,16 @@
 //! saying later; the report and the week are, and come once the hours end.
 
 use crate::db::calendar::CalendarDays;
-use crate::db::imports;
 use crate::db::nudges::Nudges;
 use crate::db::pauses::Pauses;
-use crate::db::report_deliveries::{ReportDeliveries, SI, UNKNOWN};
 use crate::db::workdays::{Workday, Workdays};
 use crate::libs::by_hand;
 use crate::libs::config::{Config, NotificationsConfig};
 use crate::libs::formatter::format_span;
 use crate::libs::pause::Pause;
-use crate::libs::plugin::events;
-use crate::libs::plugin::manifest::Event;
 use crate::libs::quiet_hours::{QuietHours, QuietProblem};
 use crate::libs::report::DayWork;
+use crate::libs::report_due;
 use crate::libs::stretch;
 use crate::libs::summary::week_bounds;
 use crate::libs::toast::{self, Card};
@@ -49,10 +46,6 @@ use tracing::{debug, warn};
 
 /// How often the watcher looks. Nothing here is due to the second.
 const TICK: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// How far back an unsent report is asked after: a week covers a weekend and
-/// a short absence, and beyond it the report is somebody's decision.
-const UNSENT_DAYS: i64 = 7;
 
 /// When the week is summed up.
 const WEEK_DAY: Weekday = Weekday::Fri;
@@ -150,17 +143,13 @@ impl Nudger {
         if self.report_settled == Some(today) {
             return Ok(false);
         }
-        let listens = config.si.is_some() || report_listeners().await;
+        let listens = report_due::has_a_channel(config).await;
         let unsent = if listens { unsent_day(today, config.si.is_some())? } else { None };
         self.report_settled = Some(today);
         let Some(day) = unsent else {
             return Ok(false);
         };
-        let command = if Some(day) == today.pred_opt() {
-            "kasl report --last --send".to_string()
-        } else {
-            format!("kasl report --date {day} --send")
-        };
+        let command = report_due::command(day, today);
         say_once(
             REPORT,
             &day.to_string(),
@@ -236,37 +225,12 @@ pub fn week_due(now: NaiveDateTime) -> Option<NaiveDate> {
 
 /// The last day worked before `today`, when its report went to no channel.
 ///
-/// Only the last one: a nudge is for the report that slipped, not a list of
-/// debts. A day brought in by `kasl import` was another tool's to report. With
-/// SiServer configured it is SiServer that has to have taken the day - a
-/// plugin's copy in a chat is not the report; without it, any plugin will do.
+/// Only the last one: a nudge is for the report that slipped, not a list of debts.
 fn unsent_day(today: NaiveDate, si: bool) -> Result<Option<NaiveDate>> {
-    let mut workdays = Workdays::new()?;
-    let Some(yesterday) = today.pred_opt() else { return Ok(None) };
-    let Some(last) = workdays.fetch_range(today - Duration::days(UNSENT_DAYS), yesterday)?.pop() else {
+    let Some(last) = report_due::last_worked(today)? else {
         return Ok(None);
     };
-    if imports::source_of(&workdays.conn, last.date)?.is_some() {
-        return Ok(None);
-    }
-    let sent = went_out(&ReportDeliveries::new()?.channels(last.date)?, si);
-    Ok((!sent).then_some(last.date))
-}
-
-/// Whether a day with these deliveries counts as reported.
-fn went_out(channels: &[String], si: bool) -> bool {
-    if si {
-        channels.iter().any(|channel| channel == SI || channel == UNKNOWN)
-    } else {
-        !channels.is_empty()
-    }
-}
-
-/// Whether a plugin takes reports. Finding out runs the plugins' manifests.
-async fn report_listeners() -> bool {
-    tokio::task::spawn_blocking(|| !events::listeners(Event::ReportReady).is_empty())
-        .await
-        .unwrap_or(false)
+    Ok(report_due::is_owed(last.date, si)?.then_some(last.date))
 }
 
 fn nudge_week(now: NaiveDateTime) -> Result<bool> {
@@ -348,7 +312,7 @@ async fn nudge_day_open(config: &Config, today: &Workday, now: NaiveDateTime) ->
     if work < enough {
         return Ok(false);
     }
-    let sends = if config.si.is_some() || report_listeners().await {
+    let sends = if report_due::has_a_channel(config).await {
         ", and `kasl report --send` ends it and sends it"
     } else {
         ""
@@ -440,15 +404,5 @@ mod tests {
         assert_eq!(week_due(at(15, 16, 59)), Some(friday));
         assert_eq!(week_due(at(15, 17, 0)), None);
         assert_eq!(week_due(at(16, 9, 0)), None);
-    }
-
-    #[test]
-    fn a_plugins_copy_is_the_report_only_without_siserver() {
-        let plugin = ["plugin:chat".to_string()];
-        assert!(!went_out(&plugin, true));
-        assert!(went_out(&plugin, false));
-        assert!(went_out(&[SI.to_string()], true));
-        assert!(went_out(&[UNKNOWN.to_string()], true), "a day from before the record is not asked after");
-        assert!(!went_out(&[], false));
     }
 }
