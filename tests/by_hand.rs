@@ -409,3 +409,14 @@ fn words_for_a_pause_are_hidden_by_anon() {
         assert!(said.contains("Reason "), "kasl {args:?} hides that there was a reason: {said}");
     }
 }
+
+#[test]
+#[serial]
+fn one_key_takes_a_pause_and_ends_it() {
+    let desk = Desk::at_work();
+    assert!(desk.says(&["pause", "--toggle", "meeting"]).contains(": meeting (work)"));
+    desk.began(12);
+    let back = desk.says(&["pause", "--toggle", "meeting"]);
+    assert!(back.contains("Back after 12m"), "{back}");
+    assert!(desk.says(&["resume"]).contains("No pause is on"));
+}

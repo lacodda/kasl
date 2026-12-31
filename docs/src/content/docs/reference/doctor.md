@@ -137,6 +137,9 @@ working order. The exit code is the one the checklist taken afterwards earns.
 - **crashes** - the watcher's crashes in the last seven days, the last one in
   its own words: the line of its last words that says the most, and the
   rest of them under it. See [When the watcher crashes](/reference/watch/#when-the-watcher-crashes).
+- **hotkey** - only when something is wrong with it: the
+  [key that takes a pause](/reference/pause/#one-key-for-both) belongs to
+  another program, or does not read. A warning.
 
 ### Database
 

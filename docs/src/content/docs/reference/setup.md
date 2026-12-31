@@ -49,7 +49,7 @@ Prompts for `min_pause_duration`, `pause_threshold`, `poll_interval`, `activity_
 
 ### Productivity, Report, Task discovery, Inbox, Notifications
 
-The remaining five modules configure the productivity thresholds, report output (directory, filename template, language, template name), the task-discovery ignore list, Jira inbox polling (interval, notifications, sort field, custom fields), and the watcher's own toasts about the day (how long without a break, which of them to show, and the quiet hours - on one line, separated by `;`) respectively. Field-by-field details live on [Configuration](/concepts/configuration/) - this page only tracks what the wizard asks and in what order.
+The remaining five modules configure the productivity thresholds, report output (directory, filename template, language, template name), the task-discovery ignore list, Jira inbox polling (interval, notifications, sort field, custom fields), and the watcher's own toasts about the day (how long without a break, how long an absence it asks about, which of them to show, and the quiet hours - on one line, separated by `;`) respectively. Field-by-field details live on [Configuration](/concepts/configuration/) - this page only tracks what the wizard asks and in what order.
 
 ## Configuration file location
 

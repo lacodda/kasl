@@ -19,8 +19,8 @@
 //! chain only the shell can build. `IShellLinkW` builds it; `winapi` already
 //! ships the interface.
 
-use crate::libs::issue_key;
 use crate::libs::toast_action::{ToastAction, shortcut_dir};
+use crate::libs::{by_hand, issue_key};
 use anyhow::{Context, Result, bail};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
@@ -47,6 +47,10 @@ const CLSID_SHELL_LINK: CLSID = CLSID {
     Data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
 };
 
+/// How old a shortcut is when the notification centre has long dropped its
+/// toast: Windows keeps one for three days.
+const TOAST_IS_GONE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
 /// Writes (or refreshes) the shortcut for one action on one issue, and
 /// returns the `file:` URI a toast button should launch.
 ///
@@ -58,7 +62,9 @@ pub fn ensure(action: ToastAction, issue_key: &str) -> Result<String> {
     issue_key::check(issue_key)?;
 
     let exe = std::env::current_exe().context("cannot find the running kasl executable")?;
-    let path = shortcut_path(&shortcut_dir()?, action, issue_key);
+    let dir = shortcut_dir()?;
+    sweep(&dir);
+    let path = shortcut_path(&dir, action, issue_key);
 
     // The key holds no whitespace or quotes (checked above), so it needs no
     // quoting; the executable path is quoted because it routinely contains
@@ -71,15 +77,37 @@ pub fn ensure(action: ToastAction, issue_key: &str) -> Result<String> {
     Ok(file_uri(&path))
 }
 
-/// Deletes the shortcuts of one issue, whatever action they carry.
+/// Deletes the shortcuts of one issue, whatever action they carry, or of one
+/// pause, whatever reason.
 ///
 /// Called once the issue is decided: a shortcut whose button is gone is only
 /// a file that still runs. Failures are ignored - a leftover shortcut is
 /// harmless, and the next `ensure` overwrites it.
-pub fn forget(issue_key: &str) {
+pub fn forget(about: &str) {
     let Ok(dir) = shortcut_dir() else { return };
     for action in ToastAction::EVERY {
-        let _ = std::fs::remove_file(shortcut_path(&dir, action, issue_key));
+        let _ = std::fs::remove_file(shortcut_path(&dir, action, about));
+    }
+    if let Some((pause, _)) = by_hand::asked(about) {
+        let of_this_pause = format!("{}-{}", ToastAction::Away.as_str(), issue_key::file_stem(&format!("{pause}:")));
+        remove_where(&dir, |file| file.file_name().to_string_lossy().starts_with(&of_this_pause));
+    }
+}
+
+/// Deletes the shortcuts whose toast nobody pressed and nobody can any more.
+fn sweep(dir: &Path) {
+    remove_where(dir, |file| {
+        file.metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|written| written.elapsed().is_ok_and(|age| age > TOAST_IS_GONE))
+    });
+}
+
+fn remove_where(dir: &Path, gone: impl Fn(&std::fs::DirEntry) -> bool) {
+    for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if gone(&file) {
+            let _ = std::fs::remove_file(file.path());
+        }
     }
 }
 

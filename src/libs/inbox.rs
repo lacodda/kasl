@@ -33,11 +33,12 @@ use crate::libs::plugin::Plugin;
 use crate::libs::plugin::events;
 use crate::libs::plugin::manifest::Event;
 use crate::libs::toast::{self, Card};
-use crate::libs::toast_action::{Mailbox, ToastAction};
+use crate::libs::toast_action::{Ask, Mailbox, ToastAction};
 use crate::libs::toast_apply;
 use crate::{msg_info, msg_warning};
 use anyhow::Result;
 use chrono::{Duration, Local, NaiveDateTime};
+use lacodda_toast::Stay;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::process::Command;
 use tracing::{debug, warn};
@@ -883,8 +884,8 @@ pub fn show_urgent_toast(item: &InboxItem, rule: &str) -> bool {
         body: &body,
         url: &item.url,
         about: &item.issue_key,
-        actions: &ToastAction::ALL,
-        urgent: true,
+        asks: Ask::each(&ToastAction::ALL, &item.issue_key),
+        stay: Stay::UntilAnswered,
     })
 }
 
@@ -941,8 +942,8 @@ fn show_raw_toast(title: &str, body: &str, url: &str, about: &str, actions: &[To
         body,
         url,
         about,
-        actions,
-        urgent: false,
+        asks: Ask::each(actions, about),
+        stay: Stay::Short,
     })
 }
 
@@ -1004,7 +1005,11 @@ pub async fn drain_toast_actions() -> Result<usize> {
                     #[cfg(windows)]
                     crate::libs::toast_shortcut::forget(&request.about);
                 }
-                let title = if request.action == ToastAction::EndDay { "kasl" } else { "kasl inbox" };
+                let title = if matches!(request.action, ToastAction::EndDay | ToastAction::Away) {
+                    "kasl"
+                } else {
+                    "kasl inbox"
+                };
                 msg_info!(Message::ToastActionApplied(outcome.summary(&request.about)));
                 // The answer opens the issue, not nothing, where there is one:
                 // a toast that leads nowhere reads as the toast being broken.

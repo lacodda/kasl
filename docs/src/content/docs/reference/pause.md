@@ -10,7 +10,7 @@ you left, and it takes an hour in a meeting room for an hour away.
 ## Usage
 
 ```bash
-kasl pause [REASON] [--work] [--hold]
+kasl pause [REASON] [--work] [--hold] [--toggle]
 ```
 
 - `REASON`: Why, in a word or a few: `lunch`, `dentist`, `"planning meeting"`.
@@ -19,6 +19,8 @@ kasl pause [REASON] [--work] [--hold]
 - `--work`: Count the time away as work, whatever the reason.
 - `--hold`: Last until [`kasl resume`](/reference/resume/), even while the
   keyboard is used.
+- `--toggle`: End the pause that is on, or take one when none is - see
+  [One key for both](#one-key-for-both).
 
 ```console
 $ kasl pause lunch
@@ -83,6 +85,30 @@ $ kasl pause lunch
 ✅ Paused since 13:02: lunch
 ```
 
+## One key for both
+
+On Windows the watcher can hear one key whatever program is in front:
+
+```bash
+kasl config set hotkeys.pause ctrl+alt+p
+```
+
+The first press takes a pause, the next one ends it, and a toast answers each.
+The one that says you are away has a button for every reason that counts as
+work - three at most - so a meeting is one press more. Work ends the pause as
+it ends any other.
+
+A key is a letter, a digit, `f1` to `f24`, or one of `pause`, `space`,
+`insert`, `delete`, `home`, `end`, `pageup`, `pagedown` and the arrows (`left`,
+`right`, `up`, `down`), with any of `ctrl`, `alt`, `shift` and `win` before it.
+A key people type with needs `ctrl`, `alt` or `win`. The watcher asks Windows
+for that combination and is told of nothing else; one another program has
+already is not given to it, and [`kasl doctor`](/reference/doctor/) says so.
+
+On macOS and Linux a program in the background cannot have a key to itself, but
+the desktop can run a command on one. Give it `kasl pause --toggle`, which does
+the same - or `kasl pause meeting --toggle`, for a key of its own.
+
 ## Where the reason goes
 
 Into [`kasl pauses`](/reference/pauses/), the lines under
@@ -102,6 +128,13 @@ kasl pause learning --work --hold
 # Back
 kasl resume
 ```
+
+## Forgot to say?
+
+The watcher records the pause all the same, and after a long one asks: back from
+25 minutes away, you get a toast with the same buttons - *Away for 41m* - and
+one press says it was a meeting. Leave it alone, and it stays a break. See
+[The day's own toasts](/reference/watch/#the-days-own-toasts).
 
 ## Related commands
 

@@ -117,9 +117,9 @@ does not write out the other five monitor settings. The file also gets
 
 A few things happen around the change:
 
-- **The watcher picks it up.** The monitor's thresholds are read when the
-  watcher starts, so a change under `monitor` restarts a running watcher, as
-  `kasl setup` does. Every other block is read again each time it is used.
+- **The watcher picks it up.** The monitor's thresholds and the hotkey are read
+  when the watcher starts, so a change under `monitor` or `hotkeys` restarts a
+  running watcher, as `kasl setup` does. Every other block is read again each time it is used.
 - **An older file is brought up to date.** A file written by an older kasl may
   hold `jira_inbox` (the name of `inbox` before 1.19), or blocks nothing reads
   any more (`server`, `jira.completed_statuses`); the first edit moves or drops

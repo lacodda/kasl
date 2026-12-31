@@ -63,6 +63,23 @@ pub fn file_stem(key: &str) -> String {
     stem
 }
 
+/// Reads back what [`file_stem`] wrote; `None` for anything it would not have.
+pub fn from_file_stem(stem: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(stem.len());
+    let mut rest = stem.as_bytes();
+    while let Some((&first, after)) = rest.split_first() {
+        if first != b'_' {
+            bytes.push(first);
+            rest = after;
+            continue;
+        }
+        let (hex, after) = after.split_at_checked(2)?;
+        bytes.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
+        rest = after;
+    }
+    String::from_utf8(bytes).ok().filter(|text| !text.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

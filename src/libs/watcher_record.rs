@@ -92,6 +92,10 @@ pub struct Record {
     /// When a person last stopped it with `kasl watch --stop`.
     #[serde(default)]
     pub stopped_by_hand_at: Option<NaiveDateTime>,
+    /// Why the watcher does not hear the key in `hotkeys.pause`; none when it
+    /// does, or when there is no such key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotkey: Option<String>,
     /// The latest crashes, oldest first.
     #[serde(default)]
     pub crashes: Vec<Crash>,
@@ -209,6 +213,16 @@ pub fn stopped_by_hand(at: NaiveDateTime) -> Result<()> {
     record.write()
 }
 
+/// Notes why the running watcher has no hotkey, or that nothing is wrong with it.
+pub fn hotkey(trouble: Option<String>) -> Result<()> {
+    let mut record = Record::read();
+    if record.hotkey == trouble {
+        return Ok(());
+    }
+    record.hotkey = trouble;
+    record.write()
+}
+
 /// Writes a crash down, keeping the latest [`KEPT_CRASHES`].
 pub fn crashed(crash: Crash) -> Result<()> {
     let mut record = Record::read();
@@ -304,6 +318,7 @@ mod tests {
             started_at: Some(at(13, 0)),
             stopped_by_hand_at: Some(at(12, 0)),
             crashes: vec![crash(8, 0)],
+            ..Record::default()
         };
         assert_eq!(record.explain(), Absence::Ended);
     }

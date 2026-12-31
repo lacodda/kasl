@@ -217,7 +217,7 @@ The workday itself starts on sustained activity (`activity_threshold`) rather th
 
 ## Toasts About the Day
 
-The watcher says four things by itself: that you have worked two hours without a break, that the day has its hours and is still open - with an **End the day** button - that yesterday's report was never sent, and, on Friday evening, the week in one sentence. Each can be switched off, and [quiet hours](/concepts/configuration/#quiet-hours) keep every toast away - the inbox's included, which are kept and said when the hours end. See [The day's own toasts](/reference/watch/#the-days-own-toasts).
+The watcher says five things by itself: that you have worked two hours without a break, that you were away for 41 minutes - with a button for a meeting, which is no break - that the day has its hours and is still open - with an **End the day** button - that yesterday's report was never sent, and, on Friday evening, the week in one sentence. Each can be switched off, and [quiet hours](/concepts/configuration/#quiet-hours) keep every toast away - the inbox's included, which are kept and said when the hours end. See [The day's own toasts](/reference/watch/#the-days-own-toasts).
 
 ## Triaging the Inbox
 

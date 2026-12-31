@@ -180,6 +180,8 @@ pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
     // What the day itself has to say: a break due, the day left open.
     let mut nudges = tokio::spawn(crate::libs::nudges::run(monitor.away_flag()));
     let mut monitor_task = tokio::spawn(async move { monitor.run().await });
+    // The one key that takes a pause, where there is one.
+    let mut hotkey = tokio::spawn(crate::libs::hotkey::run());
     // Poll the inbox on its own cadence, independent of the monitor.
     let mut inbox = tokio::spawn(crate::libs::inbox::run_poller());
     // Toast buttons are answered on their own, much faster cadence: this is
@@ -199,6 +201,7 @@ pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
         result = &mut mailbox => Err(part_ended("toast mailbox", result.err())),
         result = &mut pulse => Err(part_ended("pulse", result.err())),
         result = &mut nudges => Err(part_ended("day's nudges", result.err())),
+        result = &mut hotkey => Err(part_ended("hotkey", result.err())),
         _ = stop => {
             msg_info!(Message::MonitorShuttingDown);
             Ok(())
@@ -210,6 +213,7 @@ pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
     mailbox.abort();
     pulse.abort();
     nudges.abort();
+    hotkey.abort();
     outcome
 }
 

@@ -56,6 +56,7 @@ pub const SHORTCUT_DIR: &str = "toast-buttons";
 /// issue was resolved in Jira - and is the only button that toast has.
 /// [`ToastAction::EndDay`] is about a day rather than an issue: the one button
 /// of the toast saying the day has reached its hours and is still open.
+/// [`ToastAction::Away`] is about a pause: why it was taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastAction {
     /// Import the issue into local tasks.
@@ -68,6 +69,8 @@ pub enum ToastAction {
     Done,
     /// End a workday, as `kasl end` does.
     EndDay,
+    /// Say why somebody was away.
+    Away,
 }
 
 impl ToastAction {
@@ -79,10 +82,11 @@ impl ToastAction {
             ToastAction::Dismiss => "dismiss",
             ToastAction::Done => "done",
             ToastAction::EndDay => "end-day",
+            ToastAction::Away => "away",
         }
     }
 
-    /// The label the button wears.
+    /// The label the button wears, unless an [`Ask`] gives it another.
     pub fn label(&self) -> &'static str {
         match self {
             ToastAction::Take => "Take",
@@ -90,6 +94,7 @@ impl ToastAction {
             ToastAction::Dismiss => "Dismiss",
             ToastAction::Done => "Mark done",
             ToastAction::EndDay => "End the day",
+            ToastAction::Away => "Say why",
         }
     }
 
@@ -101,6 +106,7 @@ impl ToastAction {
             "dismiss" => Some(ToastAction::Dismiss),
             "done" => Some(ToastAction::Done),
             "end-day" => Some(ToastAction::EndDay),
+            "away" => Some(ToastAction::Away),
             _ => None,
         }
     }
@@ -112,21 +118,48 @@ impl ToastAction {
     pub const ALL: [ToastAction; 3] = [ToastAction::Take, ToastAction::Snooze, ToastAction::Dismiss];
 
     /// Every action any toast can carry, for clearing up after one.
-    pub const EVERY: [ToastAction; 5] = [
+    pub const EVERY: [ToastAction; 6] = [
         ToastAction::Take,
         ToastAction::Snooze,
         ToastAction::Dismiss,
         ToastAction::Done,
         ToastAction::EndDay,
+        ToastAction::Away,
     ];
+}
+
+/// One button of a toast: what a press asks for, and the words on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ask {
+    pub action: ToastAction,
+    /// What it is about, as [`ToastRequest::about`] has it.
+    pub about: String,
+    pub label: String,
+}
+
+impl Ask {
+    /// The button an action usually wears.
+    pub fn new(action: ToastAction, about: &str) -> Self {
+        Self {
+            action,
+            about: about.to_string(),
+            label: action.label().to_string(),
+        }
+    }
+
+    /// The usual buttons of several actions about one thing.
+    pub fn each(actions: &[ToastAction], about: &str) -> Vec<Self> {
+        actions.iter().map(|action| Self::new(*action, about)).collect()
+    }
 }
 
 /// One click, on its way to the daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToastRequest {
     pub action: ToastAction,
-    /// What the button was about: an issue's key, or for
-    /// [`ToastAction::EndDay`] the day's date, `2026-12-11`.
+    /// What the button was about: an issue's key; for [`ToastAction::EndDay`]
+    /// the day's date, `2026-12-11`; for [`ToastAction::Away`] the pause and
+    /// the reason, as [`crate::libs::by_hand::asks`] writes them.
     pub about: String,
 }
 

@@ -20,11 +20,14 @@ use kasl::db::db::Db;
 use kasl::db::held_toasts::{Held, HeldToasts};
 use kasl::db::inbox::{Inbox, InboxUpsert};
 use kasl::db::migrations::MigrationManager;
+use kasl::db::pauses::Pauses;
 use kasl::db::report_deliveries::{ReportDeliveries, SI};
 use kasl::db::tasks::Tasks;
 use kasl::db::workdays::Workdays;
-use kasl::libs::config::{Config, InboxConfig, NotificationsConfig};
+use kasl::libs::by_hand;
+use kasl::libs::config::{Config, InboxConfig, MonitorConfig, NotificationsConfig};
 use kasl::libs::data_storage::DataStorage;
+use kasl::libs::hotkey;
 use kasl::libs::inbox::{ToastBudget, release_held, sync_jira, wake_snoozed};
 use kasl::libs::nudges::Nudger;
 use kasl::libs::task::Task;
@@ -80,6 +83,7 @@ fn labels(toast: &Value) -> Vec<&str> {
 fn silent() -> NotificationsConfig {
     NotificationsConfig {
         break_after: 0,
+        away_after: 0,
         day_open: false,
         report_unsent: false,
         week: false,
@@ -165,6 +169,146 @@ async fn a_break_is_suggested_once_a_stretch_and_only_to_somebody_at_work() {
         );
     }
     assert_eq!(nudger.look(woke + Duration::minutes(120)).await.unwrap(), Some("break"));
+}
+
+/// Presses a button of a toast shown, by its label: what the toast's shortcut
+/// or the desktop would post.
+async fn press(toast: &Value, label: &str) -> Applied {
+    let buttons = toast["buttons"].as_array().unwrap();
+    let index = buttons
+        .iter()
+        .position(|button| button["label"] == label)
+        .unwrap_or_else(|| panic!("no {label}: {toast}"));
+    let pause = Pauses::new()
+        .unwrap()
+        .conn
+        .lock()
+        .query_row("SELECT id FROM pauses", [], |row| row.get(0))
+        .unwrap();
+    let ask = &by_hand::asks(pause).unwrap()[index];
+    toast_apply::apply(&ToastRequest::new(ask.action, &ask.about)).await.unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn a_long_time_away_is_asked_about_once_and_a_press_says_what_it_was() {
+    let desk = Desk::new();
+    Config {
+        notifications: Some(NotificationsConfig { away_after: 25, ..silent() }),
+        monitor: Some(MonitorConfig {
+            work_reasons: vec!["meeting".to_string(), "on call".to_string()],
+            ..MonitorConfig::default()
+        }),
+        ..Config::default()
+    }
+    .save()
+    .unwrap();
+    let at = NaiveDate::from_ymd_opt(2026, 10, 7).unwrap().and_hms_opt(14, 0, 0).unwrap();
+    workday(at.date(), at - Duration::hours(5), None);
+    let pauses = Pauses::new().unwrap();
+    let from = at - Duration::minutes(41);
+    pauses.insert_whole(from, at).unwrap();
+
+    let away = Arc::new(AtomicBool::new(true));
+    let mut nudger = Nudger::new(Arc::clone(&away));
+    assert_eq!(nudger.look(at).await.unwrap(), None, "still away");
+    away.store(false, Ordering::Relaxed);
+    assert_eq!(nudger.look(at + Duration::minutes(1)).await.unwrap(), Some("away"));
+    assert_eq!(nudger.look(at + Duration::minutes(2)).await.unwrap(), None, "asked already");
+
+    let toasts = desk.toasts();
+    assert_eq!(desk.titles(), ["Away for 41m"]);
+    assert_eq!(labels(&toasts[0]), ["Meeting", "On call"]);
+    assert!(toasts[0]["body"].as_str().unwrap().starts_with("13:19 - 14:00."), "{toasts:?}");
+
+    let named = press(&toasts[0], "On call").await;
+    assert_eq!(named.summary(""), "13:19 - 14:00: on call (work)");
+    let today = Workdays::new().unwrap().fetch(at.date()).unwrap().unwrap();
+    let of_the_day = || pauses.get_workday_pauses(&today).unwrap();
+    assert_eq!(of_the_day().len(), 1);
+    assert!(of_the_day()[0].work && of_the_day()[0].protected);
+
+    // Pressed again, from the notification centre: the answer stands.
+    assert_eq!(press_again(&pauses).await, named);
+
+    // Taken back, it is the pause the watcher saw.
+    let id = of_the_day()[0].id;
+    pauses.delete(id).unwrap();
+    assert_eq!(of_the_day().len(), 1);
+    assert!(!of_the_day()[0].work);
+}
+
+/// The first button of the pause the watcher saw, pressed once more.
+async fn press_again(pauses: &Pauses) -> Applied {
+    let id = pauses
+        .conn
+        .lock()
+        .query_row("SELECT id FROM pauses WHERE protected = 0", [], |row| row.get(0))
+        .unwrap();
+    let ask = &by_hand::asks(id).unwrap()[0];
+    toast_apply::apply(&ToastRequest::new(ask.action, &ask.about)).await.unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn what_is_not_worth_asking_about_is_not_asked() {
+    let desk = Desk::new();
+    configure(NotificationsConfig { away_after: 25, ..silent() });
+    let at = NaiveDate::from_ymd_opt(2026, 10, 7).unwrap().and_hms_opt(14, 0, 0).unwrap();
+    let hours = |hours| at - Duration::hours(hours);
+    let minutes = |minutes| at - Duration::minutes(minutes);
+    workday(at.date(), hours(5), None);
+    let pauses = Pauses::new().unwrap();
+
+    pauses.insert_whole(hours(4), hours(3)).unwrap();
+    assert_eq!(nudger().look(at).await.unwrap(), None, "back for three hours");
+    pauses.insert_whole(minutes(30), minutes(6)).unwrap();
+    assert_eq!(nudger().look(at).await.unwrap(), None, "short");
+    pauses.insert_manual(minutes(40), Duration::minutes(38), true, Some("lunch")).unwrap();
+    assert_eq!(nudger().look(at).await.unwrap(), None, "said already");
+    assert_eq!(desk.toasts().len(), 0);
+
+    // Nothing it could be but a break.
+    pauses.conn.lock().execute("DELETE FROM pauses", []).unwrap();
+    pauses.insert_whole(minutes(40), minutes(2)).unwrap();
+    Config {
+        notifications: Some(NotificationsConfig { away_after: 25, ..silent() }),
+        monitor: Some(MonitorConfig {
+            work_reasons: Vec::new(),
+            ..MonitorConfig::default()
+        }),
+        ..Config::default()
+    }
+    .save()
+    .unwrap();
+    assert_eq!(nudger().look(at).await.unwrap(), None);
+    configure(NotificationsConfig { away_after: 25, ..silent() });
+    assert_eq!(nudger().look(at).await.unwrap(), Some("away"), "and with a reason to offer it is asked");
+}
+
+#[tokio::test]
+#[serial]
+async fn the_hotkey_takes_a_pause_and_ends_it_and_says_so() {
+    let desk = Desk::new();
+    configure(NotificationsConfig {
+        quiet_hours: vec!["mon-sun 00:00-24:00".to_string()],
+        ..silent()
+    });
+    let at = NaiveDate::from_ymd_opt(2026, 10, 7).unwrap().and_hms_opt(14, 0, 0).unwrap();
+    hotkey::pressed(at);
+    workday(at.date(), at - Duration::hours(5), None);
+    hotkey::pressed(at);
+    let toasts = desk.toasts();
+    assert_eq!(labels(&toasts[1]), ["Meeting"], "in the quiet hours too: somebody has just pressed");
+    assert_eq!(press(&toasts[1], "Meeting").await.summary(""), "Paused since 14:00: meeting (work)");
+    hotkey::pressed(at + Duration::minutes(25));
+    hotkey::pressed(at + Duration::minutes(30));
+    hotkey::pressed(at + Duration::minutes(30));
+
+    assert_eq!(desk.titles(), ["Not paused", "Paused at 14:00", "Back after 25m", "Paused at 14:30", "Back"]);
+    let toasts = desk.toasts();
+    assert_eq!(toasts[2]["body"], "14:00 - 14:25: meeting (work)");
+    assert_eq!(toasts[4]["body"], "Less than a minute: nothing is recorded.");
 }
 
 #[tokio::test]

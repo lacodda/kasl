@@ -33,12 +33,13 @@ Running `kasl watch` with no options starts the background daemon - the normal w
 
 ## The day's own toasts
 
-While you work, the watcher looks at the day once a minute and says four
+While you work, the watcher looks at the day once a minute and says five
 things, each in a desktop toast:
 
 | Toast | When | Setting |
 | --- | --- | --- |
 | **Time for a break** | Two hours of work without one, and again after two more. Five minutes away from the keyboard is a break, so is one taken with [`kasl pause`](/reference/pause/) or recorded with `pauses add --keep` - unless it was a meeting - and so is the machine asleep | `notifications.break_after`, in minutes; `0` is never |
+| **Away for 41m** | Within a minute of coming back from 25 minutes away or more. It is a break unless you say otherwise: a button for each of `monitor.work_reasons`, three at most, says it was [work](/reference/pause/#a-meeting-is-work), and the day gets its hours back. Not asked about a pause you took or recorded yourself, nor when that list is empty | `notifications.away_after`, in minutes; `0` is never |
 | **The day is still open** | Once a day, when today's work reaches `productivity.workday_hours`. Its button, **End the day**, does what [`kasl end`](/reference/end/) does | `notifications.day_open` |
 | **Thursday's report was not sent** | Once, at the start of the next day you work. Only where a report has somewhere to go - SiServer, or a plugin that hears `report_ready` - and with SiServer set up it is SiServer that has to have taken it. Looks back a week; imported days are not asked after | `notifications.report_unsent` |
 | **This week** | Once a week, on Friday from 17:00: `39h 9m worked, 8 tasks (6 done), 2 stretches over 3h without a break.` Somebody away on Friday hears it by Tuesday evening. [`kasl week`](/reference/week/) has the days | `notifications.week` |
@@ -46,8 +47,9 @@ things, each in a desktop toast:
 They come one at a time, and only to somebody who is there: none appears in a
 pause, before the workday has started, or in the
 [quiet hours](/concepts/configuration/#quiet-hours). An unsent report and the
-week are said once those end; a break and an open day are not worth saying
-later.
+week are said once those end; the others are not worth saying later. The answer
+stands over what the watcher saw, as `pauses add --reason meeting` would:
+`kasl pauses remove` takes it back, and leaves the break.
 
 ```bash
 kasl config set notifications.break_after 90
@@ -82,7 +84,8 @@ by the MCP server, or in a [demo](/reference/demo/).
 
 The background watcher is two processes. `kasl watch` starts a small
 **keeper**, and the keeper runs the watcher itself as its child: the monitor,
-the inbox poller, the toast buttons, the day's own toasts, the pulse. When the watcher ends with a
+the inbox poller, the toast buttons, the day's own toasts, the pulse, the
+[hotkey](/reference/pause/#one-key-for-both). When the watcher ends with a
 failure - a panic, an error, a signal - the keeper writes the crash down with
 the watcher's last words, and starts it again: five seconds later the first
 time, then after 15, 30 and 60 seconds. A watcher that crashes five times

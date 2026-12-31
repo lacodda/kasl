@@ -262,6 +262,10 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notifications: Option<NotificationsConfig>,
 
+    /// The keys the watcher hears whatever program is in front.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotkeys: Option<HotkeysConfig>,
+
     /// What each plugin has been told, by its name (`gitlab` for
     /// `kasl-plugin-gitlab`). A plugin is used because it is installed, not
     /// because it is listed here; this holds only its settings. Written by
@@ -420,6 +424,11 @@ pub struct NotificationsConfig {
     #[schemars(range(min = 0, max = 1440))]
     pub break_after: u64,
 
+    /// Minutes away after which a toast asks, once you are back, whether it
+    /// was a break or one of `monitor.work_reasons`. 0 is never.
+    #[schemars(range(min = 0, max = 1440))]
+    pub away_after: u64,
+
     /// Whether to say that the day has reached its hours
     /// (`productivity.workday_hours`) and is still open.
     pub day_open: bool,
@@ -442,12 +451,24 @@ impl Default for NotificationsConfig {
     fn default() -> Self {
         Self {
             break_after: 120,
+            // A half-hour meeting is a few minutes less of quiet.
+            away_after: 25,
             day_open: true,
             report_unsent: true,
             week: true,
             quiet_hours: Vec::new(),
         }
     }
+}
+
+/// The keys kasl's watcher hears whatever program is in front.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct HotkeysConfig {
+    /// Takes a pause, and ends the one that is on: `ctrl+alt+p`. Windows only;
+    /// elsewhere the desktop's own shortcuts run `kasl pause --toggle`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pause: Option<String>,
 }
 
 /// A user-configured Jira custom field for inbox sync / display.

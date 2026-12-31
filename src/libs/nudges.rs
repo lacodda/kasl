@@ -1,11 +1,15 @@
 //! The day's own toasts: a break is due, the day is open, the report was not
 //! sent, the week in one sentence.
 //!
+//! And the one question it has: whether a long time away was a break.
+//!
 //! A part of the watcher looks once a minute ([`run`]) and says at most one
 //! thing at a time, only to somebody who is there: the watcher sees no pause,
 //! and today's workday has been opened by activity. What each nudge waits for
 //! is one function here, so a rule can be read - and tested - on its own:
 //!
+//! - [`came_back`] - back within the last half an hour from
+//!   `notifications.away_after` minutes away that nobody has named;
 //! - [`break_due`] - the stretch without a break has reached
 //!   `notifications.break_after`, and again after as many more minutes;
 //! - the day open - today's work, as the report counts it, has reached
@@ -19,10 +23,13 @@
 
 use crate::db::imports;
 use crate::db::nudges::Nudges;
+use crate::db::pauses::Pauses;
 use crate::db::report_deliveries::{ReportDeliveries, SI, UNKNOWN};
 use crate::db::workdays::{Workday, Workdays};
+use crate::libs::by_hand;
 use crate::libs::config::{Config, NotificationsConfig};
 use crate::libs::formatter::format_span;
+use crate::libs::pause::Pause;
 use crate::libs::plugin::events;
 use crate::libs::plugin::manifest::Event;
 use crate::libs::quiet_hours::{QuietHours, QuietProblem};
@@ -30,10 +37,11 @@ use crate::libs::report::DayWork;
 use crate::libs::stretch;
 use crate::libs::summary::week_bounds;
 use crate::libs::toast::{self, Card};
-use crate::libs::toast_action::ToastAction;
+use crate::libs::toast_action::{Ask, ToastAction};
 use crate::libs::week::Week;
 use anyhow::Result;
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Weekday};
+use lacodda_toast::Stay;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tracing::{debug, warn};
@@ -53,7 +61,11 @@ const WEEK_HOUR: u32 = 17;
 /// on a Friday off, Monday is the first moment to say it.
 const WEEK_IS_NEWS: Duration = Duration::days(4);
 
+/// How long after coming back the time away is still fresh enough to ask about.
+const BACK_IS_NEWS: Duration = Duration::minutes(30);
+
 /// The kinds of nudge given once about one thing, as the record files them.
+const AWAY: &str = "away";
 const DAY_OPEN: &str = "day-open";
 const REPORT: &str = "report";
 const WEEK: &str = "week";
@@ -106,6 +118,10 @@ impl Nudger {
             return Ok(None);
         };
 
+        // First, while whoever came back remembers where from.
+        if today.end.is_none() && nudge_away(&wanted, &today, now)? {
+            return Ok(Some(AWAY));
+        }
         if wanted.report_unsent && self.nudge_report(&config, now.date()).await? {
             return Ok(Some(REPORT));
         }
@@ -152,7 +168,7 @@ impl Nudger {
         if wanted.break_after == 0 {
             return Ok(false);
         }
-        let pauses = crate::db::pauses::Pauses::new()?.get_workday_pauses(today)?;
+        let pauses = Pauses::new()?.get_workday_pauses(today)?;
         let Some(stretch) = stretch::between_breaks(today, &pauses, now).pop() else {
             return Ok(false);
         };
@@ -170,8 +186,8 @@ impl Nudger {
             ),
             url: "",
             about: "break",
-            actions: &[],
-            urgent: false,
+            asks: Vec::new(),
+            stay: Stay::Short,
         }))
     }
 
@@ -271,6 +287,50 @@ fn nudge_week(now: NaiveDateTime) -> Result<bool> {
     )
 }
 
+/// Asks whether a long time away was a break or work.
+///
+/// Left alone, it stays the pause it is: the question is worth asking only
+/// because a meeting looks like lunch from here.
+fn nudge_away(wanted: &NotificationsConfig, today: &Workday, now: NaiveDateTime) -> Result<bool> {
+    if wanted.away_after == 0 {
+        return Ok(false);
+    }
+    let pauses = Pauses::new()?.get_workday_pauses(today)?;
+    let Some((pause, end)) = came_back(&pauses, now, Duration::minutes(wanted.away_after as i64)) else {
+        return Ok(false);
+    };
+    let about = pause.id.to_string();
+    let mut given = Nudges::new()?;
+    if given.given(AWAY, &about)? {
+        return Ok(false);
+    }
+    let asks = by_hand::asks(i64::from(pause.id))?;
+    if asks.is_empty() {
+        return Ok(false);
+    }
+    given.give(AWAY, &about)?;
+    Ok(toast::show(&Card {
+        title: &format!("Away for {}", format_span(&(end - pause.start))),
+        body: &format!(
+            "{} - {}. Recorded as a break, unless you were working.",
+            pause.start.format("%H:%M"),
+            end.format("%H:%M")
+        ),
+        url: "",
+        about: &about,
+        asks,
+        stay: Stay::Long,
+    }))
+}
+
+/// The pause somebody has just come back from, and when, if it was `long`
+/// enough and nobody has said what it was.
+fn came_back(pauses: &[Pause], now: NaiveDateTime, long: Duration) -> Option<(&Pause, NaiveDateTime)> {
+    let last = pauses.last().filter(|pause| !pause.protected)?;
+    let end = last.end.filter(|end| *end <= now && now - *end < BACK_IS_NEWS)?;
+    (end - last.start >= long).then_some((last, end))
+}
+
 async fn nudge_day_open(config: &Config, today: &Workday, now: NaiveDateTime) -> Result<bool> {
     let hours = config.productivity.clone().unwrap_or_default().workday_hours;
     let enough = Duration::seconds((hours * 3600.0) as i64);
@@ -316,8 +376,8 @@ fn say_once(kind: &'static str, about: &str, title: &str, body: &str, actions: &
         body,
         url: "",
         about,
-        actions,
-        urgent: false,
+        asks: Ask::each(actions, about),
+        stay: Stay::Short,
     }))
 }
 

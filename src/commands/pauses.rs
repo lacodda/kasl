@@ -23,15 +23,15 @@
 //! kasl pauses add --start 10:00 --minutes 60 --reason meeting
 //!
 //! # Another program says what the last 40 minutes were
-//! kasl pauses add --minutes 40 --reason learning --work --from hilvan
+//! kasl pauses add --minutes 40 --reason learning --work --from tutor
 //!
 //! # Remove a pause by id
 //! kasl pauses remove 42
 //! ```
 
-use crate::commands::pause::{aside, worded};
 use crate::db::pauses::{Pauses, Shown};
 use crate::db::workdays::Workdays;
+use crate::libs::by_hand::{aside, worded};
 use crate::libs::config::Config;
 use crate::libs::formatter::parse_date;
 use crate::libs::json;

@@ -16,7 +16,7 @@
 use crate::libs::config::Config;
 use crate::libs::data_storage::DataStorage;
 use crate::libs::quiet_hours::QuietHours;
-use crate::libs::toast_action::{Mailbox, ToastAction, ToastRequest};
+use crate::libs::toast_action::{Ask, Mailbox, ToastRequest};
 use chrono::{Local, NaiveDateTime};
 use lacodda_toast::{Button, Press, Sender, Stay, Toast};
 use std::path::PathBuf;
@@ -33,17 +33,17 @@ const ICON_FILE: &str = "toast-logo.png";
 const RECORD_ENV: &str = "KASL_TOASTS";
 
 /// One toast, as the part of kasl that has something to say puts it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Card<'a> {
     pub title: &'a str,
     pub body: &'a str,
     /// What a click on the toast opens; empty when there is nothing to open.
     pub url: &'a str,
-    /// What the buttons are about: an issue's key, or a date.
+    /// What it is about, for the log: an issue's key, or a date.
     pub about: &'a str,
-    pub actions: &'a [ToastAction],
-    /// Stays on screen until acted on, where the system allows it.
-    pub urgent: bool,
+    pub asks: Vec<Ask>,
+    /// How long it stays on screen, where the system allows a choice.
+    pub stay: Stay,
 }
 
 /// Shows a toast; whether it appeared.
@@ -51,18 +51,18 @@ pub struct Card<'a> {
 /// A toast is never worth failing the work that led to it, so a failure is
 /// logged and answered with `false`.
 pub fn show(card: &Card) -> bool {
-    let mut toast = Toast::new(card.title, card.body).stay(if card.urgent { Stay::UntilAnswered } else { Stay::Short });
+    let mut toast = Toast::new(card.title, card.body).stay(card.stay);
     if !card.url.is_empty() {
         toast = toast.open(card.url);
     }
-    for button in buttons(card.about, card.actions) {
+    for button in buttons(&card.asks) {
         toast = toast.button(button);
     }
 
     let url = card.url.to_string();
     let about = card.about.to_string();
-    let actions = card.actions.to_vec();
-    match sender().show(&toast, move |press| pressed(press, &url, &about, &actions)) {
+    let asks = card.asks.clone();
+    match sender().show(&toast, move |press| pressed(press, &url, &about, &asks)) {
         Ok(shown) => {
             if let Some(reason) = shown.unsigned {
                 debug!("The toast about {} went out without kasl's name: {}", card.about, reason);
@@ -107,13 +107,12 @@ fn sender() -> Sender {
 /// toast with two buttons is still useful, and a toast that failed to appear
 /// because of a file permission would not be.
 #[cfg(windows)]
-fn buttons(about: &str, actions: &[ToastAction]) -> Vec<Button> {
-    actions
-        .iter()
-        .filter_map(|action| match crate::libs::toast_shortcut::ensure(*action, about) {
-            Ok(uri) => Some(Button::new(action.label()).open(uri)),
+fn buttons(asks: &[Ask]) -> Vec<Button> {
+    asks.iter()
+        .filter_map(|ask| match crate::libs::toast_shortcut::ensure(ask.action, &ask.about) {
+            Ok(uri) => Some(Button::new(&ask.label).open(uri)),
             Err(error) => {
-                warn!("No {} button on the toast about {}: {}", action.as_str(), about, error);
+                warn!("No {} button on the toast about {}: {}", ask.action.as_str(), ask.about, error);
                 None
             }
         })
@@ -122,15 +121,15 @@ fn buttons(about: &str, actions: &[ToastAction]) -> Vec<Button> {
 
 /// Elsewhere the press comes back to this process; there is nothing to point at.
 #[cfg(not(windows))]
-fn buttons(_about: &str, actions: &[ToastAction]) -> Vec<Button> {
-    actions.iter().map(|action| Button::new(action.label())).collect()
+fn buttons(asks: &[Ask]) -> Vec<Button> {
+    asks.iter().map(|ask| Button::new(&ask.label)).collect()
 }
 
 /// Carries out a press that came back to this process, as it does on Linux.
 ///
 /// A button is posted to the mailbox rather than applied here, so a decision
 /// is settled in one place on every system: the drain.
-fn pressed(press: Press, url: &str, about: &str, actions: &[ToastAction]) {
+fn pressed(press: Press, url: &str, about: &str, asks: &[Ask]) {
     match press {
         Press::Body if url.is_empty() => {}
         Press::Body => {
@@ -139,7 +138,7 @@ fn pressed(press: Press, url: &str, about: &str, actions: &[ToastAction]) {
             }
         }
         Press::Button(index) => {
-            let Some(action) = actions.get(index) else { return };
+            let Some(Ask { action, about, .. }) = asks.get(index) else { return };
             match Mailbox::open().and_then(|mailbox| mailbox.post(&ToastRequest::new(*action, about))) {
                 Ok(()) => debug!("Posted {} {} from a toast button", action.as_str(), about),
                 Err(error) => warn!("Failed to post {} {} from a toast button: {}", action.as_str(), about, error),

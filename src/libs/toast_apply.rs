@@ -11,11 +11,13 @@
 
 use crate::db::inbox::Inbox;
 use crate::db::tasks::Tasks;
+use crate::libs::by_hand;
 use crate::libs::day_end::{self, Closed};
 use crate::libs::inbox_filter;
 use crate::libs::inbox_rules;
 use crate::libs::inbox_source;
 use crate::libs::jira_bridge::{Goal, MoveOptions, Moved};
+use crate::libs::pause::Pause;
 use crate::libs::task::{Task, TaskFilter};
 use crate::libs::toast_action::{ToastAction, ToastRequest};
 use anyhow::Result;
@@ -55,6 +57,10 @@ pub enum Applied {
     DayOver { date: NaiveDate, end: NaiveDateTime },
     /// No workday is recorded on that date.
     NoDay,
+    /// The pause is now known for what it was.
+    Named(Pause),
+    /// The pause was removed between the toast and the press.
+    NoPause,
 }
 
 impl Applied {
@@ -83,6 +89,11 @@ impl Applied {
             Applied::DayEnded { date, end } => format!("{} ended at {}", date.format("%A"), end.format("%H:%M")),
             Applied::DayOver { date, end } => format!("{} was ended already, at {}", date.format("%A"), end.format("%H:%M")),
             Applied::NoDay => format!("No workday is recorded on {key}"),
+            Applied::Named(pause) => match pause.end {
+                Some(end) => format!("{} - {}{}", pause.start.format("%H:%M"), end.format("%H:%M"), by_hand::aside(pause)),
+                None => format!("Paused since {}{}", pause.start.format("%H:%M"), by_hand::aside(pause)),
+            },
+            Applied::NoPause => "That pause is not there any more".to_string(),
         }
     }
 
@@ -125,6 +136,10 @@ pub async fn apply(request: &ToastRequest) -> Result<Applied> {
         ToastAction::Dismiss => dismiss(&request.about),
         ToastAction::Done => complete(&request.about),
         ToastAction::EndDay => end_day(&request.about),
+        ToastAction::Away => {
+            let (pause, reason) = by_hand::asked(&request.about).ok_or_else(|| anyhow::anyhow!("'{}' names no pause", request.about))?;
+            Ok(by_hand::name(pause, &reason)?.map_or(Applied::NoPause, Applied::Named))
+        }
     }
 }
 

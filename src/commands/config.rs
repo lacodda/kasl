@@ -212,9 +212,9 @@ fn after_edit(key: &Key, edited: &Edited) -> Result<()> {
     if !edited.elsewhere.is_empty() {
         msg_warning!(Message::ConfigOtherProblems(edited.elsewhere.len()));
     }
-    // The monitor's thresholds are read once, when the watcher starts; every
+    // The monitor's thresholds and the hotkey are read once, when the watcher starts; every
     // other block is read again each time it is used.
-    if key.segments()[0] == "monitor" && daemon::is_running() {
+    if ["monitor", "hotkeys"].contains(&key.segments()[0].as_str()) && daemon::is_running() {
         msg_info!(Message::WatcherStoppingForConfig);
         daemon::stop()?;
         msg_info!(Message::WatcherRestartingAfterConfig);

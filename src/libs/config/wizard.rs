@@ -256,6 +256,10 @@ fn configure_notifications(default: NotificationsConfig) -> Result<Notifications
         .with_prompt(Message::PromptBreakAfter.to_string())
         .default(default.break_after)
         .interact_text()?;
+    let away_after: u64 = Input::with_theme(&ColorfulTheme::default())
+        .with_prompt(Message::PromptAwayAfter.to_string())
+        .default(default.away_after)
+        .interact_text()?;
     let day_open = ask(Message::PromptNotifyDayOpen, default.day_open)?;
     let report_unsent = ask(Message::PromptNotifyReportUnsent, default.report_unsent)?;
     let week = ask(Message::PromptNotifyWeek, default.week)?;
@@ -280,6 +284,7 @@ fn configure_notifications(default: NotificationsConfig) -> Result<Notifications
 
     Ok(NotificationsConfig {
         break_after: break_after.min(1440),
+        away_after: away_after.min(1440),
         day_open,
         report_unsent,
         week,

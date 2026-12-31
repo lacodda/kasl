@@ -108,6 +108,9 @@ real time:
 kasl pauses add --start 13:00 --minutes 45 --reason lunch
 ```
 
+Mostly you will not have to: back from a long absence, you get a toast asking
+whether it was a meeting, and one press says yes.
+
 Add `--keep` when the absence is deliberately short and must survive the
 minimum-duration filter.
 

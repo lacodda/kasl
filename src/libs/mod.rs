@@ -20,6 +20,7 @@
 pub mod alias;
 pub mod anon;
 pub mod autostart;
+pub mod by_hand;
 pub mod clock;
 pub mod config;
 pub mod daemon;
@@ -30,6 +31,7 @@ pub mod day_upload;
 pub mod demo;
 pub mod export;
 pub mod formatter;
+pub mod hotkey;
 pub mod import;
 pub mod inbox;
 pub mod inbox_filter;

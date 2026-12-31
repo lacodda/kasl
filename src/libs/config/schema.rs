@@ -12,6 +12,7 @@
 //! functions that read them at run time, on the parts the schema passed.
 
 use super::Config;
+use crate::libs::hotkey::{self, Hotkey};
 use crate::libs::inbox_filter::{InboxPreset, parse_window};
 use crate::libs::inbox_rules::InboxRule;
 use crate::libs::quiet_hours::QuietHours;
@@ -258,6 +259,18 @@ fn check_semantics(doc: &Value, problems: &mut Vec<Problem>) {
         }
     }
 
+    if let Some(text) = doc.pointer("/hotkeys/pause").and_then(Value::as_str) {
+        let trouble = match Hotkey::parse(text) {
+            Err(reason) => Some(format!("no key takes a pause: {reason}")),
+            Ok(_) if !cfg!(windows) => Some(hotkey::ELSEWHERE.to_string()),
+            Ok(_) => None,
+        };
+        problems.extend(trouble.map(|message| Problem {
+            key: "hotkeys.pause".to_string(),
+            message,
+        }));
+    }
+
     let Some(inbox) = doc.get("inbox").or_else(|| doc.get("jira_inbox")) else {
         return;
     };
@@ -404,6 +417,15 @@ mod tests {
         let found = problems(json!({ "inbox": { "presets": { "urgent": { "since": "a week" } } } }));
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].starts_with("inbox.presets.urgent: `--preset urgent` would fail"), "{found:?}");
+    }
+
+    #[test]
+    fn a_key_that_cannot_take_a_pause_says_why() {
+        let found = problems(json!({ "hotkeys": { "pause": "p" } }));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with("hotkeys.pause: no key takes a pause: 'p' needs ctrl"), "{found:?}");
+        let found = problems(json!({ "hotkeys": { "pause": "ctrl+alt+p" } }));
+        assert_eq!(found.is_empty(), cfg!(windows), "{found:?}");
     }
 
     #[test]

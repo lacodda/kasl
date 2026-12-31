@@ -1061,6 +1061,8 @@ The watcher keeps trying; `kasl server status` shows how it goes."
 
     #[display("Minutes of work before a toast suggests a break (0 for never)")]
     PromptBreakAfter,
+    #[display("Minutes away before a toast asks, once you are back, whether it was work (0 for never)")]
+    PromptAwayAfter,
     #[display("Say when the day has reached its hours and is still open?")]
     PromptNotifyDayOpen,
     #[display("Say the next day when a report was not sent?")]

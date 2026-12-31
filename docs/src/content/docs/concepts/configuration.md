@@ -242,6 +242,7 @@ toasts are switched under [Inbox](#inbox).
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `break_after` | `120` | Minutes of work without a break before a toast suggests one, and again after as many more; at most 1440. `0` is never |
+| `away_after` | `25` | Minutes away after which a toast asks, once you are back, whether it was a break or one of `monitor.work_reasons`; at most 1440. `0` is never |
 | `day_open` | `true` | Say that the day has reached its hours (`productivity.workday_hours`) and is still open |
 | `report_unsent` | `true` | Say, the next day at work, that the last day's report was not sent. Only where a report has somewhere to go: SiServer, or a plugin |
 | `week` | `true` | Say the week in one sentence on Friday, from 17:00 |
@@ -282,6 +283,18 @@ kasl config set notifications.break_after 0
 
 An entry that does not read is skipped, and the others still hold;
 `kasl config check` names it.
+
+## Hotkeys
+
+The key the watcher hears whatever program is in front. Windows only: elsewhere
+the desktop's own shortcuts run `kasl pause --toggle`.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `pause` | none | Takes a [pause](/reference/pause/#one-key-for-both), and ends the one that is on: `ctrl+alt+p` |
+
+`kasl config set hotkeys.pause …` restarts a running watcher, so the key works
+at once; `kasl config unset hotkeys.pause` gives it back.
 
 ## kasl-server
 

@@ -516,11 +516,25 @@ impl Done {
 fn watcher_checks(now: NaiveDateTime) -> Vec<Check> {
     let record = Record::read();
     let running = daemon::running_since().zip(daemon::running_pid());
-    vec![
+    let mut checks = vec![
         running_check(running, &record, now),
         autostart_check(),
         crash_check(running.is_some(), &record, now),
-    ]
+    ];
+    if running.is_some() {
+        checks.extend(hotkey_check(&record));
+    }
+    checks
+}
+
+/// The hotkey the running watcher was asked for and does not hear; nothing to
+/// say of one that works, or of none.
+fn hotkey_check(record: &Record) -> Option<Check> {
+    let trouble = record.hotkey.as_ref()?;
+    Some(
+        Check::warning(WATCHER, "hotkey", format!("No key takes a pause - {trouble}"))
+            .fix("give it a free one with `kasl config set hotkeys.pause ctrl+alt+p`, then `kasl watch`"),
+    )
 }
 
 /// Whether a watcher runs, and why not when none does.
@@ -1190,6 +1204,7 @@ mod tests {
             started_at: Some(at(3, 9, 0)),
             stopped_by_hand_at: Some(at(3, 12, 30)),
             crashes: Vec::new(),
+            ..Record::default()
         };
         let check = running_check(None, &stopped, now);
         assert_eq!(check.state, State::Warning);
@@ -1199,6 +1214,7 @@ mod tests {
             started_at: Some(at(3, 9, 0)),
             stopped_by_hand_at: None,
             crashes: vec![crash(3, 14, true)],
+            ..Record::default()
         };
         let check = running_check(None, &crashed, now);
         assert_eq!(check.state, State::Problem);
@@ -1214,6 +1230,7 @@ mod tests {
             started_at: Some(at(3, 9, 0)),
             stopped_by_hand_at: Some(at(3, 12, 30)),
             crashes: Vec::new(),
+            ..Record::default()
         };
         // The person runs --fix to have kasl in working order: a stop by hand
         // is a warning with a fix like the others.
@@ -1226,6 +1243,7 @@ mod tests {
             started_at: Some(at(1, 9, 0)),
             stopped_by_hand_at: None,
             crashes: vec![crash(2, 10, false), crash(3, 14, false)],
+            ..Record::default()
         };
         let check = crash_check(true, &record, at(3, 15, 0));
         assert_eq!(check.state, State::Warning);
@@ -1242,6 +1260,7 @@ mod tests {
             started_at: Some(at(1, 9, 0)),
             stopped_by_hand_at: None,
             crashes: vec![Crash::new(at(1, 9, 0) - chrono::Duration::days(30), "exit code 1", "", false)],
+            ..Record::default()
         };
         let check = crash_check(true, &record, at(3, 15, 0));
         assert_eq!(check.state, State::Ok);

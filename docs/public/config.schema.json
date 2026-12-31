@@ -1,5 +1,16 @@
 {
   "$defs": {
+    "HotkeysConfig": {
+      "additionalProperties": false,
+      "description": "The keys kasl's watcher hears whatever program is in front.",
+      "properties": {
+        "pause": {
+          "description": "Takes a pause, and ends the one that is on: `ctrl+alt+p`. Windows only;\nelsewhere the desktop's own shortcuts run `kasl pause --toggle`.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "InboxConfig": {
       "additionalProperties": false,
       "description": "Settings for the inbox, whichever source its issues come from.",
@@ -280,6 +291,14 @@
       "additionalProperties": false,
       "description": "The toasts about the day, and when no toast appears.\n\nWhat the inbox toasts is the `inbox` block's; the quiet hours here hold\nfor both.",
       "properties": {
+        "away_after": {
+          "default": 25,
+          "description": "Minutes away after which a toast asks, once you are back, whether it\nwas a break or one of `monitor.work_reasons`. 0 is never.",
+          "format": "uint64",
+          "maximum": 1440,
+          "minimum": 0,
+          "type": "integer"
+        },
         "break_after": {
           "default": 120,
           "description": "Minutes of work without a break before a toast suggests one, and again\nafter as many more. 0 is never.",
@@ -510,6 +529,10 @@
     "$schema": {
       "description": "The schema this file follows. kasl writes it, so an editor checks every key.",
       "type": "string"
+    },
+    "hotkeys": {
+      "$ref": "#/$defs/HotkeysConfig",
+      "description": "The keys the watcher hears whatever program is in front."
     },
     "inbox": {
       "$ref": "#/$defs/InboxConfig",
