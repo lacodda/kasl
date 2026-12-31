@@ -26,6 +26,33 @@ pub mod si;
 pub use jira::JiraConfig;
 pub use si::SiConfig;
 
+/// Whether `address` leads to this machine.
+///
+/// `localhost` and the names under it are this machine by definition
+/// (RFC 6761, 6.3).
+pub fn on_this_machine(address: &str) -> bool {
+    let Some(host) = reqwest::Url::parse(address).ok().and_then(|url| url.host_str().map(str::to_ascii_lowercase)) else {
+        return false;
+    };
+    // An IPv6 host comes in brackets.
+    let ip = host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>();
+    let named = host.strip_suffix("localhost").is_some_and(|under| under.is_empty() || under.ends_with('.'));
+    named || ip.is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The start of a client for a service at `addresses`.
+///
+/// What is said to this machine stays on it: no proxy the environment names is
+/// asked to pass it on. Plain HTTP is usual there, and a proxy would be handed
+/// the password or the token in the clear.
+pub(crate) fn client_to(addresses: &[&str]) -> reqwest::ClientBuilder {
+    let client = reqwest::Client::builder();
+    match addresses.iter().any(|address| on_this_machine(address)) {
+        true => client.no_proxy(),
+        false => client,
+    }
+}
+
 /// Authentication attempts before giving up on a password.
 const MAX_RETRY_COUNT: i32 = 3;
 

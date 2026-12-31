@@ -349,7 +349,7 @@ impl Jira {
     /// let jira = Jira::new(&config);
     /// ```
     pub fn new(config: &JiraConfig) -> Self {
-        let client = Client::builder()
+        let client = super::client_to(&[&config.api_url])
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(Duration::from_secs(10))
             .build()

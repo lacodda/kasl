@@ -71,7 +71,7 @@ kasl server connect --url https://kasl.internal --ca-certificate /etc/ssl/compan
 
 The certificate is *added* to the trust store rather than replacing it, so public certificates keep working. There is deliberately no option to turn verification off: that would also accept anyone else's certificate, on a connection carrying a bearer token.
 
-The scheme is never guessed. `http://` and `https://` differ by whether the token crosses the network in the clear, which is not a default worth inventing on your behalf.
+The scheme is never guessed. `http://` and `https://` differ by whether the token crosses the network in the clear, which is not a default worth inventing on your behalf. An `http://` address of another machine is accepted, with a warning before the token is typed and in every `status`. A server on this machine is a different matter: nothing leaves it, and a proxy named in `HTTP_PROXY` is not asked to pass the requests on.
 
 ## `kasl server status`
 
@@ -89,12 +89,17 @@ Configured server: https://kasl.example.com
 https://kasl.example.com is kasl-server vX.Y.Z
 Connected as Kirill Lakhtachev (agent 'laptop')
 server vX.Y.Z - api v1 - ok
+privacy level moderate: This server stores your working hours, when you were
+interrupted, and the names of tasks you logged - but none of the text you typed
+about them. `kasl server manifest` has the whole of it.
 Pulse: on - the last one went 12 s ago (working).
 ```
 
 Each part can fail on its own, and each failure names its own fix - the server unreachable, the token no longer accepted (revoked, or the account deactivated), or a configured server with no token stored, which means connecting again.
 
 The `server ... api ...` line is the pair that decides whether this agent and that server understand each other: the server's own version, and the API version it serves this agent under. Both come from the server rather than being assumed here, so when an upload is refused you can see which two versions are actually talking. Reaching that line at all means they are compatible - the checks above it are what `connect` enforces.
+
+The privacy level is the server's own sentence about what it keeps, asked for at that moment; [`kasl server manifest`](#kasl-server-manifest) is the whole of it. A server that does not say has no such line.
 
 The last line is [the pulse](#kasl-server-pulse). It is read from what the watcher recorded, not from the server, so it is printed whatever the checks above it found - a server that cannot be reached is exactly when "the last one went 20 min ago" is worth reading.
 
@@ -487,6 +492,7 @@ each; the conventions every kasl document keeps are in
   "api_version": "v1",
   "user": "Ada Lovelace",
   "agent": "laptop",
+  "privacy_level": "moderate",
   "problem": null,
   "clock_skew_seconds": 1,
   "pulse": {
@@ -507,7 +513,8 @@ was identified. `problem` is the failure in the words `status` prints for it.
 `clock_skew_seconds` is how far this machine's clock is from the server's,
 positive when this machine is ahead - see [The clock](#the-clock); `null`
 when the server was not reached or its answer carried no date.
-Not connected at all, everything but `connected: false` is `null`.
+`privacy_level` is `full`, `moderate` or `coarse`, and `null` when the server
+did not say. Not connected at all, everything but `connected: false` is `null`.
 
 `kasl server pulse --json` is the `pulse` object on its own. `state` is what
 the last pulse that arrived said - `working`, `paused` or `idle`; `error` is

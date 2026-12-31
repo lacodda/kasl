@@ -853,6 +853,9 @@ pub struct ServerStatus {
     /// Whose token it is, by the server's account.
     pub user: Option<String>,
     pub agent: Option<String>,
+    /// How much the server keeps of a day: `full`, `moderate` or `coarse`;
+    /// `null` when it did not say.
+    pub privacy_level: Option<String>,
     /// The first check that failed, in its words.
     pub problem: Option<String>,
     /// How far this machine's clock is from the server's, positive when this

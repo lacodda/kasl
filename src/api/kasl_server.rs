@@ -487,7 +487,7 @@ impl KaslServer {
     /// replacing it: a company CA for the server and public CAs for
     /// everything else is the normal self-hosted arrangement.
     pub fn new(config: &KaslServerConfig) -> Result<Self> {
-        let mut builder = Client::builder().timeout(REQUEST_TIMEOUT);
+        let mut builder = super::client_to(&[&config.url]).timeout(REQUEST_TIMEOUT);
 
         if let Some(path) = &config.ca_certificate {
             let pem = fs::read(path).with_context(|| format!("cannot read the CA certificate at '{}'", path))?;
@@ -743,6 +743,12 @@ fn classify_failure(status: StatusCode, message: String) -> UploadError {
     } else {
         UploadError::Rejected { status, message }
     }
+}
+
+/// Whether the token and the days would cross a network readable: plain HTTP
+/// to another machine.
+pub fn is_readable_on_the_way(url: &str) -> bool {
+    url.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://")) && !super::on_this_machine(url)
 }
 
 /// Trims a user-typed URL into the form the client stores.

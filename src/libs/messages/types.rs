@@ -706,6 +706,10 @@ The day is unchanged here and stays queued - `kasl server flush` sends it when t
     KaslServerBackfillNothingRecorded, // the database holds no workday at all
     #[display("server {server_version} · api {api_version} · ok")]
     KaslServerCompatibility { server_version: String, api_version: String },
+    #[display("{_0} is plain HTTP to another machine: the token and your days can be read on the way. An https:// address closes that.")]
+    KaslServerReadableOnTheWay(String),
+    #[display("privacy level {level}: {summary} `kasl server manifest` has the whole of it.")]
+    KaslServerPrivacyLevel { level: String, summary: String },
     #[display("Privacy level on this server: {_0}")]
     KaslServerPrivacyHeading(String), // the level, as the server names it
     #[display("{_0}")]

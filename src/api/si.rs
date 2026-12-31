@@ -191,7 +191,7 @@ impl Si {
     /// ```
     pub fn new(config: &SiConfig) -> Self {
         Self {
-            client: Client::new(),
+            client: super::client_to(&[&config.auth_url, &config.api_url]).build().unwrap_or_else(|_| Client::new()),
             config: config.clone(),
             credentials: None,
             retries: 0,

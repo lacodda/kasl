@@ -20,7 +20,7 @@
 //! machine's days under a colleague's name. The server is asked who it thinks
 //! is connecting, and the answer is printed.
 
-use crate::api::kasl_server::{AGENT_TOKEN_PROMPT, AGENT_TOKEN_SECRET, Health, KaslServer, UploadError, normalize_url};
+use crate::api::kasl_server::{AGENT_TOKEN_PROMPT, AGENT_TOKEN_SECRET, Health, KaslServer, UploadError, is_readable_on_the_way, normalize_url};
 use crate::db::calendar::{CalendarDays, first_of};
 use crate::db::server_outbox::ServerOutbox;
 use crate::db::server_pulse::ServerPulse;
@@ -241,6 +241,11 @@ async fn connect(args: ConnectArgs) -> Result<()> {
         msg_warning!(Message::PulseClockSkew(skew));
     }
 
+    // Before the token is typed, while there is still a choice of address.
+    if is_readable_on_the_way(&url) {
+        msg_warning!(Message::KaslServerReadableOnTheWay(url.clone()));
+    }
+
     let secret = Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT);
     let token: String = Password::with_theme(&ColorfulTheme::default())
         .with_prompt(Message::PromptKaslServerToken.to_string())
@@ -308,6 +313,7 @@ pub(crate) async fn status_document() -> Result<json::ServerStatus> {
             api_version: None,
             user: None,
             agent: None,
+            privacy_level: None,
             problem: None,
             clock_skew_seconds: None,
             pulse: None,
@@ -329,6 +335,7 @@ pub(crate) async fn status_document() -> Result<json::ServerStatus> {
         api_version: identity.map(|identity| identity.api_version.clone()),
         user: identity.map(|identity| identity.user_name.clone()),
         agent: identity.map(|identity| identity.agent_name.clone()),
+        privacy_level: check.privacy.as_ref().map(|privacy| privacy.level.clone()),
         problem: check.problem().map(|problem| problem.to_string()),
         pulse: Some(pulse_json(server_config.pulse)?),
     })
@@ -345,6 +352,9 @@ pub(crate) struct ConnectionCheck {
     pub(crate) health: Option<Result<Health, String>>,
     /// Whose token it is, or why the server refused it.
     pub(crate) identity: Option<Result<crate::api::kasl_server::AgentIdentity, String>>,
+    /// What it keeps of a day. `None` as well from a server that does not say,
+    /// which breaks nothing between the two.
+    pub(crate) privacy: Option<crate::api::kasl_server::PrivacyManifest>,
 }
 
 impl ConnectionCheck {
@@ -376,6 +386,7 @@ pub(crate) async fn check_connection(server_config: &KaslServerConfig) -> Result
             token: false,
             health: None,
             identity: None,
+            privacy: None,
         });
     };
 
@@ -386,18 +397,27 @@ pub(crate) async fn check_connection(server_config: &KaslServerConfig) -> Result
             token: true,
             health: Some(health),
             identity: None,
+            privacy: None,
         });
     }
     let identity = client.identify(&token).await.map_err(|error| error.to_string());
+    let privacy = match identity {
+        Ok(_) => client.privacy(&token).await.ok(),
+        Err(_) => None,
+    };
     Ok(ConnectionCheck {
         token: true,
         health: Some(health),
         identity: Some(identity),
+        privacy,
     })
 }
 
 /// Says what the connection checks of `status` found.
 fn report_connection(server_config: &KaslServerConfig, check: ConnectionCheck) {
+    if is_readable_on_the_way(&server_config.url) {
+        msg_warning!(Message::KaslServerReadableOnTheWay(server_config.url.clone()));
+    }
     if !check.token {
         // The config says connected and the keyring disagrees: reconnecting is
         // the fix, and saying so beats a 401 at the next upload.
@@ -438,6 +458,12 @@ fn report_connection(server_config: &KaslServerConfig, check: ConnectionCheck) {
                 server_version: identity.server_version,
                 api_version: identity.api_version,
             });
+            if let Some(privacy) = check.privacy {
+                msg_info!(Message::KaslServerPrivacyLevel {
+                    level: privacy.level,
+                    summary: privacy.summary,
+                });
+            }
         }
         Some(Err(error)) => msg_warning!(Message::KaslServerTokenRejected(error)),
         None => {}
