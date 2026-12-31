@@ -269,9 +269,9 @@ impl View {
         let mut table = Table::new();
         let titles = row!["ID", "START", "END", "DURATION"];
 
-        for (i, b) in pauses.iter().enumerate() {
+        for b in pauses {
             table.add_row(row![
-                i + 1,
+                b.id,
                 b.start.format("%H:%M"),
                 b.end.map(|t| t.format("%H:%M").to_string()).unwrap_or_else(|| "-".to_string()),
                 b.duration
