@@ -11,8 +11,8 @@
 //! use kasl::libs::task::Task;
 //! use kasl::db::workdays::Workday;
 //! use kasl::libs::report::WorkInterval;
+//! use kasl::libs::summary::Summary;
 //! use chrono::{Local, TimeDelta};
-//! use std::collections::HashMap;
 //!
 //! let tasks: Vec<Task> = vec![];
 //! let workday = Workday {
@@ -24,11 +24,11 @@
 //! let intervals: Vec<WorkInterval> = vec![];
 //! let filtered_duration = TimeDelta::zero();
 //! let productivity = 0.0_f64;
-//! let summary_data = (HashMap::new(), String::new(), String::new());
+//! let today = Local::now().date_naive();
 //!
 //! View::tasks(&tasks)?;
 //! View::report(&workday, &intervals, &filtered_duration, &productivity, &tasks)?;
-//! View::sum(&summary_data)?;
+//! View::sum(&Summary::recorded(today, today)?)?;
 //! # Ok(())
 //! # }
 //! ```

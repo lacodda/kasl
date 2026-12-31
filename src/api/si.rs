@@ -279,13 +279,10 @@ impl Si {
     /// #     api_url: "https://api.company.com".to_string(),
     /// # };
     /// let mut si = Si::new(&config);
-    /// let today = Local::now().date_naive();
     ///
-    /// if si.is_last_working_day_of_month(&today)? {
-    ///     let status = si.send_monthly(&today).await?;
-    ///     if status.is_success() {
-    ///         println!("Monthly report submitted");
-    ///     }
+    /// let status = si.send_monthly(&Local::now().date_naive()).await?;
+    /// if status.is_success() {
+    ///     println!("Monthly report submitted");
     /// }
     /// # Ok(())
     /// # }
