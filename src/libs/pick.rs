@@ -150,9 +150,13 @@ pub fn pause(pauses: &[Pause], prompt: &str) -> Result<i32> {
         .map(|p| {
             let start = p.start.format("%H:%M");
             let end = p.end.map(|e| e.format("%H:%M").to_string()).unwrap_or_else(|| "…".to_string());
+            let because = match p.because().as_str() {
+                "" => String::new(),
+                because => format!("  {because}"),
+            };
             match p.duration {
-                Some(d) => format!("{start} - {end}  ({} min)", d.num_minutes()),
-                None => format!("{start} - {end}  (ongoing)"),
+                Some(d) => format!("{start} - {end}  ({} min){because}", d.num_minutes()),
+                None => format!("{start} - {end}  (ongoing){because}"),
             }
         })
         .collect();

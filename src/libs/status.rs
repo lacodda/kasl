@@ -10,8 +10,10 @@
 //! disappears instead of showing an empty bracket:
 //!
 //! - **the day** - today's work so far, the figure `kasl report` shows;
-//! - **the watcher** - `paused 12m` while it sees a pause, `watch off` when no
-//!   watcher runs, because then nothing is being recorded at all;
+//! - **the pause** - `paused 12m` while the watcher sees one or `kasl pause`
+//!   took one, `meeting 12m` while time away counts as work;
+//! - **the watcher** - `watch off` when none runs, because then nothing is
+//!   being recorded at all;
 //! - **the inbox** - what is waiting, with the new ones in parentheses.
 //!
 //! Every figure comes from the function its own command uses - the day from
@@ -24,14 +26,17 @@
 
 use crate::api::kasl_server::AgentState;
 use crate::db::inbox::{Inbox, InboxCounts};
-use crate::db::pauses::Pauses;
+use crate::db::pauses::{ByHand, Pauses};
 use crate::db::workdays::{Workday, Workdays};
 use crate::libs::config::Config;
 use crate::libs::formatter::format_span;
 use crate::libs::report::DayWork;
-use crate::libs::{daemon, json, pulse};
+use crate::libs::{anon, daemon, json, pulse};
 use anyhow::Result;
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
+
+/// The longest reason the line has room for.
+const LONGEST_REASON: usize = 24;
 
 /// Today as `kasl status` reads it, once for the line and for `--json`.
 #[derive(Debug, Clone)]
@@ -46,6 +51,8 @@ pub struct Status {
     pub watcher_since: Option<NaiveDateTime>,
     /// When the pause the running watcher has open began.
     pub paused_since: Option<NaiveDateTime>,
+    /// The pause taken with `kasl pause` that is on. It needs no watcher.
+    pub by_hand: Option<ByHand>,
     pub inbox: InboxCounts,
 }
 
@@ -65,6 +72,8 @@ impl Status {
         };
         Ok(Status {
             now,
+            // One from a day before is over, whoever is left to say so.
+            by_hand: Pauses::new()?.by_hand()?.filter(|pause| pause.start.date() == now.date()),
             workday,
             work,
             watcher_since,
@@ -83,12 +92,36 @@ impl Status {
     /// a day closed with `kasl end` is over even while the keyboard is quiet.
     pub fn state(&self) -> Option<AgentState> {
         self.watcher_since?;
-        Some(pulse::presence(self.paused_since.is_some(), self.workday.as_ref()))
+        let paused = self.by_hand.as_ref().map_or(self.paused_since.is_some(), |pause| !pause.work);
+        Some(pulse::presence(paused, self.workday.as_ref()))
     }
 
     /// When the pause began, while the watcher is in one.
     pub fn paused_at(&self) -> Option<NaiveDateTime> {
-        (self.state() == Some(AgentState::Paused)).then_some(self.paused_since).flatten()
+        let since = self.by_hand.as_ref().map(|pause| pause.start).or(self.paused_since);
+        (self.state() == Some(AgentState::Paused)).then_some(since).flatten()
+    }
+
+    /// `paused 12m`, `paused 12m (lunch)`, `meeting 12m`; `None` at the desk.
+    ///
+    /// The reason is a person's text and the line is not: only one a console
+    /// of any code page can show, and a short one, is in it.
+    fn away(&self) -> Option<String> {
+        let Some(pause) = &self.by_hand else {
+            return self.paused_at().map(|since| format!("paused {}", format_span(&(self.now - since))));
+        };
+        let time = format_span(&(self.now - pause.start));
+        let reason = pause
+            .reason
+            .as_deref()
+            .map(anon::reason)
+            .filter(|reason| reason.len() <= LONGEST_REASON && reason.chars().all(|c| c.is_ascii_graphic() || c == ' '));
+        Some(match (pause.work, reason) {
+            (true, Some(reason)) => format!("{reason} {time}"),
+            (true, None) => format!("away {time}"),
+            (false, Some(reason)) => format!("paused {time} ({reason})"),
+            (false, None) => format!("paused {time}"),
+        })
     }
 
     /// The line `kasl status` prints; empty when there is nothing to say.
@@ -97,10 +130,9 @@ impl Status {
         if self.workday.is_some() {
             segments.push(format_span(&self.work));
         }
-        match (self.state(), self.paused_at()) {
-            (None, _) => segments.push("watch off".to_string()),
-            (Some(AgentState::Paused), Some(since)) => segments.push(format!("paused {}", format_span(&(self.now - since)))),
-            _ => {}
+        segments.extend(self.away());
+        if self.watcher_since.is_none() {
+            segments.push("watch off".to_string());
         }
         if self.inbox.total > 0 {
             segments.push(if self.inbox.fresh > 0 {
@@ -124,6 +156,12 @@ impl Status {
             watcher: self.watcher_since.is_some(),
             state: self.state().map(|state| state.as_str()),
             paused_since: self.paused_at(),
+            by_hand: self.by_hand.as_ref().map(|pause| json::ByHand {
+                since: pause.start,
+                reason: pause.reason.as_deref().map(|reason| anon::reason(reason).into_owned()),
+                work: pause.work,
+                hold: pause.held,
+            }),
             inbox: self.inbox.into(),
             line: self.line(),
         }
@@ -154,6 +192,7 @@ mod tests {
             work: Duration::minutes(6 * 60 + 40),
             watcher_since: Some(at(8, 55)),
             paused_since: None,
+            by_hand: None,
             inbox: InboxCounts::default(),
         }
     }
@@ -172,6 +211,58 @@ mod tests {
         assert_eq!(paused.line(), "6h 40m | paused 12m");
         assert_eq!(paused.to_json().state, Some("paused"));
         assert_eq!(paused.to_json().paused_since, Some(at(15, 40)));
+    }
+
+    fn by_hand(reason: Option<&str>, work: bool) -> Option<ByHand> {
+        Some(ByHand {
+            id: 7,
+            start: at(15, 40),
+            reason: reason.map(str::to_string),
+            work,
+            held: false,
+        })
+    }
+
+    #[test]
+    fn a_pause_by_hand_says_why() {
+        let lunch = Status {
+            by_hand: by_hand(Some("lunch"), false),
+            ..status()
+        };
+        assert_eq!(lunch.line(), "6h 40m | paused 12m (lunch)");
+        assert_eq!(lunch.to_json().state, Some("paused"));
+        assert_eq!(lunch.to_json().paused_since, Some(at(15, 40)));
+
+        // Nobody has to watch for a pause somebody took.
+        let unwatched = Status { watcher_since: None, ..lunch };
+        assert_eq!(unwatched.line(), "6h 40m | paused 12m (lunch) | watch off");
+        assert_eq!(unwatched.to_json().by_hand.unwrap().reason.as_deref(), Some("lunch"));
+    }
+
+    #[test]
+    fn a_meeting_is_away_and_working() {
+        let meeting = Status {
+            by_hand: by_hand(Some("meeting"), true),
+            ..status()
+        };
+        assert_eq!(meeting.line(), "6h 40m | meeting 12m");
+        assert_eq!(meeting.to_json().state, Some("working"));
+        assert_eq!(meeting.to_json().paused_since, None);
+    }
+
+    #[test]
+    fn a_reason_the_console_may_garble_stays_out_of_the_line() {
+        // Spelled in escapes: the source is English, the reason need not be.
+        let lunch = "\u{43e}\u{431}\u{435}\u{434}";
+        let paused = |reason, work| Status {
+            by_hand: by_hand(Some(reason), work),
+            ..status()
+        };
+        assert_eq!(paused(lunch, false).line(), "6h 40m | paused 12m");
+        assert_eq!(paused(lunch, true).line(), "6h 40m | away 12m");
+        assert_eq!(paused("two\nlines", false).line(), "6h 40m | paused 12m");
+        assert_eq!(paused("a reason longer than any prompt has room for", false).line(), "6h 40m | paused 12m");
+        assert_eq!(paused(lunch, false).to_json().by_hand.unwrap().reason.as_deref(), Some(lunch));
     }
 
     #[test]

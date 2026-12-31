@@ -265,25 +265,49 @@ impl View {
     }
 
     /// Displays a table of pauses for a given day with total pause time.
+    ///
+    /// The id is the one `kasl pauses remove` takes. The reasons get a column
+    /// on a day that has any, and time away that was work a sum of its own.
     pub fn pauses(pauses: &[Pause], total_pause_time: Duration) -> Result<()> {
         let mut table = Table::new();
-        let titles = row!["ID", "START", "END", "DURATION"];
+        let because: Vec<String> = pauses.iter().map(|pause| anon::pause(pause).because()).collect();
+        let explained = because.iter().any(|because| !because.is_empty());
+        let titles = if explained {
+            row!["ID", "START", "END", "DURATION", "REASON"]
+        } else {
+            row!["ID", "START", "END", "DURATION"]
+        };
 
-        for b in pauses {
-            table.add_row(row![
-                b.id,
-                b.start.format("%H:%M"),
-                b.end.map(|t| t.format("%H:%M").to_string()).unwrap_or_else(|| "-".to_string()),
-                b.duration
+        for (pause, because) in pauses.iter().zip(because) {
+            let mut row = row![
+                pause.id,
+                pause.start.format("%H:%M"),
+                pause.end.map(|t| t.format("%H:%M").to_string()).unwrap_or_else(|| "-".to_string()),
+                pause
+                    .duration
                     .map(|duration: TimeDelta| format_duration(&duration))
                     .unwrap_or_else(|| "--:--".to_string())
-            ]);
+            ];
+            if explained {
+                row.add_cell(Cell::new(&because));
+            }
+            table.add_row(row);
         }
 
         // Add total row
         if !pauses.is_empty() {
+            let mut sums = vec![("TOTAL", total_pause_time)];
+            if pauses.iter().any(|pause| pause.work) {
+                sums.push(("AS WORK", pauses.iter().filter(|pause| pause.work).filter_map(|pause| pause.duration).sum()));
+            }
             table.add_empty_row();
-            table.add_row(row!["TOTAL", "", "", format_duration(&total_pause_time)]);
+            for (name, time) in sums {
+                let mut row = row![name, "", "", format_duration(&time)];
+                if explained {
+                    row.add_cell(Cell::new(""));
+                }
+                table.add_row(row);
+            }
         }
 
         output::print_table(titles, table);

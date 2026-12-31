@@ -9,6 +9,11 @@
 //! sleeps ([`crate::libs::clock`]), so a closed lid is a pause like any other,
 //! and it begins at the last input before it.
 //!
+//! A pause can also be taken by hand (`kasl pause`): the command writes it, and
+//! the loop finds it at its next look and leaves the day to it until `kasl
+//! resume` - or until its owner is seen back at work, which is what happens
+//! when nobody remembers to say so (ADR 0025).
+//!
 //! ```rust,no_run
 //! # async fn f() -> anyhow::Result<()> {
 //! use kasl::libs::config::MonitorConfig;
@@ -29,7 +34,7 @@
 //! # }
 //! ```
 
-use crate::db::pauses::Pauses;
+use crate::db::pauses::{ByHand, Pauses};
 use crate::db::workdays::Workdays;
 use crate::libs::clock::{Moment, since_boot};
 use crate::libs::config::MonitorConfig;
@@ -45,7 +50,7 @@ use tracing::{Level, debug, info, instrument, span, warn};
 /// How often the monitor notes that it is still in its pause.
 const SEEN_EVERY: Duration = Duration::from_secs(60);
 
-/// The two states the loop moves between.
+/// The states the loop moves between.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum State {
     /// Input seen recently; workday end keeps advancing.
@@ -53,6 +58,16 @@ enum State {
 
     /// Inactivity crossed the threshold; waiting for input to close the pause.
     InPause,
+
+    /// In the pause taken by hand with this id.
+    ByHand {
+        id: i64,
+        /// Time away that is work all the same: a meeting.
+        work: bool,
+        /// Whether its owner has left the keyboard since: only somebody who
+        /// left can come back.
+        left: bool,
+    },
 }
 
 /// When the keyboard and the mouse were used, on the clock that counts sleep.
@@ -112,6 +127,13 @@ pub struct Monitor {
     /// open there long after the person came back.
     in_pause: Arc<AtomicBool>,
 
+    /// Whether nobody is at the desk: a pause, or a meeting, which is none.
+    away: Arc<AtomicBool>,
+
+    /// Whether the loop has looked yet. A pause by hand that the first look
+    /// finds was taken before this watcher ran, so nobody saw who left.
+    looked: bool,
+
     /// When the open pause was last noted as seen ([`Pauses::mark_seen`]).
     seen_noted: Option<Duration>,
 
@@ -170,6 +192,8 @@ impl Monitor {
             worked: now,
             state: State::Active,
             in_pause: Arc::new(AtomicBool::new(false)),
+            away: Arc::new(AtomicBool::new(false)),
+            looked: false,
             seen_noted: None,
             listener_stopped: Arc::new(Mutex::new(None)),
         })
@@ -274,13 +298,28 @@ impl Monitor {
     /// - Input after a quiet that no look saw - the machine slept, and was
     ///   woken by a key - is a pause already over, recorded whole.
     /// - Any other input keeps the day going, and starts it when sustained.
+    /// - While a pause taken by hand is on, none of that: see [`Monitor::tick_by_hand`].
     ///
     /// What could not be written is found again by the next look.
     pub fn tick(&mut self, now: Moment) -> Result<()> {
         let quiet = Duration::from_secs(self.config.pause_threshold);
         let seen = self.input.lock().unwrap().last;
         let worked = self.worked;
-        let last = if seen == worked.counted { worked } else { now.earlier(seen) };
+        let last = if seen <= worked.counted { worked } else { now.earlier(seen) };
+
+        let by_hand = self.pauses.by_hand()?;
+        let first_look = !std::mem::replace(&mut self.looked, true);
+        if let Some(pause) = by_hand {
+            return self.tick_by_hand(now, last, &pause, first_look);
+        }
+        if let State::ByHand { .. } = self.state {
+            // `kasl resume`, or the day's end: what comes next is counted from
+            // here, or a quiet from before would be a pause inside the pause.
+            msg_info!(Message::PauseEnded);
+            self.worked = now;
+            self.enter(State::Active);
+            return Ok(());
+        }
 
         match self.state {
             State::InPause if last.counted > worked.counted => {
@@ -291,7 +330,7 @@ impl Monitor {
                 Ok(())
             }
             // The pause goes on, and is seen to.
-            State::InPause => self.note_pause_seen(now),
+            State::InPause | State::ByHand { .. } => self.note_pause_seen(now),
             State::Active if last.counted.saturating_sub(worked.counted) >= quiet => {
                 if self.workdays.fetch(worked.local.date())?.is_some() {
                     msg_info!(Message::PauseStarted);
@@ -318,18 +357,90 @@ impl Monitor {
         }
     }
 
+    /// One look while the pause taken by hand is on.
+    ///
+    /// The keyboard does not end it: the person who said they are on a pause
+    /// may still finish a line, or eat at the desk. It ends with `kasl resume`.
+    /// Forgetting to say so is the usual way it goes, though, and a pause that
+    /// swallows the afternoon is worse than none - so when its owner has been
+    /// away, for a quiet as long as a pause, and then works for
+    /// `activity_threshold`, the pause ends where that work began.
+    ///
+    /// A held pause does not end this way on the day it was taken: somebody
+    /// said they would be at the keyboard. The next day's work ends any.
+    fn tick_by_hand(&mut self, now: Moment, last: Moment, pause: &ByHand, first_look: bool) -> Result<()> {
+        let quiet = Duration::from_secs(self.config.pause_threshold);
+        let worked = self.worked;
+        let mut left = match self.state {
+            State::ByHand { id, left, .. } if id == pause.id => left,
+            state => {
+                msg_info!(Message::PauseStarted);
+                if state == State::InPause {
+                    self.pauses.insert_end_at(pause.start)?;
+                }
+                first_look
+            }
+        };
+
+        let streak = {
+            let mut input = self.input.lock().unwrap();
+            if now.counted.saturating_sub(last.counted) >= quiet {
+                left = true;
+                input.streak = None;
+            } else if last.counted.saturating_sub(worked.counted) >= quiet {
+                left = true;
+                // A quiet no look saw: the streak from before it is over.
+                if input.streak.is_none_or(|streak| streak <= worked.counted) {
+                    input.streak = Some(last.counted);
+                }
+            }
+            input.streak
+        };
+        self.worked = last;
+
+        let released = !pause.held || last.local.date() != pause.start.date();
+        if let Some(streak) = streak
+            && left
+            && released
+            && last.counted > worked.counted
+            && now.counted.saturating_sub(streak) >= Duration::from_secs(self.config.activity_threshold)
+        {
+            self.pauses.end_by_hand(pause, now.earlier(streak).local)?;
+            msg_info!(Message::PauseEnded);
+            self.enter(State::Active);
+            return self.ensure_workday_started(now);
+        }
+
+        self.enter(State::ByHand {
+            id: pause.id,
+            work: pause.work,
+            left,
+        });
+        Ok(())
+    }
+
     /// A handle that reads whether the loop is inside a pause.
     ///
     /// Taken before [`Monitor::run`] consumes the monitor's attention, and
-    /// read by the pulse on its own cadence.
+    /// read by the pulse on its own cadence. Time away that is work is no
+    /// pause: a colleague in a meeting is working.
     pub fn pause_flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.in_pause)
     }
 
-    /// Moves the loop into `state`, keeping [`Monitor::pause_flag`] in step.
+    /// A handle that reads whether nobody is there to be told anything: a
+    /// pause, or a meeting. For what would show a toast.
+    pub fn away_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.away)
+    }
+
+    /// Moves the loop into `state`, keeping [`Monitor::pause_flag`] and
+    /// [`Monitor::away_flag`] in step.
     fn enter(&mut self, state: State) {
         self.state = state;
-        self.in_pause.store(state == State::InPause, Ordering::Relaxed);
+        self.in_pause
+            .store(matches!(state, State::InPause | State::ByHand { work: false, .. }), Ordering::Relaxed);
+        self.away.store(state != State::Active, Ordering::Relaxed);
     }
 
     /// Opens a pause at the last input.

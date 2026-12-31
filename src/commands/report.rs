@@ -13,6 +13,7 @@ use crate::{
         workdays::{Workday, Workdays},
     },
     libs::{
+        anon,
         config::Config,
         day_end::{self, Closed},
         formatter::{format_duration, parse_date},
@@ -213,6 +214,15 @@ fn display_daily_report(date: DateTime<Local>, json: bool) -> Result<()> {
 
     View::report(workday, &day.intervals, &day.work, &day.productivity.unwrap_or_default(), &day.tasks)?;
 
+    // What the time away was, where somebody said. Two lines rather than two
+    // more columns: the table is of work, and most days have nothing here.
+    for (work, said) in [(false, "Away"), (true, "Counted as work")] {
+        let reasons: Vec<String> = day.away.iter().filter(|away| away.work == work).map(away_part).collect();
+        if !reasons.is_empty() {
+            msg_print!(format!("{said}: {}", reasons.join(", ")));
+        }
+    }
+
     // A day another tracker measured says so: its pauses are the gaps
     // between that tracker's entries, not what a watcher saw.
     if let Some(source) = day.imported_from {
@@ -243,6 +253,12 @@ fn display_daily_report(date: DateTime<Local>, json: bool) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// `lunch 00:50`: one reason and the time it took.
+fn away_part(away: &report::Away) -> String {
+    let reason = away.reason.as_deref().map_or_else(|| "no reason given".into(), anon::reason);
+    format!("{reason} {}", format_duration(&away.time))
 }
 
 /// Prints the payload `--send` would post, and posts nothing.

@@ -83,7 +83,7 @@ pub(super) fn classify_hour_slots(work_start: NaiveDateTime, work_end: NaiveDate
         let has_work = intervals
             .iter()
             .any(|interval| ranges_overlap(window_start, slot_end, interval.start, interval.end));
-        let has_break = interruptions.iter().any(|pause| {
+        let has_break = interruptions.iter().filter(|pause| !pause.work).any(|pause| {
             let Some(pause_end) = pause.end else {
                 return false;
             };

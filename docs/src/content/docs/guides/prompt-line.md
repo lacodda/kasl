@@ -12,7 +12,8 @@ in the inbox? `kasl status` answers all three in one line, made for a prompt:
 6h 40m | paused 12m | inbox 9 (3 new)
 ```
 
-`watch off` takes the place of the pause when no watcher is running - the
+A pause you took with [`kasl pause`](/reference/pause/) says why: `paused 12m
+(lunch)`, or `meeting 12m`. `watch off` appears when no watcher is running - the
 segment that matters most, because then nothing is being recorded. The whole
 format is on the [`status`](/reference/status/#the-line) page.
 

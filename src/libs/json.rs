@@ -155,6 +155,18 @@ pub struct Day {
     /// The tracker the day was imported from - `toggl` or `clockify` - or
     /// `null` for a day kasl recorded itself.
     pub imported_from: Option<&'static str>,
+    /// The time away somebody gave a reason for, by reason, longest first.
+    pub away: Vec<Away>,
+}
+
+/// The time one reason took on a day.
+#[derive(Debug, Serialize)]
+pub struct Away {
+    /// `null` for time marked as work with no reason given.
+    pub reason: Option<String>,
+    /// Counted as work: `work_seconds` holds it.
+    pub work: bool,
+    pub seconds: i64,
 }
 
 /// Where today stands right now: `kasl status`.
@@ -173,9 +185,24 @@ pub struct Status {
     /// When the pause began, while `state` is `paused`; `null` otherwise.
     #[serde(serialize_with = "moment::local_opt")]
     pub paused_since: Option<NaiveDateTime>,
+    /// The pause taken with `kasl pause` that is on, watched or not; `null`
+    /// otherwise. A meeting is here while `state` says `working`.
+    pub by_hand: Option<ByHand>,
     pub inbox: InboxCounts,
     /// The line `kasl status` prints; `""` when there is nothing to say.
     pub line: String,
+}
+
+/// A pause taken with `kasl pause`, while it lasts.
+#[derive(Debug, Serialize)]
+pub struct ByHand {
+    #[serde(serialize_with = "moment::local")]
+    pub since: NaiveDateTime,
+    pub reason: Option<String>,
+    /// Time away that counts as work.
+    pub work: bool,
+    /// Lasts until `kasl resume`, keyboard or not.
+    pub hold: bool,
 }
 
 /// One day of a summary, a month's or a week's.
@@ -247,18 +274,28 @@ pub struct Pause {
     #[serde(serialize_with = "moment::local_opt")]
     pub end: Option<NaiveDateTime>,
     pub seconds: Option<i64>,
-    /// Recorded by hand (`pauses add`), and exempt from filtering and merging.
+    /// Recorded by hand (`kasl pause`, `pauses add`), and exempt from filtering and merging.
     pub kept: bool,
+    /// Why, in the words it was recorded with.
+    pub reason: Option<String>,
+    /// Time away that counts as work: listed, and in no total of pauses.
+    pub work: bool,
+    /// The product that recorded it (`pauses add --from`).
+    pub from: Option<String>,
 }
 
 impl From<&crate::libs::pause::Pause> for Pause {
     fn from(pause: &crate::libs::pause::Pause) -> Self {
+        let pause = anon::pause(pause);
         Pause {
             id: pause.id,
             start: pause.start,
             end: pause.end,
             seconds: pause.duration.as_ref().map(seconds),
             kept: pause.protected,
+            reason: pause.reason.clone(),
+            work: pause.work,
+            from: pause.source.clone(),
         }
     }
 }
@@ -270,6 +307,7 @@ pub struct Pauses {
     /// The shortest pause listed; shorter ones are left out unless kept.
     pub min_minutes: u64,
     pub pauses: Vec<Pause>,
+    /// What they take off the day; the ones that count as work take nothing.
     pub total_seconds: i64,
 }
 

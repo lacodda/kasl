@@ -50,11 +50,14 @@ CREATE TABLE pauses (
     duration INTEGER,
     protected INTEGER NOT NULL DEFAULT 0,
     reason TEXT,
-    seen TIMESTAMP
+    seen TIMESTAMP,
+    work INTEGER NOT NULL DEFAULT 0,
+    held INTEGER NOT NULL DEFAULT 0,
+    source TEXT
 );
 ```
 
-`end` is empty while a pause goes on. `seen` is when the watcher last noted it was still in that pause - once a minute while it lasts - so a pause a stopped watcher left open ends there; see [ADR 0021](https://github.com/lacodda/kasl/blob/main/docs/adr/0021-an-open-pause-ends-now-or-where-it-was-last-seen.md). `protected` marks a pause entered by hand with `kasl pauses add --keep`. Protected pauses are exempt from both cleanup filters applied to detected pauses: the minimum-duration threshold and merging with an adjacent pause. `reason` is the optional note passed via `--reason`. See [`pauses`](/reference/pauses/) for the filtering and productivity rules.
+`end` is empty while a pause goes on. `seen` is when the watcher last noted it was still in that pause - once a minute while it lasts - so a pause a stopped watcher left open ends there; see [ADR 0021](https://github.com/lacodda/kasl/blob/main/docs/adr/0021-an-open-pause-ends-now-or-where-it-was-last-seen.md). `protected` marks a pause stated by hand: taken with [`kasl pause`](/reference/pause/), or entered with `kasl pauses add --keep`. Protected pauses are exempt from both cleanup filters applied to detected pauses - the minimum-duration threshold and merging with an adjacent pause - and minutes one shares with a detected pause are read as its own; the rows stay as they were recorded. An open row with `protected` set is the pause `kasl pause` took and nobody has ended; `held` says it was taken with `--hold`. `reason` is why, in a person's words. `work` marks time away that counts as work, decided when the row was written. `source` is the program that recorded it with `--from`. See [ADR 0025](https://github.com/lacodda/kasl/blob/main/docs/adr/0025-a-pause-taken-by-hand.md). See [`pauses`](/reference/pauses/) for the filtering and productivity rules.
 
 #### `tasks`
 Stores task information and metadata:
@@ -348,6 +351,7 @@ Schema history, in order:
 23. `pauses_seen` - adds `seen` to `pauses`
 24. `the_days_toasts` - `report_deliveries` (every day recorded so far marked `unknown`), `nudges` and `held_toasts`
 25. `moments_in_one_form` - brings the times of `pauses` and `workdays` that the first releases wrote in RFC 3339 with an offset to `YYYY-MM-DD HH:MM:SS`, the time the wall clock showed
+26. `pauses_by_hand` - adds `work`, `held` and `source` to `pauses`, and an index of the open ones
 
 Each migration runs inside a transaction; a failure rolls back that migration.
 

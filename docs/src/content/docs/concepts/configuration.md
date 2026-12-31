@@ -77,6 +77,7 @@ pauses.
 | `activity_threshold` | `30` | Seconds of steady activity needed to start a workday, so a stray nudge of the mouse does not open the day |
 | `min_work_interval` | `10` | Minutes. Work intervals shorter than this are left out of reports and of what is sent |
 | `pause_merge_gap` | `30` | Seconds. A stray keypress in the middle of a break splits it in two; pauses no further apart than this count as one, so neither half is dropped for being short. Keep it small, or genuine short work between pauses is swallowed into the break |
+| `work_reasons` | `["meeting"]` | Reasons for being away that count as work: a pause taken or recorded with one of them takes nothing off the day. Whole words, in any case - see [A meeting is work](/reference/pause/#a-meeting-is-work) |
 
 The watcher reads these when it starts. `kasl config set monitor.…` restarts a
 running watcher so they take effect; after editing the file by hand, restart

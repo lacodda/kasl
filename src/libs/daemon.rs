@@ -178,7 +178,7 @@ pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
     let mut monitor = new_monitor()?;
     let mut pulse = tokio::spawn(crate::libs::pulse::run(monitor.pause_flag()));
     // What the day itself has to say: a break due, the day left open.
-    let mut nudges = tokio::spawn(crate::libs::nudges::run(monitor.pause_flag()));
+    let mut nudges = tokio::spawn(crate::libs::nudges::run(monitor.away_flag()));
     let mut monitor_task = tokio::spawn(async move { monitor.run().await });
     // Poll the inbox on its own cadence, independent of the monitor.
     let mut inbox = tokio::spawn(crate::libs::inbox::run_poller());

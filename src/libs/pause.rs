@@ -17,8 +17,8 @@
 
 use chrono::{Duration, prelude::NaiveDateTime};
 
-/// A single break period; `end` and `duration` stay `None` while it is ongoing.
-#[derive(Debug, Clone)]
+/// A single stretch away from the keyboard; `end` and `duration` stay `None` while it is ongoing.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pause {
     /// Database primary key.
     pub id: i32,
@@ -32,14 +32,30 @@ pub struct Pause {
     /// `end - start`, stored by the database layer; `None` while ongoing.
     pub duration: Option<Duration>,
 
-    /// Whether this pause was entered manually and must be preserved as-is.
+    /// Whether this pause was stated by hand and must be preserved as-is.
     ///
-    /// Protected pauses are recorded by the user through `kasl pauses add`
-    /// rather than detected by the activity monitor. They are exempt from the
+    /// Protected pauses come from `kasl pause` and `kasl pauses add --keep`
+    /// rather than from the activity monitor. They are exempt from the
     /// minimum-duration threshold and are never merged with adjacent pauses,
     /// so a deliberately short entry (a ten-minute walk the monitor missed)
-    /// survives filtering intact.
+    /// survives filtering intact. Minutes a detected pause shares with one
+    /// belong to the stated one.
     pub protected: bool,
+
+    /// Why the person was away, in their own words: `lunch`, `dentist`.
+    ///
+    /// `None` when nobody said, which is every pause the watcher saw by itself.
+    pub reason: Option<String>,
+
+    /// Time away from the keyboard that was work all the same: a meeting.
+    ///
+    /// Kept with the row rather than looked up from the reason, so changing
+    /// `monitor.work_reasons` does not rewrite the days already lived. Such a
+    /// stretch is shown among the pauses and takes nothing off the day.
+    pub work: bool,
+
+    /// The product that recorded it with `kasl pauses add --from`.
+    pub source: Option<String>,
 }
 
 impl Pause {
@@ -54,6 +70,28 @@ impl Pause {
             end,
             duration,
             protected: false,
+            reason: None,
+            work: false,
+            source: None,
+        }
+    }
+
+    /// The reason and what it does to the day, as a person reads it:
+    /// `lunch`, `meeting (work)`, `learning (work, from hilvan)`; empty when
+    /// there is nothing to say.
+    pub fn because(&self) -> String {
+        let mut notes = Vec::new();
+        if self.work {
+            notes.push("work".to_string());
+        }
+        if let Some(source) = &self.source {
+            notes.push(format!("from {source}"));
+        }
+        let reason = self.reason.as_deref().unwrap_or_default();
+        match (reason.is_empty(), notes.is_empty()) {
+            (_, true) => reason.to_string(),
+            (true, false) => notes.join(", "),
+            (false, false) => format!("{reason} ({})", notes.join(", ")),
         }
     }
 }

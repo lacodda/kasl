@@ -62,13 +62,7 @@ impl Day {
         let pauses: Vec<Pause> = self
             .pauses
             .iter()
-            .map(|gap| Pause {
-                id: 0,
-                start: gap.start,
-                end: Some(gap.end),
-                duration: Some(gap.end - gap.start),
-                protected: false,
-            })
+            .map(|gap| Pause::detected(0, gap.start, Some(gap.end), Some(gap.end - gap.start)))
             .collect();
         let shortest = i64::try_from(monitor.min_pause_duration)
             .ok()

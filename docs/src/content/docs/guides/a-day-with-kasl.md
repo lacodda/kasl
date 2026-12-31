@@ -89,10 +89,20 @@ Worked 7h 37m, 09:12-18:04.
 ## During the day: the parts the monitor cannot see
 
 The monitor watches the keyboard and the mouse. An hour in a meeting room, a
-call taken away from the desk, a lunch that ran long - none of it leaves a
-trace, and all of it counts against the day if left unrecorded.
+call taken away from the desk, a lunch that ran long - all of it looks like the
+same silence, and a meeting is not a lunch.
 
-Put it on the record with its real time:
+Say which one it is as you get up:
+
+```bash
+kasl pause meeting      # work, away from the keyboard
+kasl pause lunch        # a break
+kasl resume             # back; forgetting it is fine
+```
+
+The pause ends by itself when you get back to work, so there is nothing to
+remember. If you left without a word, put it on the record afterwards, with its
+real time:
 
 ```bash
 kasl pauses add --start 13:00 --minutes 45 --reason lunch
@@ -224,7 +234,7 @@ kasl export report --format excel --hourly
 ## What this costs you per day
 
 Two commands worth of attention: `kasl task find` in the morning and
-`kasl report --send` at the end, plus a `pauses add` whenever you step away from
+`kasl report --send` at the end, plus a `kasl pause` whenever you step away from
 the keyboard for something that counts. Everything else the daemon did while you
 were working.
 
@@ -232,6 +242,7 @@ were working.
 
 - [`watch`](/reference/watch/) - the daemon and its settings
 - [`report`](/reference/report/) - the daily report and submission
+- [`pause`](/reference/pause/) - leaving the desk, with a reason
 - [`pauses`](/reference/pauses/) - recording absences the monitor missed
 - [`standup`](/reference/standup/) - the day or the week as markdown
 - [`week`](/reference/week/) - the week, day by day and in one sentence

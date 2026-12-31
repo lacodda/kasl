@@ -33,7 +33,8 @@ the database. `end` writes the end down.
 ## What It Does
 
 Records the current time as the end of today's workday. The day's intervals and
-pauses are untouched - only the closing timestamp is written.
+pauses are untouched - only the closing timestamp is written. A pause taken with
+[`kasl pause`](/reference/pause/) and still on ends with the day.
 
 Running it again overwrites the timestamp with the new current time, so a day
 closed too early can be closed again later.

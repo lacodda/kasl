@@ -30,6 +30,8 @@ use std::sync::Arc;
 
 // An open pause has end IS NULL; duration is stored in seconds on close.
 // `seen` is the last moment the watcher that opened the pause was seen in it.
+// An open row with `protected` set is a pause taken by hand (`kasl pause`): it
+// belongs to the person, and no watcher closes it as one of its own (ADR 0025).
 const SCHEMA_PAUSES: &str = "CREATE TABLE IF NOT EXISTS pauses (
     id INTEGER NOT NULL PRIMARY KEY,
     start TIMESTAMP NOT NULL,
@@ -37,17 +39,27 @@ const SCHEMA_PAUSES: &str = "CREATE TABLE IF NOT EXISTS pauses (
     duration INTEGER,
     protected INTEGER NOT NULL DEFAULT 0,
     reason TEXT,
-    seen TIMESTAMP
+    seen TIMESTAMP,
+    work INTEGER NOT NULL DEFAULT 0,
+    held INTEGER NOT NULL DEFAULT 0,
+    source TEXT
 )";
 
 const INSERT_PAUSE: &str = "INSERT INTO pauses (start) VALUES (datetime(CURRENT_TIMESTAMP, 'localtime'))";
 
 const INSERT_PAUSE_WITH_TIME: &str = "INSERT INTO pauses (start) VALUES (?1)";
 
-const SELECT_LAST_PAUSE: &str = "SELECT id, start FROM pauses WHERE end IS NULL ORDER BY id DESC LIMIT 1";
+/// The newest pause a watcher opened and has not closed.
+const SELECT_LAST_PAUSE: &str = "SELECT id, start FROM pauses WHERE end IS NULL AND protected = 0 ORDER BY id DESC LIMIT 1";
 
-/// The newest open pause that began at or after a moment.
-const SELECT_OPEN_PAUSE_SINCE: &str = "SELECT start FROM pauses WHERE end IS NULL AND start >= ?1 ORDER BY id DESC LIMIT 1";
+/// The newest open pause a watcher began at or after a moment.
+const SELECT_OPEN_PAUSE_SINCE: &str = "SELECT start FROM pauses WHERE end IS NULL AND protected = 0 AND start >= ?1 ORDER BY id DESC LIMIT 1";
+
+/// The pause taken by hand and not ended yet.
+const SELECT_BY_HAND: &str = "SELECT id, start, reason, work, held FROM pauses WHERE end IS NULL AND protected = 1 ORDER BY id DESC LIMIT 1";
+
+/// Opens a pause taken by hand.
+const INSERT_BY_HAND: &str = "INSERT INTO pauses (start, protected, reason, work, held) VALUES (?1, 1, ?2, ?3, ?4)";
 
 /// Select every pause of a date, the open ones too.
 ///
@@ -55,24 +67,29 @@ const SELECT_OPEN_PAUSE_SINCE: &str = "SELECT start FROM pauses WHERE end IS NUL
 /// last (see [`Pauses::get_daily_pauses`]), and duration filtering is
 /// performed in Rust after merging consecutive pauses, so no threshold is
 /// applied here.
-const SELECT_DAILY_PAUSES: &str = "SELECT id, start, end, duration, protected, seen FROM pauses WHERE date(start) = date(?1) ORDER BY start ASC, id ASC";
+const SELECT_DAILY_PAUSES: &str = "SELECT id, start, end, duration, protected, seen, reason, work, source
+    FROM pauses WHERE date(start) = date(?1) ORDER BY start ASC, id ASC";
 
-/// Every open pause, oldest first, with the last moment it was seen.
-const SELECT_OPEN_PAUSES: &str = "SELECT id, start, seen FROM pauses WHERE end IS NULL ORDER BY start ASC, id ASC";
+/// Every pause a watcher opened and nobody closed, oldest first, with the last
+/// moment it was seen.
+const SELECT_OPEN_PAUSES: &str = "SELECT id, start, seen FROM pauses WHERE end IS NULL AND protected = 0 ORDER BY start ASC, id ASC";
 
 /// Closes one open pause at a stated moment.
 const CLOSE_PAUSE_AT: &str = "UPDATE pauses SET end = ?1, duration = ?2 WHERE id = ?3 AND end IS NULL";
 
-/// Marks the newest open pause as seen now.
-const UPDATE_PAUSE_SEEN: &str =
-    "UPDATE pauses SET seen = datetime(CURRENT_TIMESTAMP, 'localtime') WHERE id = (SELECT id FROM pauses WHERE end IS NULL ORDER BY id DESC LIMIT 1)";
+/// Marks the newest pause a watcher has open as seen now.
+const UPDATE_PAUSE_SEEN: &str = "UPDATE pauses SET seen = datetime(CURRENT_TIMESTAMP, 'localtime')
+    WHERE id = (SELECT id FROM pauses WHERE end IS NULL AND protected = 0 ORDER BY id DESC LIMIT 1)";
 
 /// Insert a complete manual pause with explicit start, end and duration.
 ///
 /// Used by `kasl pauses add`, where the user states when they were away
 /// instead of the monitor detecting it. `protected` decides whether the
 /// record is exempt from threshold filtering and merging.
-const INSERT_MANUAL_PAUSE: &str = "INSERT INTO pauses (start, end, duration, protected, reason) VALUES (?1, ?2, ?3, ?4, ?5)";
+const INSERT_MANUAL_PAUSE: &str = "INSERT INTO pauses (start, end, duration, protected, reason, work, source) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+
+/// A pause taken by hand and ended sooner than this was a slip, not a pause.
+pub const SHORTEST_BY_HAND: TimeDelta = TimeDelta::minutes(1);
 
 /// Pause table access. The connection sits behind a mutex because the
 /// monitor thread and user commands write concurrently.
@@ -152,6 +169,7 @@ impl Pauses {
 
             if let Some(last) = merged.last_mut()
                 && !last.protected
+                && last.work == pause.work
                 && let Some(last_end) = last.end
             {
                 // Merge when the work gap between the pauses is small enough
@@ -163,6 +181,7 @@ impl Pauses {
                         None => Some(last_end),
                     };
                     last.end = new_end;
+                    last.reason = last.reason.take().or(pause.reason);
                     if let Some(end) = last.end {
                         last.duration = Some(TimeDelta::seconds((end - last.start).num_seconds()));
                     }
@@ -237,8 +256,8 @@ impl Pauses {
         self.insert_end_at(Local::now().naive_local())
     }
 
-    /// Closes the most recent open pause at a stated local time, computing its
-    /// duration; a no-op when no pause is open.
+    /// Closes the most recent pause a watcher opened at a stated local time,
+    /// computing its duration; a no-op when none is open.
     ///
     /// A pause never ends before it began, whatever a clock set back says.
     pub fn insert_end_at(&self, end: NaiveDateTime) -> Result<()> {
@@ -269,22 +288,143 @@ impl Pauses {
     /// user knows when they left and how long they were gone. No placement is
     /// inferred and no time is invented.
     pub fn insert_manual(&self, start: NaiveDateTime, duration: TimeDelta, protected: bool, reason: Option<&str>) -> Result<i64> {
-        let end = start + duration;
+        self.insert_stated(&Pause {
+            protected,
+            reason: reason.map(str::to_string),
+            ..Pause::detected(0, start, Some(start + duration), Some(duration))
+        })
+    }
+
+    /// [`Pauses::insert_manual`] with everything a pause can say: whether it
+    /// was work, and which product recorded it. The id is given by the database.
+    pub fn insert_stated(&self, pause: &Pause) -> Result<i64> {
+        let end = pause.end.context("a pause recorded whole has an end")?;
         let conn_guard = self.conn.lock();
         conn_guard.execute(
             INSERT_MANUAL_PAUSE,
-            params![stamp(start), stamp(end), duration.num_seconds(), protected as i64, reason,],
+            params![
+                stamp(pause.start),
+                stamp(end),
+                pause.duration.unwrap_or(end - pause.start).num_seconds(),
+                pause.protected as i64,
+                pause.reason,
+                pause.work as i64,
+                pause.source,
+            ],
         )?;
         Ok(conn_guard.last_insert_rowid())
     }
 
-    /// Returns the pause overlapping the given time range, if any exists.
+    /// Returns the pause that contradicts one stated for the given time range,
+    /// if any exists.
     ///
-    /// Used to reject a manual pause that would collide with an already
-    /// recorded one, so the day never contains contradictory absences.
-    pub fn find_overlapping(&self, start: NaiveDateTime, end: NaiveDateTime) -> Result<Option<Pause>> {
+    /// A `kept` pause is a person's word against what the watcher saw, so only
+    /// another stated pause contradicts it; the minutes it shares with detected
+    /// ones become its own ([`stated_first`]). One that is not kept is held to
+    /// every pause of the day.
+    pub fn find_overlapping(&self, start: NaiveDateTime, end: NaiveDateTime, kept: bool) -> Result<Option<Pause>> {
         let pauses = self.get_daily_pauses(start.date())?;
-        Ok(pauses.into_iter().find(|p| p.end.map(|p_end| p.start < end && start < p_end).unwrap_or(false)))
+        Ok(pauses
+            .into_iter()
+            .filter(|pause| !kept || pause.protected)
+            .find(|pause| pause.end.is_some_and(|pause_end| pause.start < end && start < pause_end)))
+    }
+
+    /// The pause the day shows under `id`, with the records it was read from;
+    /// `None` when there is no such record.
+    ///
+    /// A break the watcher saw as three quiets with a stray key between them is
+    /// shown as one pause under the first one's id. Whoever removes it means
+    /// the break they were shown, not a third of it.
+    pub fn shown(&self, id: i32) -> Result<Option<Shown>> {
+        let record: Option<(String, Option<String>)> = {
+            let conn_guard = self.conn.lock();
+            conn_guard
+                .query_row("SELECT start, end FROM pauses WHERE id = ?1", [id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()
+                .with_context(|| format!("cannot read pause {id}"))?
+        };
+        let Some((start, end)) = record else { return Ok(None) };
+        let start = read_moment(&start).with_context(|| format!("the start of pause {id} is not a time: '{start}'"))?;
+
+        // A record the day shows under another id, or not at all - part of a
+        // break, or open with nobody seen in it - is only itself.
+        let day = self.get_daily_pauses(start.date())?;
+        let Some(pause) = day.into_iter().find(|pause| pause.id == id) else {
+            let pause = Pause::detected(id, start, end.as_deref().and_then(read_moment), None);
+            return Ok(Some(Shown { pause, records: vec![id] }));
+        };
+        if pause.protected {
+            return Ok(Some(Shown { pause, records: vec![id] }));
+        }
+
+        let conn_guard = self.conn.lock();
+        let mut stmt = conn_guard.prepare("SELECT id FROM pauses WHERE protected = 0 AND start BETWEEN ?1 AND ?2 ORDER BY id")?;
+        let mut records = stmt
+            .query_map(params![stamp(pause.start), stamp(pause.end.unwrap_or(pause.start))], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<i32>>>()
+            .with_context(|| format!("cannot read what pause {id} is made of"))?;
+        if !records.contains(&id) {
+            records.push(id);
+        }
+        Ok(Some(Shown { pause, records }))
+    }
+
+    /// Opens a pause taken by hand, now (`kasl pause`).
+    pub fn begin_by_hand(&self, pause: &ByHand) -> Result<i64> {
+        let conn_guard = self.conn.lock();
+        conn_guard
+            .execute(INSERT_BY_HAND, params![stamp(pause.start), pause.reason, pause.work as i64, pause.held as i64])
+            .context("cannot open the pause")?;
+        Ok(conn_guard.last_insert_rowid())
+    }
+
+    /// The pause taken by hand and not ended yet.
+    ///
+    /// The watcher asks once a look, which is every second: an index of the
+    /// open rows alone answers it (migration 26).
+    pub fn by_hand(&self) -> Result<Option<ByHand>> {
+        let conn_guard = self.conn.lock();
+        conn_guard
+            .query_row(SELECT_BY_HAND, [], |row| {
+                Ok(ByHand {
+                    id: row.get(0)?,
+                    start: row.get(1)?,
+                    reason: row.get(2)?,
+                    work: row.get::<_, i64>(3)? != 0,
+                    held: row.get::<_, i64>(4)? != 0,
+                })
+            })
+            .optional()
+            .context("cannot read the pause taken by hand")
+    }
+
+    /// Says anew why the pause taken by hand is on, and whether it is work.
+    pub fn restate_by_hand(&self, pause: &ByHand) -> Result<()> {
+        let conn_guard = self.conn.lock();
+        conn_guard
+            .execute(
+                "UPDATE pauses SET reason = ?1, work = ?2, held = ?3 WHERE id = ?4",
+                params![pause.reason, pause.work as i64, pause.held as i64, pause.id],
+            )
+            .context("cannot change the pause")?;
+        Ok(())
+    }
+
+    /// Ends a pause taken by hand, and returns how long it was.
+    ///
+    /// `None` for one shorter than [`SHORTEST_BY_HAND`], which leaves nothing
+    /// behind: a key pressed twice is not a pause.
+    pub fn end_by_hand(&self, pause: &ByHand, end: NaiveDateTime) -> Result<Option<TimeDelta>> {
+        let end = end.max(pause.start);
+        let length = TimeDelta::seconds((end - pause.start).num_seconds());
+        let conn_guard = self.conn.lock();
+        if length < SHORTEST_BY_HAND {
+            conn_guard.execute("DELETE FROM pauses WHERE id = ?1 AND end IS NULL", [pause.id])?;
+            return Ok(None);
+        }
+        conn_guard.execute(CLOSE_PAUSE_AT, params![stamp(end), length.num_seconds(), pause.id])?;
+        Ok(Some(length))
     }
 
     /// Returns the date's pauses: fetched chronologically, merged across
@@ -330,6 +470,9 @@ impl Pauses {
                     duration: row.get::<_, Option<i64>>(3).ok().flatten().unwrap_or(0),
                     protected: row.get::<_, i64>(4).unwrap_or(0) != 0,
                     seen: row.get(5)?,
+                    reason: row.get(6)?,
+                    work: row.get::<_, i64>(7)? != 0,
+                    source: row.get(8)?,
                 })
             })?;
             rows.collect::<rusqlite::Result<Vec<Row>>>()
@@ -346,6 +489,8 @@ impl Pauses {
             .filter_map(|row| {
                 let (end, duration) = match row.end {
                     Some(end) => (end, TimeDelta::seconds(row.duration)),
+                    // Taken by hand: on until its owner ends it, watched or not.
+                    None if row.protected => (now.max(row.start), (now - row.start).max(TimeDelta::zero())),
                     None => {
                         let live = *live_since.get_or_insert_with(crate::libs::daemon::running_since);
                         let until = open_until(row.start, row.seen, live, now);
@@ -362,9 +507,13 @@ impl Pauses {
                     end: Some(end),
                     duration: Some(duration),
                     protected: row.protected,
+                    reason: row.reason,
+                    work: row.work,
+                    source: row.source,
                 })
             })
             .collect();
+        let pauses = stated_first(pauses);
 
         // Merge consecutive pauses separated only by an insignificant gap so that
         // a chain of adjacent pauses (split by a stray input) is treated as a
@@ -509,6 +658,51 @@ impl Pauses {
     }
 }
 
+/// Gives the minutes a stated pause shares with detected ones to the stated one.
+///
+/// What a person said about a stretch of the day stands over what the watcher
+/// made of it: a course read without touching a key is one pause of learning,
+/// not that and three quiets inside it. The stored rows stay as they were
+/// recorded; only the reading is settled, so removing the stated pause brings
+/// the detected ones back whole (ADR 0025).
+///
+/// A detected pause cut in two is two pauses with one id.
+pub(crate) fn stated_first(pauses: Vec<Pause>) -> Vec<Pause> {
+    let stated: Vec<(NaiveDateTime, NaiveDateTime)> = pauses
+        .iter()
+        .filter(|pause| pause.protected)
+        .filter_map(|pause| pause.end.map(|end| (pause.start, end)))
+        .collect();
+    if stated.is_empty() {
+        return pauses;
+    }
+
+    let mut settled = Vec::with_capacity(pauses.len());
+    for pause in pauses {
+        let touched = |end: NaiveDateTime| stated.iter().any(|(from, to)| *from < end && pause.start < *to);
+        let Some(end) = pause.end.filter(|end| !pause.protected && touched(*end)) else {
+            settled.push(pause);
+            continue;
+        };
+        let mut left = vec![(pause.start, end)];
+        for (from, to) in &stated {
+            left = left
+                .into_iter()
+                .flat_map(|(start, end)| [(start, end.min(*from)), (start.max(*to), end)])
+                .filter(|(start, end)| start < end)
+                .collect();
+        }
+        settled.extend(left.into_iter().map(|(start, end)| Pause {
+            start,
+            end: Some(end),
+            duration: Some(end - start),
+            ..pause.clone()
+        }));
+    }
+    settled.sort_by_key(|pause| pause.start);
+    settled
+}
+
 /// Keeps only pause portions that fall inside the workday time bounds.
 ///
 /// - Drops pauses that end at or before `workday.start`
@@ -628,6 +822,28 @@ struct Row {
     duration: i64,
     protected: bool,
     seen: Option<NaiveDateTime>,
+    reason: Option<String>,
+    work: bool,
+    source: Option<String>,
+}
+
+/// A pause taken by hand that is still on (`kasl pause`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ByHand {
+    pub id: i64,
+    pub start: NaiveDateTime,
+    pub reason: Option<String>,
+    /// Time away that is work all the same ([`Pause::work`]).
+    pub work: bool,
+    /// Lasts until `kasl resume`, whatever the keyboard does meanwhile.
+    pub held: bool,
+}
+
+/// A pause as a day shows it, and the records behind it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub pause: Pause,
+    pub records: Vec<i32>,
 }
 
 /// The open pauses no running watcher has open.
@@ -700,13 +916,64 @@ mod tests {
     fn pause(id: i32, start: &str, end: &str) -> Pause {
         let start = NaiveDateTime::parse_from_str(start, "%Y-%m-%d %H:%M:%S").unwrap();
         let end = NaiveDateTime::parse_from_str(end, "%Y-%m-%d %H:%M:%S").unwrap();
+        Pause::detected(id, start, Some(end), Some(end - start))
+    }
+
+    fn stated(id: i32, start: &str, end: &str) -> Pause {
         Pause {
-            id,
-            start,
-            end: Some(end),
-            duration: Some(end - start),
-            protected: false,
+            protected: true,
+            ..pause(id, start, end)
         }
+    }
+
+    /// Start and end of each, as `HH:MM-HH:MM`.
+    fn spans(pauses: &[Pause]) -> Vec<String> {
+        pauses
+            .iter()
+            .map(|pause| format!("{}-{}", pause.start.format("%H:%M"), pause.end.unwrap().format("%H:%M")))
+            .collect()
+    }
+
+    #[test]
+    fn what_a_person_said_takes_its_minutes_from_what_was_seen() {
+        let day = vec![
+            pause(1, "2026-07-29 10:00:00", "2026-07-29 11:00:00"),
+            stated(2, "2026-07-29 10:20:00", "2026-07-29 10:40:00"),
+            pause(3, "2026-07-29 12:00:00", "2026-07-29 12:30:00"),
+            stated(4, "2026-07-29 12:10:00", "2026-07-29 13:00:00"),
+            pause(5, "2026-07-29 12:40:00", "2026-07-29 12:50:00"),
+            pause(6, "2026-07-29 15:00:00", "2026-07-29 15:30:00"),
+        ];
+        let settled = stated_first(day);
+        assert_eq!(
+            spans(&settled),
+            ["10:00-10:20", "10:20-10:40", "10:40-11:00", "12:00-12:10", "12:10-13:00", "15:00-15:30"]
+        );
+        assert_eq!(settled.iter().map(|pause| pause.id).collect::<Vec<_>>(), [1, 2, 1, 3, 4, 6]);
+        assert!(settled.iter().all(|pause| pause.duration == pause.end.map(|end| end - pause.start)));
+    }
+
+    #[test]
+    fn a_day_nobody_said_anything_about_reads_as_it_was_recorded() {
+        // An imported or merged pause may hold a duration that is not its
+        // length; with nothing stated over it, it stays what it was.
+        let odd = Pause {
+            duration: Some(TimeDelta::minutes(7)),
+            ..pause(1, "2026-07-29 10:00:00", "2026-07-29 11:00:00")
+        };
+        assert_eq!(stated_first(vec![odd.clone()]), [odd.clone()]);
+        let elsewhere = stated(2, "2026-07-29 14:00:00", "2026-07-29 14:10:00");
+        assert_eq!(stated_first(vec![odd.clone(), elsewhere.clone()]), [odd, elsewhere]);
+    }
+
+    #[test]
+    fn a_meeting_is_not_merged_into_the_break_beside_it() {
+        let meeting = Pause {
+            work: true,
+            ..pause(1, "2026-07-29 10:00:00", "2026-07-29 11:00:00")
+        };
+        let coffee = pause(2, "2026-07-29 11:00:05", "2026-07-29 11:15:00");
+        assert_eq!(Pauses::merge_consecutive_pauses(vec![meeting, coffee], 60).len(), 2);
     }
 
     #[test]

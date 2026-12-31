@@ -30,13 +30,26 @@ before a workday starts; milliseconds between activity checks. `kasl config
 set monitor.pause_threshold 90` changes one of them - see
 [Configuration](/concepts/configuration/) for the full reference.
 
-## Recording Missed Absences
+## Pauses With A Reason
 
-The monitor only sees keyboard and mouse, so an absence spent away from the machine leaves no trace. [`kasl pauses add`](/reference/pauses/) puts it on the record:
+The monitor only sees keyboard and mouse, so it cannot tell a meeting from a lunch. [`kasl pause`](/reference/pause/) says it as you leave:
+
+- **From this moment**: the pause starts with the command, not a minute after the last key.
+- **It ends by itself**: [`kasl resume`](/reference/resume/) closes it, and so does getting back to work.
+- **A meeting is work**: reasons in `monitor.work_reasons` take nothing off the day's hours or productivity.
+
+```bash
+kasl pause lunch
+kasl pause meeting
+kasl resume
+```
+
+An absence nobody announced goes on the record afterwards, with [`kasl pauses add`](/reference/pauses/):
 
 - **Explicit times**: you state when the absence began and how long it lasted - nothing is inferred.
-- **`--keep`**: exempts an entry from the duration filter and from being merged into an adjacent detected pause.
-- **Conflict prevention**: an entry overlapping a pause already on record is rejected rather than silently merged.
+- **`--keep`**: exempts an entry from the duration filter and from being merged into an adjacent detected pause, and puts it over what the watcher saw.
+- **Conflict prevention**: an entry that contradicts a pause already on record is refused rather than silently merged.
+- **`--from`**: another program records what it knows - a lesson, a workout - and a retry records nothing twice.
 
 ```bash
 kasl pauses add --start 13:00 --minutes 60 --reason "lunch"
@@ -51,7 +64,7 @@ Net Work Time       = Available Work Time - Short Pauses
 Productivity         = Net Work Time / Available Work Time * 100
 ```
 
-Long pauses - detected absences at or above `min_pause_duration`, plus every manual pause - leave the denominator entirely; short pauses lower the numerator only. `kasl report --send` refuses to submit a day when productivity falls below `min_productivity_threshold`, and `kasl report` warns once enough of the expected workday (`min_workday_fraction_before_suggest`) has passed while productivity is still low.
+Long pauses - detected absences at or above `min_pause_duration`, plus every protected pause - leave the denominator entirely; short pauses lower the numerator only. `kasl report --send` refuses to submit a day when productivity falls below `min_productivity_threshold`, and `kasl report` warns once enough of the expected workday (`min_workday_fraction_before_suggest`) has passed while productivity is still low.
 
 ```json title="config.json"
 {

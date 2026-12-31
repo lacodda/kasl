@@ -66,15 +66,24 @@ exactly like an hour of silence at your keyboard. It becomes a pause, and
 depending on the length, either counts against you or is simply missing from the
 record.
 
-The fix is to put the absence on the record with its real time:
+The fix is to say what it is. As you get up:
+
+```bash
+kasl pause meeting
+```
+
+or afterwards, with its real time:
 
 ```bash
 kasl pauses add --start 14:00 --minutes 60 --reason "planning meeting"
 kasl pauses list
 ```
 
-Now the hour leaves the available time instead of dragging the ratio down, and
-the day reads as what it was.
+A meeting is work, so the hour stays in the day whole: it lowers neither the
+hours nor the ratio. Which words count as work is
+[yours to set](/reference/pause/#a-meeting-is-work). Any other absence - a
+lunch, a dentist - leaves the available time instead of dragging the ratio
+down, and the day reads as what it was.
 
 For a deliberately short absence that must survive the minimum-duration filter,
 add `--keep`:
@@ -107,8 +116,8 @@ that did not happen.
 
 ```bash
 kasl pauses list           # find the id
-kasl pauses remove 4       # asks for confirmation
-kasl pauses remove 4 --yes # skips it, for scripts
+kasl pauses remove 42       # asks for confirmation
+kasl pauses remove 42 --yes # skips it, for scripts
 ```
 
 ## Tuning the thresholds
@@ -128,7 +137,8 @@ See [Configuration](/concepts/configuration/) for every field and its default.
 
 ## Related pages
 
-- [`pauses`](/reference/pauses/) - the command in full
+- [`pause`](/reference/pause/) - leaving the desk, and what ends the pause
+- [`pauses`](/reference/pauses/) - the day's pauses, and recording one afterwards
 - [`report`](/reference/report/) - where the figure appears
 - [Configuration](/concepts/configuration/) - monitor and productivity settings
 - [A day with kasl](/guides/a-day-with-kasl/) - the day these numbers describe

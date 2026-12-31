@@ -35,6 +35,10 @@ pub fn between_breaks(workday: &Workday, pauses: &[Pause], end: NaiveDateTime) -
 }
 
 fn is_break(pause: &Pause) -> bool {
+    // An hour in a meeting is an hour without a break.
+    if pause.work {
+        return false;
+    }
     pause.protected || pause.end.is_some_and(|end| end - pause.start >= Duration::minutes(BREAK_MINUTES))
 }
 
@@ -54,11 +58,8 @@ mod tests {
 
     fn pause(start: NaiveDateTime, minutes: i64, protected: bool) -> Pause {
         Pause {
-            id: 1,
-            start,
-            end: Some(start + Duration::minutes(minutes)),
-            duration: Some(Duration::minutes(minutes)),
             protected,
+            ..Pause::detected(1, start, Some(start + Duration::minutes(minutes)), Some(Duration::minutes(minutes)))
         }
     }
 
@@ -77,5 +78,24 @@ mod tests {
         let found: Vec<(NaiveDateTime, NaiveDateTime)> = stretches.iter().map(|s| (s.start, s.end)).collect();
         assert_eq!(found, [(at(9, 0), at(12, 30)), (at(12, 35), at(15, 0)), (at(15, 2), at(18, 0))]);
         assert_eq!(stretches.iter().filter(|s| is_long(s)).count(), 1, "9:00-12:30 alone is over three hours");
+    }
+
+    #[test]
+    fn a_meeting_is_no_break() {
+        let workday = Workday {
+            id: 1,
+            date: at(9, 0).date(),
+            start: at(9, 0),
+            end: Some(at(13, 0)),
+        };
+        let meeting = Pause {
+            work: true,
+            ..pause(at(10, 0), 60, true)
+        };
+
+        let stretches = between_breaks(&workday, &[meeting], at(13, 0));
+
+        assert_eq!(stretches.len(), 1);
+        assert_eq!((stretches[0].start, stretches[0].end), (at(9, 0), at(13, 0)));
     }
 }

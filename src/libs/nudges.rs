@@ -60,8 +60,8 @@ const WEEK: &str = "week";
 
 /// What the nudges are decided by and said to, between one look and the next.
 pub struct Nudger {
-    /// What the monitor sees: whether a pause is on.
-    in_pause: Arc<AtomicBool>,
+    /// Whether nobody is at the desk: a pause, or a meeting.
+    away: Arc<AtomicBool>,
     /// The last look; a gap after it is the machine having slept.
     looked_at: Option<NaiveDateTime>,
     /// When it last woke from a sleep long enough to be a break.
@@ -76,9 +76,9 @@ pub struct Nudger {
 }
 
 impl Nudger {
-    pub fn new(in_pause: Arc<AtomicBool>) -> Self {
+    pub fn new(away: Arc<AtomicBool>) -> Self {
         Self {
-            in_pause,
+            away,
             looked_at: None,
             woke_at: None,
             break_said: None,
@@ -99,7 +99,7 @@ impl Nudger {
         let wanted = config.notifications.clone().unwrap_or_default();
         let (quiet, problems) = QuietHours::read(&wanted.quiet_hours);
         self.name(problems);
-        if quiet.cover(now) || self.in_pause.load(Ordering::Relaxed) {
+        if quiet.cover(now) || self.away.load(Ordering::Relaxed) {
             return Ok(None);
         }
         let Some(today) = Workdays::new()?.fetch(now.date())? else {
@@ -324,8 +324,8 @@ fn say_once(kind: &'static str, about: &str, title: &str, body: &str, actions: &
 /// Looks once a minute, for as long as the watcher runs.
 ///
 /// Nothing that goes wrong here ends it: a toast is not worth the day's record.
-pub async fn run(in_pause: Arc<AtomicBool>) {
-    let mut nudger = Nudger::new(in_pause);
+pub async fn run(away: Arc<AtomicBool>) {
+    let mut nudger = Nudger::new(away);
     loop {
         match nudger.look(Local::now().naive_local()).await {
             Ok(Some(kind)) => debug!("Nudged: {}", kind),

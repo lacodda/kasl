@@ -104,8 +104,9 @@ impl Config {
                             .default(default.min_work_interval)
                             .interact_text()?,
 
-                        // Preserve the pause-merge gap (edited manually in config.json)
+                        // Not asked about: `kasl config set` changes them.
                         pause_merge_gap: default.pause_merge_gap,
+                        work_reasons: default.work_reasons,
                     });
                 }
 

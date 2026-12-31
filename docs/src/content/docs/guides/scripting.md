@@ -112,9 +112,11 @@ destructive command doesn't get to assume "yes" just because nobody could say
 days, and [`kasl undo`](/reference/undo/) puts the latest removal back -
 `kasl undo --json` says what it returned.
 
-### `pauses add` and `inbox` subcommands
+### `pause`, `pauses add` and `inbox` subcommands
 
 ```bash
+kasl pause lunch
+kasl resume
 kasl pauses add --start 13:00 --minutes 45
 kasl inbox take PROJ-412
 kasl inbox dismiss PROJ-412
@@ -122,8 +124,11 @@ kasl inbox pin PROJ-412
 kasl inbox open PROJ-412
 ```
 
-`pauses add` takes an explicit start time and duration - no prompts to begin
-with. Every `inbox` subcommand that acts on one issue takes its key as an
+`pause` and `resume` ask nothing, so a key or a button can run them; `resume`
+with no pause on changes nothing and succeeds. `pauses add` takes a duration and
+a start time - no prompts to begin with - and exits with 1 when the entry
+contradicts one on record. A program recording pauses names itself with
+[`--from`](/reference/pauses/#pauses-other-programs-record). Every `inbox` subcommand that acts on one issue takes its key as an
 argument; none of them fall back to an interactive picker.
 
 ## Commands that require a terminal, on purpose
@@ -253,8 +258,9 @@ prompts, the debug log - and decides once, for all of them, per stream:
 A transcript for a bug report or a question is taken from your own records,
 and those name real work. `--anon` prints the same output with every word that
 is yours replaced: task names and comments, tag and template names, issue
-keys, summaries, projects and addresses, the names of inbox rules. Hours,
-percentages, ids, dates and statuses are as they were.
+keys, summaries, projects and addresses, the names of inbox rules, why you took
+a pause and which program recorded it. Hours, percentages, ids, dates and
+statuses are as they were.
 
 ```console
 $ kasl task list --anon
@@ -276,7 +282,9 @@ becomes one under `tracker.example`.
 It works with `--plain` and `--json`, and on the commands that show records
 and change nothing:
 
-- `report` (not with `--send` or `--month`), `standup` (not with `--append`)
+- `status`, `report` (not with `--send` or `--month`), `standup` (not with
+  `--append`)
+- `pauses`, `pauses list`
 - `task list`, `task show <id>`
 - `inbox`, `inbox list`, `inbox show <key>` (not with `--why`)
 - `tag list`, `template list`

@@ -63,11 +63,12 @@ Tasks:
 +---+----+---------------------------------------------------+------------------+------+
 ```
 
-The monitor only sees the keyboard and the mouse, so an hour in a meeting room leaves no trace. Put it on the record yourself:
+The monitor only sees the keyboard and the mouse, so it cannot tell a meeting from a lunch. Say which as you get up; the pause ends when you are back at work:
 
 ```console
-$ kasl pauses add --start 15:00 --minutes 40 --reason "offsite meeting"
-Pause recorded: 15:00 - 15:40 (40 minutes)
+$ kasl pause meeting
+Paused at 15:00: meeting (work)
+`kasl resume` ends it, and so does getting back to work.
 ```
 
 Send the day when it is done:
@@ -85,6 +86,7 @@ The next morning `kasl standup --last` has the day written as markdown, and `kas
 Every line below is a section of [Features](https://kasl.lacodda.com/concepts/features/).
 
 - **A workday that records itself** - the daemon starts the day on sustained activity and closes pauses when you come back.
+- **Pauses with a reason** - `kasl pause lunch` as you leave; a meeting stays in the day's hours.
 - **A watcher that does not die quietly** - restarted after a crash, with `kasl doctor --fix` to check everything it depends on and put it right.
 - **Tasks you do not have to remember** - commits and issues from GitLab and Jira arrive as candidates, and one inbox holds what waits on you.
 - **Jira kept in step** - taking, finishing and resolving move the issue and the task together.

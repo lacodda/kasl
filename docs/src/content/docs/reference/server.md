@@ -113,7 +113,7 @@ kasl server push [OPTIONS]
 - `--last`, `-l`: Send yesterday instead of today.
 - `--date <YYYY-MM-DD>`: Send a specific day.
 
-Sends one day - its start and end, its pauses, and its tasks - to the connected server.
+Sends one day - its start and end, its pauses, and its tasks - to the connected server. A pause's [reason](/reference/pause/#where-the-reason-goes) stays on this machine, and a meeting is not among the pauses: the server takes each of them off the day, and a meeting was work.
 
 ```console
 $ kasl server push
@@ -365,7 +365,7 @@ Connecting agrees to send finished days. A live signal of whether you are at you
 
 ### What it sends
 
-The state and the moment it was observed, with your UTC offset - nothing else. Not the task you are on and not the reason for a break: those belong to the day, under the privacy level [the manifest](#kasl-server-manifest) describes. The server keeps the latest pulse only, replacing it each time, never as a history, and the manifest lists it at every level. The token says which machine is reporting, so the pulse does not carry a name of its own.
+The state and the moment it was observed, with your UTC offset - nothing else. Not the task you are on: that belongs to the day, under the privacy level [the manifest](#kasl-server-manifest) describes. Not the reason for a break either, which never leaves this machine; in a [meeting](/reference/pause/#a-meeting-is-work) you are working. The server keeps the latest pulse only, replacing it each time, never as a history, and the manifest lists it at every level. The token says which machine is reporting, so the pulse does not carry a name of its own.
 
 A change goes at once rather than at the next minute: the dashboard is looked at when someone wonders where a colleague went, and a break reported a minute late is wrong at exactly that moment. The interval is the server's - it answers every pulse with how often it wants one and how long it believes one - so there is nothing to configure here.
 

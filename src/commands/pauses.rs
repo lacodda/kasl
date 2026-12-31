@@ -19,11 +19,18 @@
 //! # Record a short absence that must survive the duration filter
 //! kasl pauses add --start 16:20 --minutes 10 --keep
 //!
+//! # Record a meeting the watcher took for a break
+//! kasl pauses add --start 10:00 --minutes 60 --reason meeting
+//!
+//! # Another program says what the last 40 minutes were
+//! kasl pauses add --minutes 40 --reason learning --work --from hilvan
+//!
 //! # Remove a pause by id
 //! kasl pauses remove 42
 //! ```
 
-use crate::db::pauses::Pauses;
+use crate::commands::pause::{aside, worded};
+use crate::db::pauses::{Pauses, Shown};
 use crate::db::workdays::Workdays;
 use crate::libs::config::Config;
 use crate::libs::formatter::parse_date;
@@ -32,12 +39,16 @@ use crate::libs::messages::Message;
 use crate::libs::output::{self, Format};
 use crate::libs::pick;
 use crate::libs::view::View;
-use crate::{msg_error, msg_print, msg_success};
+use crate::libs::{day_delivery, pause::Pause};
+use crate::{msg_error_anyhow, msg_info, msg_print, msg_success};
 use anyhow::{Result, bail};
-use chrono::{Duration, NaiveDate, NaiveTime, TimeDelta};
+use chrono::{Duration, Local, NaiveDate, NaiveTime, TimeDelta, Timelike};
 use clap::{Args, Subcommand};
 use dialoguer::{Confirm, theme::ColorfulTheme};
 use std::io::IsTerminal;
+
+/// What the outbox says a day changed by an added pause waits for.
+const QUEUED_BECAUSE: &str = "a pause was added after the day was over";
 
 /// Command-line arguments for the pauses command.
 #[derive(Debug, Args)]
@@ -57,6 +68,13 @@ pub struct PausesArgs {
 
     #[command(flatten)]
     format: Format,
+}
+
+impl PausesArgs {
+    /// Whether this run only prints records - what `--anon` can be trusted on.
+    pub fn only_shows(&self) -> bool {
+        matches!(self.command, None | Some(PausesCommand::List(_)))
+    }
 }
 
 /// Subcommands for viewing and editing pause records.
@@ -79,12 +97,14 @@ enum PausesCommand {
 #[derive(Debug, Args)]
 struct AddArgs {
     /// When the absence began (HH:MM, on the given date)
-    #[arg(long, short, value_name = "HH:MM", help = "Start time of the absence")]
-    start: String,
+    ///
+    /// Left out, the absence ended just now.
+    #[arg(long, short, value_name = "HH:MM", help = "Start time of the absence; left out, it ended just now")]
+    start: Option<String>,
 
     /// How long the absence lasted, in minutes
-    #[arg(long, short, value_name = "N", help = "Duration in minutes")]
-    minutes: u64,
+    #[arg(long, short, value_name = "N", help = "Duration in minutes", value_parser = clap::value_parser!(u32).range(1..=24 * 60))]
+    minutes: u32,
 
     /// Date the absence belongs to
     #[arg(long, short, default_value = "today", help = "Date of the absence (YYYY-MM-DD or 'today')")]
@@ -94,13 +114,28 @@ struct AddArgs {
     ///
     /// Protected pauses are never dropped by the minimum-duration filter and are
     /// never merged into an adjacent pause, so a deliberately short entry stays
-    /// exactly as recorded.
+    /// exactly as recorded. Minutes the watcher counted as a pause of its own
+    /// become part of this one.
     #[arg(long, help = "Exempt this pause from filtering and merging")]
     keep: bool,
 
-    /// Optional note describing the absence
-    #[arg(long, short, help = "Note describing the absence")]
+    /// Why, in a word or a few: `lunch`, `dentist`, `meeting`
+    #[arg(long, short, help = "Why, in a word or a few")]
     reason: Option<String>,
+
+    /// Count the absence as work, whatever the reason
+    ///
+    /// A reason in `monitor.work_reasons` counts as work without this. Time
+    /// that counts as work is kept as `--keep` keeps it.
+    #[arg(long, help = "Count the absence as work, whatever the reason")]
+    work: bool,
+
+    /// The program recording this, when it is not you
+    ///
+    /// Kept as `--keep` keeps it. The same absence said twice by the same
+    /// program is recorded once.
+    #[arg(long, value_name = "PRODUCT", help = "The program recording this; the same entry twice is recorded once")]
+    from: Option<String>,
 }
 
 /// Arguments for listing pauses.
@@ -157,7 +192,8 @@ pub struct DayPauses {
     pub date: NaiveDate,
     /// The shortest pause listed; shorter ones are left out unless kept.
     pub min_minutes: u64,
-    pub pauses: Vec<crate::libs::pause::Pause>,
+    pub pauses: Vec<Pause>,
+    /// What the pauses take off the day: time away that was work is not in it.
     pub total: Duration,
 }
 
@@ -176,7 +212,7 @@ impl DayPauses {
             Some(workday) => pauses_db.get_workday_pauses(&workday)?,
             None => pauses_db.get_daily_pauses(date)?,
         };
-        let total = pauses.iter().filter_map(|p| p.duration).fold(Duration::zero(), |acc, d| acc + d);
+        let total = pauses.iter().filter(|p| !p.work).filter_map(|p| p.duration).sum();
 
         Ok(DayPauses {
             date,
@@ -214,38 +250,69 @@ fn list(date_str: &str, min_duration_override: Option<u64>, json: bool) -> Resul
 /// Records a manual pause with the exact bounds the user stated.
 ///
 /// No placement is inferred: the user says when the absence began and how long
-/// it lasted. An entry that would overlap an already recorded pause is rejected,
-/// so the day never holds two contradictory accounts of the same minutes.
+/// it lasted. An entry that contradicts one already recorded is refused, so the
+/// day never holds two accounts of the same minutes - a kept one stands over
+/// what the watcher saw, and only another person's word contradicts it.
 fn add(args: AddArgs) -> Result<()> {
-    if args.minutes == 0 {
-        bail!("duration must be at least 1 minute");
-    }
-
+    let duration = TimeDelta::minutes(i64::from(args.minutes));
+    let now = Local::now().naive_local();
     let date = parse_date(&args.date)?;
-    let time = NaiveTime::parse_from_str(&args.start, "%H:%M").map_err(|_| anyhow::anyhow!("invalid start time '{}' - expected HH:MM", args.start))?;
-    let start = date.and_time(time);
-    let duration = TimeDelta::minutes(args.minutes as i64);
-    let end = start + duration;
+    let start = match &args.start {
+        Some(text) => {
+            let time = NaiveTime::parse_from_str(text, "%H:%M").map_err(|_| anyhow::anyhow!("invalid start time '{}' - expected HH:MM", text))?;
+            date.and_time(time)
+        }
+        None if date == now.date() => now.with_nanosecond(0).unwrap_or(now) - duration,
+        None => bail!("--start says when on {date} the absence began"),
+    };
+
+    let reason = args.reason.as_deref().and_then(worded);
+    let source = args.from.as_deref().and_then(worded);
+    let work = args.work || Config::read()?.monitor.unwrap_or_default().counts_as_work(reason.as_deref());
+    let stated = Pause {
+        protected: args.keep || work || source.is_some(),
+        reason,
+        work,
+        source,
+        ..Pause::detected(0, start, Some(start + duration), Some(duration))
+    };
 
     let pauses = Pauses::new()?;
+    let times = |pause: &Pause| {
+        let clock = |moment: chrono::NaiveDateTime| moment.format("%H:%M").to_string();
+        (clock(pause.start), pause.end.map(clock).unwrap_or_else(|| "…".to_string()))
+    };
+    let (start_time, end_time) = times(&stated);
 
-    // Reject an entry that collides with a pause already on record.
-    if let Some(existing) = pauses.find_overlapping(start, end)? {
-        msg_error!(Message::ManualPauseOverlaps {
-            start_time: existing.start.format("%H:%M").to_string(),
-            end_time: existing.end.map(|e| e.format("%H:%M").to_string()).unwrap_or_else(|| "…".to_string()),
+    if let Some(existing) = pauses.find_overlapping(start, start + duration, stated.protected)? {
+        // A program that asks again - a retry, a second sync - has its answer.
+        if stated.source.is_some() && (existing.start, existing.end, &existing.source) == (stated.start, stated.end, &stated.source) {
+            msg_info!(Message::ManualPauseKnown { start_time, end_time });
+            return Ok(());
+        }
+        let kept = existing.protected;
+        let (start_time, end_time) = times(&existing);
+        return Err(if kept {
+            msg_error_anyhow!(Message::ManualPauseOverlaps { start_time, end_time })
+        } else {
+            msg_error_anyhow!(Message::ManualPauseOverlapsDetected { start_time, end_time })
         });
-        return Ok(());
     }
 
-    pauses.insert_manual(start, duration, args.keep, args.reason.as_deref())?;
+    pauses.insert_stated(&stated)?;
 
     msg_success!(Message::ManualPauseCreated {
-        start_time: start.format("%H:%M").to_string(),
-        end_time: end.format("%H:%M").to_string(),
-        duration_minutes: args.minutes,
+        start_time,
+        end_time,
+        duration_minutes: u64::from(args.minutes),
+        because: aside(&stated),
     });
-
+    // A day that went up without this pause is put right by sending it again.
+    if start.date() != now.date() {
+        for date in day_delivery::queue_changed_days(&[start.date()], QUEUED_BECAUSE)? {
+            msg_info!(Message::KaslServerDayQueued(date.to_string()));
+        }
+    }
     Ok(())
 }
 
@@ -260,8 +327,15 @@ fn remove(args: RemoveArgs) -> Result<()> {
         None => {
             let date = parse_date(&args.date)?;
             let listed = pauses.get_daily_pauses(date)?;
-            return remove_picked(&pauses, pick::pause(&listed, "Remove which pause?")?);
+            let id = pick::pause(&listed, "Remove which pause?")?;
+            let Some(picked) = pauses.shown(id)? else {
+                return Err(msg_error_anyhow!(Message::ManualPauseNotFound(id)));
+            };
+            return remove_shown(&pauses, &picked);
         }
+    };
+    let Some(shown) = pauses.shown(id)? else {
+        return Err(msg_error_anyhow!(Message::ManualPauseNotFound(id)));
     };
 
     if !args.yes {
@@ -271,7 +345,7 @@ fn remove(args: RemoveArgs) -> Result<()> {
         }
 
         let confirmed = Confirm::with_theme(&ColorfulTheme::default())
-            .with_prompt(format!("Remove pause {}?", id))
+            .with_prompt(format!("Remove pause {id}, {}?", when(&shown.pause)))
             .default(false)
             .interact()?;
 
@@ -280,16 +354,18 @@ fn remove(args: RemoveArgs) -> Result<()> {
         }
     }
 
-    remove_picked(&pauses, id)
+    remove_shown(&pauses, &shown)
 }
 
-/// Deletes the pause with `id` and reports what happened.
-fn remove_picked(pauses: &Pauses, id: i32) -> Result<()> {
-    if pauses.delete_many(&[id])? == 0 {
-        msg_error!(Message::ManualPauseNotFound(id));
-    } else {
-        msg_success!(Message::ManualPauseRemoved(id));
-    }
-
+/// Deletes a pause as the day shows it, every record it was read from.
+fn remove_shown(pauses: &Pauses, shown: &Shown) -> Result<()> {
+    pauses.delete_many(&shown.records)?;
+    msg_success!(Message::ManualPauseRemoved(when(&shown.pause)));
     Ok(())
+}
+
+/// `13:00 - 13:45: lunch, November 12`: a pause as a person would name it.
+fn when(pause: &Pause) -> String {
+    let end = pause.end.map_or_else(|| "…".to_string(), |end| end.format("%H:%M").to_string());
+    format!("{} - {end}{}, {}", pause.start.format("%H:%M"), aside(pause), pause.start.format("%B %-d"))
 }

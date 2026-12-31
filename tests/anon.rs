@@ -72,6 +72,20 @@ fn seed(dir: &Path) {
             "40",
         ][..],
         &[
+            "pauses",
+            "add",
+            "--date",
+            "2026-03-02",
+            "--start",
+            "12:00",
+            "--minutes",
+            "45",
+            "--reason",
+            "the zebra needs its vet",
+            "--from",
+            "zebra-calendar",
+        ][..],
+        &[
             "template",
             "add",
             "--name",
@@ -95,6 +109,8 @@ fn seed(dir: &Path) {
             rusqlite::params![start.format("%Y-%m-%d %H:%M:%S").to_string()],
         )
         .unwrap();
+
+    ok(dir, &["pause", "feed the zebra"]);
 
     Inbox::new()
         .unwrap()
@@ -129,7 +145,10 @@ fn seed(dir: &Path) {
 /// Every command that takes the flag, in the styles it has.
 fn showing_commands() -> Vec<Vec<&'static str>> {
     let with_json: &[&[&str]] = &[
+        &["status"],
         &["report"],
+        &["pauses"],
+        &["pauses", "list", "--date", "2026-03-02"],
         &["task", "list"],
         &["task", "list", "--all"],
         &["task", "list", "--tag", "zebratag"],
@@ -232,6 +251,7 @@ fn a_command_that_writes_or_asks_refuses_the_flag_and_does_nothing() {
 
     for args in [
         &["task", "add", "--name", "Never added", "--anon"][..],
+        &["pause", "never taken", "--anon"],
         &["task", "show", "--anon"],
         &["task", "remove", "1", "--yes", "--anon"],
         &["report", "--send", "--anon"],

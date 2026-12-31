@@ -8,7 +8,8 @@
 //!
 //! What is replaced is the text a person or their tracker wrote: a task's
 //! name and comment, a tag's and a template's name, an issue's key, summary,
-//! project and address, the name of an inbox rule. What stays is what kasl
+//! project and address, the name of an inbox rule, why a pause was taken and
+//! which program recorded it. What stays is what kasl
 //! counted and the vocabulary a tracker shares with every other (`High`,
 //! `In Progress`, `Bug`).
 //!
@@ -27,6 +28,7 @@ use crate::db::inbox::InboxItem;
 use crate::db::tags::Tag;
 use crate::db::templates::TaskTemplate;
 use crate::libs::data_storage::DataStorage;
+use crate::libs::pause::Pause;
 use crate::libs::task::Task;
 use anyhow::{Context, Result};
 use std::borrow::Cow;
@@ -216,6 +218,20 @@ impl Mask {
         }
     }
 
+    /// Why somebody was away. One word under any spelling, as the report adds
+    /// them up: `Lunch` and `lunch` are one stand-in.
+    pub fn reason(&self, reason: &str) -> String {
+        self.label("Reason", &reason.to_lowercase())
+    }
+
+    pub fn pause(&self, pause: &Pause) -> Pause {
+        Pause {
+            reason: pause.reason.as_deref().map(|reason| self.reason(reason)),
+            source: pause.source.as_deref().map(|source| self.slug("program", source)),
+            ..pause.clone()
+        }
+    }
+
     pub fn issue(&self, item: &InboxItem) -> InboxItem {
         InboxItem {
             issue_key: self.key(&item.issue_key),
@@ -284,6 +300,22 @@ pub fn templates(templates: &[TaskTemplate]) -> Cow<'_, [TaskTemplate]> {
     match mask() {
         Some(mask) => Cow::Owned(templates.iter().map(|template| mask.template(template)).collect()),
         None => Cow::Borrowed(templates),
+    }
+}
+
+/// A pause as this run prints it.
+pub fn pause(pause: &Pause) -> Cow<'_, Pause> {
+    match mask() {
+        Some(mask) => Cow::Owned(mask.pause(pause)),
+        None => Cow::Borrowed(pause),
+    }
+}
+
+/// A pause's reason as this run prints it.
+pub fn reason(reason: &str) -> Cow<'_, str> {
+    match mask() {
+        Some(mask) => Cow::Owned(mask.reason(reason)),
+        None => Cow::Borrowed(reason),
     }
 }
 

@@ -165,10 +165,12 @@ impl Productivity {
 
         // Long pauses: detected absences above the threshold, plus any manual
         // pauses the user recorded (protected records bypass the threshold).
-        let long_pause_duration: Duration = self.long_pauses.iter().map(inside).sum();
+        // Time away that was work - a meeting - is neither kind: it took
+        // nothing off the day.
+        let long_pause_duration: Duration = self.long_pauses.iter().filter(|pause| !pause.work).map(inside).sum();
 
         // Short pauses: brief interruptions below the threshold.
-        let short_pause_duration: Duration = self.short_pauses.iter().map(inside).sum();
+        let short_pause_duration: Duration = self.short_pauses.iter().filter(|pause| !pause.work).map(inside).sum();
 
         // Available work time excludes time the user was away entirely
         let work_time = gross_duration - long_pause_duration;

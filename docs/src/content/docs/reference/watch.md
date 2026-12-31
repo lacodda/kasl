@@ -26,7 +26,7 @@ things, each in a desktop toast:
 
 | Toast | When | Setting |
 | --- | --- | --- |
-| **Time for a break** | Two hours of work without one, and again after two more. Five minutes away from the keyboard is a break, so is an absence recorded with `pauses add --keep`, and so is the machine asleep | `notifications.break_after`, in minutes; `0` is never |
+| **Time for a break** | Two hours of work without one, and again after two more. Five minutes away from the keyboard is a break, so is one taken with [`kasl pause`](/reference/pause/) or recorded with `pauses add --keep` - unless it was a meeting - and so is the machine asleep | `notifications.break_after`, in minutes; `0` is never |
 | **The day is still open** | Once a day, when today's work reaches `productivity.workday_hours`. Its button, **End the day**, does what [`kasl end`](/reference/end/) does | `notifications.day_open` |
 | **Thursday's report was not sent** | Once, at the start of the next day you work. Only where a report has somewhere to go - SiServer, or a plugin that hears `report_ready` - and with SiServer set up it is SiServer that has to have taken it. Looks back a week; imported days are not asked after | `notifications.report_unsent` |
 | **This week** | Once a week, on Friday from 17:00: `39h 9m worked, 8 tasks (6 done), 2 stretches over 3h without a break.` Somebody away on Friday hears it by Tuesday evening. [`kasl week`](/reference/week/) has the days | `notifications.week` |
@@ -142,6 +142,7 @@ RUST_LOG=kasl=debug kasl watch --foreground
 - [`task`](/reference/task/) - Manage tasks while monitoring runs
 - [`report`](/reference/report/) - View the day built from monitored activity
 - [`week`](/reference/week/) - The week the Friday toast sums up
+- [`pause`](/reference/pause/) - Leave the desk, with a reason
 - [`pauses`](/reference/pauses/) - Record an absence the monitor missed
 - [`setup`](/reference/setup/) - Configure monitoring thresholds
 - [`doctor`](/reference/doctor/) - Whether the watcher runs, starts at login, and how it last crashed

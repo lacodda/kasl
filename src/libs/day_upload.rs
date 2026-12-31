@@ -44,7 +44,8 @@ use chrono::{DateTime, FixedOffset, Local, NaiveDate, NaiveDateTime, TimeZone};
 /// pauses above the configured threshold plus every manual one, clipped to
 /// the workday), so what reaches the server matches what `kasl report` shows.
 /// A dashboard disagreeing with the employee's own terminal would be worse
-/// than either being wrong alone.
+/// than either being wrong alone. For the same reason time away that was work
+/// is not among them: the server takes every pause off the day.
 pub fn build_day_upload(date: NaiveDate) -> Result<Option<DayUpload>> {
     let Some(workday) = Workdays::new()?.fetch(date)? else {
         return Ok(None);
@@ -70,6 +71,7 @@ pub fn build_from_parts(workday: &Workday, pauses: &[Pause], tasks: &[Task]) -> 
 
     let pauses = pauses
         .iter()
+        .filter(|pause| !pause.work)
         .map(|pause| {
             Ok(PauseUpload {
                 started_at: with_local_offset(pause.start)?,
@@ -79,10 +81,9 @@ pub fn build_from_parts(workday: &Workday, pauses: &[Pause], tasks: &[Task]) -> 
                 // are reported, and the merged span is the honest duration.
                 duration_seconds: pause.duration.map(|duration| duration.num_seconds() as i32),
                 manual: pause.protected,
-                // kasl records a reason for a manual pause but does not read
-                // it back out of the database yet, so there is nothing
-                // truthful to put here. Sending an empty string would claim a
-                // reason was given; the field is left out instead.
+                // The contract has a place for the reason, and it stays empty:
+                // `dentist` was written down for oneself, before anyone said
+                // it would be read by an employer (ADR 0025).
                 reason: None,
             })
         })
@@ -275,18 +276,37 @@ mod tests {
         // Neighbouring pauses are merged before reporting, so the duration is
         // not always `end - start`. Recomputing it on either side would
         // quietly disagree with what `kasl report` showed the employee.
+        let at = |text: &str| NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S").unwrap();
         let pause = Pause {
-            id: 1,
-            start: NaiveDateTime::parse_from_str("2026-08-31 12:00:00", "%Y-%m-%d %H:%M:%S").unwrap(),
-            end: Some(NaiveDateTime::parse_from_str("2026-08-31 12:30:00", "%Y-%m-%d %H:%M:%S").unwrap()),
-            duration: Some(Duration::seconds(2400)),
             protected: true,
+            ..Pause::detected(1, at("2026-08-31 12:00:00"), Some(at("2026-08-31 12:30:00")), Some(Duration::seconds(2400)))
         };
 
         let day = build_from_parts(&workday("2026-08-31 09:00:00", None), &[pause], &[]).unwrap();
 
         assert_eq!(day.pauses[0].duration_seconds, Some(2400));
         assert!(day.pauses[0].manual, "a protected pause is one the employee entered by hand");
+    }
+
+    #[test]
+    fn a_meeting_and_the_words_for_a_pause_stay_here() {
+        let at = |text: &str| NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S").unwrap();
+        let said = |reason: &str, work, start, end| Pause {
+            protected: true,
+            reason: Some(reason.to_string()),
+            work,
+            ..Pause::detected(1, at(start), Some(at(end)), Some(at(end) - at(start)))
+        };
+        let pauses = [
+            said("dentist", false, "2026-08-31 12:00:00", "2026-08-31 13:00:00"),
+            said("meeting", true, "2026-08-31 15:00:00", "2026-08-31 16:00:00"),
+        ];
+
+        let day = build_from_parts(&workday("2026-08-31 09:00:00", None), &pauses, &[]).unwrap();
+
+        assert_eq!(day.pauses.len(), 1, "the server takes every pause off the day, and a meeting takes nothing");
+        assert_eq!(day.pauses[0].duration_seconds, Some(3600));
+        assert!(!serde_json::to_string(&day).unwrap().contains("dentist"));
     }
 
     /// A zone that shifts forward one hour at 2026-10-18 00:00 local.

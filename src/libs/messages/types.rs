@@ -756,18 +756,52 @@ The watcher keeps trying; `kasl server status` shows how it goes."
         "Cannot send report: productivity {current:.1}% is below minimum {threshold:.1}%\nIf an absence is missing from the day, record it: kasl pauses add --start HH:MM --minutes N"
     )]
     ProductivityTooLowToSend { current: f64, threshold: f64 },
-    #[display("Pause recorded: {start_time} - {end_time} ({duration_minutes} minutes)")]
+    #[display("Pause recorded: {start_time} - {end_time} ({duration_minutes} minutes){because}")]
     ManualPauseCreated {
         start_time: String,
         end_time: String,
         duration_minutes: u64,
+        because: String, // `: lunch`, or empty
     },
-    #[display("Overlaps an existing pause ({start_time} - {end_time})")]
+    #[display("overlaps a pause already on record ({start_time} - {end_time}): `kasl pauses` shows it, `kasl pauses remove` takes it off")]
     ManualPauseOverlaps { start_time: String, end_time: String },
-    #[display("Pause {_0} removed. `kasl undo` puts it back.")]
-    ManualPauseRemoved(i32),
+    #[display("overlaps a pause the watcher saw ({start_time} - {end_time}): with `--keep` yours stands over it")]
+    ManualPauseOverlapsDetected { start_time: String, end_time: String },
+    #[display("Recorded already: {start_time} - {end_time}")]
+    ManualPauseKnown { start_time: String, end_time: String },
+    #[display("Pause removed: {_0}. `kasl undo` puts it back.")]
+    ManualPauseRemoved(String), // `13:00 - 13:45: lunch, November 12`
     #[display("no pause with id '{_0}' - see `kasl pauses list`")]
     ManualPauseNotFound(i32),
+
+    // === PAUSE AND RESUME MESSAGES ===
+    #[display("no workday is recorded today, so there is nothing to pause")]
+    PauseWithoutWorkday,
+    #[display("today's workday ended at {_0}, so there is nothing to pause")]
+    PauseAfterWorkday(String), // time of day
+    #[display("Paused at {at}{because}")]
+    PauseTaken { at: String, because: String }, // because: `: lunch`, or empty
+    #[display("`kasl resume` ends it, and so does getting back to work.")]
+    PauseEndsWithWork,
+    #[display("`kasl resume` ends it.")]
+    PauseEndsWithResume,
+    #[display("Paused since {since} already{because}")]
+    PauseAlreadyOn { since: String, because: String },
+    #[display("Paused since {since}{because}")]
+    PauseRestated { since: String, because: String },
+    #[display("Back after {length} ({from} - {to}){because}")]
+    PauseOver {
+        length: String,
+        from: String,
+        to: String,
+        because: String,
+    },
+    #[display("Less than a minute: nothing is recorded.")]
+    PauseTooShort,
+    #[display("No pause is on.")]
+    NoPauseOn,
+    #[display("No pause is on. The last one today: {from} - {to}{because}")]
+    NoPauseOnButLast { from: String, to: String, because: String },
 
     // === UNDO MESSAGES ===
     #[display("Nothing to undo: no task, pause, tag or template was removed in the last {_0} days.")]

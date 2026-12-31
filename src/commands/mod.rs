@@ -22,6 +22,7 @@ pub mod inbox;
 pub mod init;
 pub mod mcp;
 pub mod migrations;
+pub mod pause;
 pub mod pauses;
 pub mod plugin;
 pub mod report;
@@ -183,6 +184,22 @@ enum Commands {
     /// breaks, and workday boundaries. Can run as a background service.
     #[command(about = "Watch user activity in the background to record pauses")]
     Watch(watch::WatchArgs),
+
+    /// Leave the desk: a pause from this moment
+    ///
+    /// Opens a pause now, with its reason if one is given, instead of leaving
+    /// it to the watcher to notice the quiet. A reason in `monitor.work_reasons`
+    /// - a meeting - counts as work. `kasl resume` ends the pause, and so does
+    /// coming back and working, unless it was taken with `--hold`.
+    #[command(about = "Leave the desk: start a pause now, with a reason")]
+    Pause(pause::PauseArgs),
+
+    /// Back at the desk: end the pause `kasl pause` began
+    ///
+    /// Pauses the watcher saw by itself end by themselves; this is for the one
+    /// taken by hand.
+    #[command(about = "Back at the desk: end the pause `kasl pause` began")]
+    Resume,
 
     /// View recorded pauses and record ones the monitor missed
     ///
@@ -359,8 +376,8 @@ impl Cli {
         }
         if self.anon && !self.command.only_shows_records() {
             bail!(
-                "--anon is for the commands that show records and change nothing: report, standup, task list, \
-                 task show ID, inbox list, inbox show KEY, tag list, template list"
+                "--anon is for the commands that show records and change nothing: status, report, standup, task list, \
+                 task show ID, pauses list, inbox list, inbox show KEY, tag list, template list"
             );
         }
         anon::init(self.anon)
@@ -452,6 +469,8 @@ impl Cli {
                 update::cmd().await
             }
             Commands::Watch(args) => watch::cmd(args).await,
+            Commands::Pause(args) => pause::pause(args),
+            Commands::Resume => pause::resume(),
             Commands::Pauses(args) => pauses::cmd(args).await,
             Commands::Undo(args) => undo::cmd(args),
             Commands::Completions { shell } => {
@@ -509,7 +528,9 @@ impl Commands {
     /// is worse than one that says where it works.
     fn only_shows_records(&self) -> bool {
         match self {
+            Commands::Status(_) => true,
             Commands::Report(args) => args.only_shows(),
+            Commands::Pauses(args) => args.only_shows(),
             Commands::Standup(args) => args.only_shows(),
             Commands::Task(args) => args.only_shows(),
             Commands::Inbox(args) => args.only_shows(),

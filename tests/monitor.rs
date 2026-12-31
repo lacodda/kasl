@@ -2,7 +2,7 @@
 //! the machine sleeps between two looks, and the pause is where the work was not.
 
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
-use kasl::db::pauses::Pauses;
+use kasl::db::pauses::{ByHand, Pauses};
 use kasl::db::workdays::Workdays;
 use kasl::libs::clock::Moment;
 use kasl::libs::config::MonitorConfig;
@@ -247,4 +247,148 @@ fn quiet_before_the_workday_is_no_pause_and_starts_the_count_again() {
     );
     desk.work(3 * HOUR + 10, 3 * HOUR + DAY_AFTER);
     assert!(Workdays::new().unwrap().fetch(today).unwrap().is_some());
+}
+
+/// Takes a pause by hand, so many seconds after 12:00.
+fn pause_by_hand(at: u64, work: bool, held: bool) -> ByHand {
+    let pauses = Pauses::new().unwrap();
+    pauses
+        .begin_by_hand(&ByHand {
+            id: 0,
+            start: after(at),
+            reason: None,
+            work,
+            held,
+        })
+        .unwrap();
+    pauses.by_hand().unwrap().unwrap()
+}
+
+#[test]
+#[serial]
+fn a_pause_by_hand_outlives_the_keys_after_it() {
+    let mut desk = Desk::at_work();
+    desk.work(0, 300);
+    pause_by_hand(300, false, false);
+    // A line finished, a window closed: whoever took the pause has not left.
+    desk.work(310, 400);
+    assert_eq!(desk.pauses(), [(after(300).to_string(), None)]);
+    assert!(desk.monitor.pause_flag().load(std::sync::atomic::Ordering::Relaxed));
+    assert!(desk.monitor.away_flag().load(std::sync::atomic::Ordering::Relaxed));
+
+    // Then they are gone for an hour, and one key is not a return.
+    for second in (400..400 + HOUR).step_by(30) {
+        desk.look(second);
+    }
+    desk.input(400 + HOUR);
+    desk.look(401 + HOUR);
+    desk.look(410 + HOUR);
+    assert_eq!(desk.pauses(), [(after(300).to_string(), None)]);
+
+    // Work is, and the pause ends where it began.
+    desk.work(1000 + HOUR, 1000 + HOUR + DAY_AFTER);
+    assert_eq!(desk.pauses(), [whole(300, 1000 + HOUR)]);
+    assert!(!desk.monitor.pause_flag().load(std::sync::atomic::Ordering::Relaxed));
+    desk.work(1040 + HOUR, 1200 + HOUR);
+    assert_eq!(desk.pauses().len(), 1);
+}
+
+#[test]
+#[serial]
+fn a_pause_by_hand_slept_through_ends_with_the_work_after_it() {
+    let mut desk = Desk::at_work();
+    desk.work(0, 300);
+    pause_by_hand(305, false, false);
+    desk.look(306);
+    // The lid is closed; no look sees the quiet, only the key that ends it.
+    desk.input(306 + HOUR);
+    desk.look(307 + HOUR);
+    desk.work(310 + HOUR, 340 + HOUR);
+    assert_eq!(desk.pauses(), [whole(305, 306 + HOUR)]);
+}
+
+#[test]
+#[serial]
+fn a_held_pause_ends_by_hand_only() {
+    let mut desk = Desk::at_work();
+    desk.work(0, 300);
+    let held = pause_by_hand(300, true, true);
+    desk.look(301);
+    desk.look(300 + HOUR);
+    desk.work(300 + HOUR, 900 + HOUR);
+    assert_eq!(desk.pauses(), [(after(300).to_string(), None)]);
+    // Time away that is work: nobody is at the desk, and nobody is on a break.
+    assert!(!desk.monitor.pause_flag().load(std::sync::atomic::Ordering::Relaxed));
+    assert!(desk.monitor.away_flag().load(std::sync::atomic::Ordering::Relaxed));
+
+    Pauses::new().unwrap().end_by_hand(&held, after(910 + HOUR)).unwrap();
+    desk.look(911 + HOUR);
+    assert!(!desk.monitor.away_flag().load(std::sync::atomic::Ordering::Relaxed));
+    assert_eq!(desk.pauses(), [whole(300, 910 + HOUR)]);
+}
+
+#[test]
+#[serial]
+fn the_quiet_before_resume_is_no_pause_of_its_own() {
+    let mut desk = Desk::at_work();
+    desk.work(0, 300);
+    let taken = pause_by_hand(300, false, false);
+    desk.look(301);
+    desk.look(300 + HOUR);
+    // `kasl resume` from a phone, a shortcut, a script: no key on this desk.
+    Pauses::new().unwrap().end_by_hand(&taken, after(310 + HOUR)).unwrap();
+    desk.look(311 + HOUR);
+    desk.look(330 + HOUR);
+    assert_eq!(desk.pauses(), [whole(300, 310 + HOUR)]);
+
+    // Nobody sits down after it: that is a pause, from the resume on.
+    desk.look(311 + HOUR + PAUSE_AFTER);
+    assert_eq!(desk.pauses(), [whole(300, 310 + HOUR), (after(311 + HOUR).to_string(), None)]);
+}
+
+#[test]
+#[serial]
+fn a_pause_the_watcher_was_in_ends_where_the_one_by_hand_begins() {
+    let mut desk = Desk::at_work();
+    desk.work(0, 300);
+    desk.look(300 + PAUSE_AFTER);
+    assert_eq!(desk.pauses(), [(after(300).to_string(), None)]);
+    pause_by_hand(500, false, false);
+    desk.look(501);
+    assert_eq!(desk.pauses(), [whole(300, 500), (after(500).to_string(), None)]);
+}
+
+#[test]
+#[serial]
+fn a_held_pause_does_not_reach_the_next_day() {
+    let mut desk = Desk::at_work();
+    desk.work(0, 300);
+    pause_by_hand(300, false, true);
+    desk.look(301);
+    let morning = 21 * HOUR;
+    desk.work(morning, morning + DAY_AFTER);
+    assert_eq!(desk.pauses(), [whole(300, morning)]);
+    assert!(
+        Workdays::new().unwrap().fetch(after(morning).date()).unwrap().is_some(),
+        "and the new day is on"
+    );
+}
+
+#[test]
+#[serial]
+fn a_watcher_started_during_the_pause_takes_work_for_a_return() {
+    let mut desk = Desk::new();
+    desk.workday(noon().date());
+    // The desk is made with one look at 12:00, so a watcher of its own is
+    // made here: its first look is the one that finds the pause.
+    pause_by_hand(0, false, false);
+    desk.monitor = Monitor::new(MonitorConfig {
+        pause_threshold: PAUSE_AFTER,
+        activity_threshold: DAY_AFTER,
+        poll_interval: 1000,
+        ..Default::default()
+    })
+    .unwrap();
+    desk.work(HOUR, HOUR + DAY_AFTER);
+    assert_eq!(desk.pauses(), [whole(0, HOUR)]);
 }

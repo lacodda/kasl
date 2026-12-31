@@ -370,7 +370,11 @@ impl Exporter {
         let intervals = report::calculate_work_intervals(&workday, end_time, &pauses);
 
         // Calculate total pause duration for productivity metrics
-        let total_pause_duration = pauses.iter().filter_map(|p| p.duration).fold(Duration::zero(), |acc, d| acc + d);
+        let total_pause_duration = pauses
+            .iter()
+            .filter(|p| !p.work)
+            .filter_map(|p| p.duration)
+            .fold(Duration::zero(), |acc, d| acc + d);
 
         // Calculate gross and net work durations
         let gross_duration = end_time - workday.start;

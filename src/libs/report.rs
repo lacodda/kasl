@@ -125,12 +125,13 @@ pub fn workday_end_time(workday: &Workday, pauses: &[Pause]) -> chrono::NaiveDat
 
 /// Slices the workday at its completed pauses into work intervals, up to `end`.
 ///
-/// Pauses without an end are skipped; the rest are processed in
-/// chronological order, and the tail interval runs to `end` - the day's
-/// [`workday_end_time`], taken from every pause of the day. It is an
-/// argument rather than worked out here from `pauses`, because the pauses a
-/// day is sliced at (the long ones) are not the ones its end is seen in (all
-/// of them), and deriving one from the other cut evenings off unclosed days.
+/// Pauses without an end are skipped, and so is time away that counts as work
+/// ([`Pause::work`]); the rest are processed in chronological order, and the
+/// tail interval runs to `end` - the day's [`workday_end_time`], taken from
+/// every pause of the day. It is an argument rather than worked out here from
+/// `pauses`, because the pauses a day is sliced at (the long ones) are not the
+/// ones its end is seen in (all of them), and deriving one from the other cut
+/// evenings off unclosed days.
 ///
 /// ```rust
 /// use kasl::libs::report::calculate_work_intervals;
@@ -152,13 +153,7 @@ pub fn workday_end_time(workday: &Workday, pauses: &[Pause]) -> chrono::NaiveDat
 /// };
 ///
 /// let pauses = vec![
-///     Pause {
-///         id: 1,
-///         start: lunch_start,
-///         end: Some(lunch_end),
-///         duration: Some(lunch_duration),
-///         protected: false,
-///     },
+///     Pause::detected(1, lunch_start, Some(lunch_end), Some(lunch_duration)),
 /// ];
 ///
 /// let intervals = calculate_work_intervals(&workday, end_time, &pauses);
@@ -171,7 +166,7 @@ pub fn calculate_work_intervals(workday: &Workday, end_time: NaiveDateTime, paus
 
     // Filter out incomplete pauses and sort chronologically
     // Only pauses with both start and end times can create work intervals
-    let mut complete_pauses: Vec<(usize, &Pause)> = pauses.iter().enumerate().filter(|(_, pause)| pause.end.is_some()).collect();
+    let mut complete_pauses: Vec<(usize, &Pause)> = pauses.iter().enumerate().filter(|(_, pause)| pause.end.is_some() && !pause.work).collect();
 
     // Sort pauses by start time to ensure chronological processing
     complete_pauses.sort_by_key(|(_, pause)| pause.start);
@@ -188,9 +183,10 @@ pub fn calculate_work_intervals(workday: &Workday, end_time: NaiveDateTime, paus
             });
         }
 
-        // Move current time to the end of the pause
+        // Move current time to the end of the pause - never back, when one
+        // stated pause lies inside another.
         if let Some(pause_end) = pause.end {
-            current_time = pause_end;
+            current_time = current_time.max(pause_end);
         }
     }
 
@@ -375,6 +371,41 @@ pub struct DayWork {
     pub below_threshold: bool,
     /// The short intervals `intervals` leaves out.
     pub dropped: Option<ShortIntervalsInfo>,
+    /// The time away somebody gave a reason for, by reason.
+    pub away: Vec<Away>,
+}
+
+/// The time one reason took on a day.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Away {
+    /// `None` for time marked as work with no reason given.
+    pub reason: Option<String>,
+    /// Counted as work: nothing was taken off the day for it.
+    pub work: bool,
+    pub time: Duration,
+}
+
+/// Adds up the pauses that say why, one entry a reason, longest first.
+///
+/// `Lunch` and `lunch` are one reason, under the spelling met first. A pause
+/// nobody explained is no entry: the table of intervals already shows it.
+pub fn away(pauses: &[Pause]) -> Vec<Away> {
+    let mut reasons: Vec<Away> = Vec::new();
+    for pause in pauses.iter().filter(|pause| pause.work || pause.reason.is_some()) {
+        let time = pause.duration.unwrap_or_default();
+        let same =
+            |known: &&mut Away| known.work == pause.work && known.reason.as_deref().map(str::to_lowercase) == pause.reason.as_deref().map(str::to_lowercase);
+        match reasons.iter_mut().find(same) {
+            Some(known) => known.time += time,
+            None => reasons.push(Away {
+                reason: pause.reason.clone(),
+                work: pause.work,
+                time,
+            }),
+        }
+    }
+    reasons.sort_by_key(|away| std::cmp::Reverse(away.time));
+    reasons
 }
 
 impl DayWork {
@@ -400,6 +431,7 @@ impl DayWork {
             threshold: gauge.config.min_productivity_threshold,
             below_threshold: gauge.is_below_threshold(),
             dropped,
+            away: away(&long_pauses),
         })
     }
 }
@@ -427,6 +459,8 @@ pub struct DayReport {
     pub inbox: crate::db::inbox::InboxCounts,
     /// The tracker the day was imported from; `None` for a day kasl recorded itself.
     pub imported_from: Option<crate::libs::import::Source>,
+    /// The time away somebody gave a reason for, by reason.
+    pub away: Vec<Away>,
 }
 
 impl DayReport {
@@ -450,6 +484,7 @@ impl DayReport {
                 tasks,
                 inbox,
                 imported_from: None,
+                away: Vec::new(),
             });
         };
         let imported_from = imports::source_of(&Db::new()?.conn, date)?;
@@ -468,6 +503,7 @@ impl DayReport {
             inbox,
             workday: Some(workday),
             imported_from,
+            away: day.away,
         })
     }
 
@@ -495,6 +531,15 @@ impl DayReport {
             tasks: self.tasks.iter().map(json::Task::from).collect(),
             inbox: self.inbox.into(),
             imported_from: self.imported_from.map(|source| source.key()),
+            away: self
+                .away
+                .iter()
+                .map(|away| json::Away {
+                    reason: away.reason.as_deref().map(|reason| crate::libs::anon::reason(reason).into_owned()),
+                    work: away.work,
+                    seconds: json::seconds(&away.time),
+                })
+                .collect(),
         }
     }
 }

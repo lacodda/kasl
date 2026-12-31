@@ -21,6 +21,8 @@ kasl provides a comprehensive set of commands for work activity tracking, task m
 - **[`status`](/reference/status/)** - One line for a shell prompt or a status bar: today's work, the watcher, the inbox
 - **[`doctor`](/reference/doctor/)** - Whether this machine's kasl is in working order - the watcher, the database, the config, the connections - and what to run where it is not
 - **[`standup`](/reference/standup/)** - The day or the week as markdown, for a standup or a daily note
+- **[`pause`](/reference/pause/)** - Leave the desk: a pause from this moment, with its reason
+- **[`resume`](/reference/resume/)** - Come back from it
 - **[`end`](/reference/end/)** - Close today's workday by hand
 
 ### Data Management
@@ -92,9 +94,16 @@ kasl task remove 1 2 3
 kasl task remove --today
 ```
 
-### Recording Missed Absences
+### Pauses
 
 ```bash
+# Off to lunch, and back
+kasl pause lunch
+kasl resume
+
+# Away from the keyboard and working
+kasl pause meeting
+
 # Record an hour-long lunch the monitor missed
 kasl pauses add --start 13:00 --minutes 60 --reason "lunch"
 
@@ -187,10 +196,10 @@ Commands for application configuration and maintenance:
 - **`--plain`**, on every command: the same output without colour, emoji or
   blank padding, and tables as tab-separated lines that are never cut to the
   terminal's width - for logs and `grep`.
-- **`--anon`**, on the commands that show records and change nothing (`report`,
-  `standup`, `task list`/`show`, `inbox list`/`show`, `tag list`,
-  `template list`): the same output with task names, issue keys and every
-  other word of yours replaced by stand-ins, for a transcript to share.
+- **`--anon`**, on the commands that show records and change nothing (`status`,
+  `report`, `standup`, `task list`/`show`, `pauses list`, `inbox list`/`show`,
+  `tag list`, `template list`): the same output with task names, issue keys and
+  every other word of yours replaced by stand-ins, for a transcript to share.
 - **`NO_COLOR`** is honoured everywhere kasl paints.
 
 The conventions and the full list are in

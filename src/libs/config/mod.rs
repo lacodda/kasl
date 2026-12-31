@@ -86,6 +86,34 @@ pub struct MonitorConfig {
     /// swallowed into the break.
     #[serde(default = "default_pause_merge_gap")]
     pub pause_merge_gap: u64,
+
+    /// Reasons for being away that count as work: `kasl pause meeting` leaves
+    /// the day's hours alone, and so does `planning meeting`. Whole words, in
+    /// any case; a pause keeps what it was recorded as when this list changes.
+    #[serde(default = "default_work_reasons")]
+    pub work_reasons: Vec<String>,
+}
+
+impl MonitorConfig {
+    /// Whether somebody away for this reason is working.
+    pub fn counts_as_work(&self, reason: Option<&str>) -> bool {
+        let words = |text: &str| -> Vec<String> {
+            text.split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .map(str::to_lowercase)
+                .collect()
+        };
+        let said = words(reason.unwrap_or_default());
+        self.work_reasons
+            .iter()
+            .map(|known| words(known))
+            .any(|known| !known.is_empty() && said.windows(known.len()).any(|part| part == known))
+    }
+}
+
+/// The one reason for being away that is work in every trade.
+fn default_work_reasons() -> Vec<String> {
+    vec!["meeting".to_string()]
 }
 
 /// Default gap (in seconds) below which consecutive pauses are merged.
@@ -513,6 +541,7 @@ impl Default for MonitorConfig {
             activity_threshold: 30,
             min_work_interval: 10,
             pause_merge_gap: default_pause_merge_gap(),
+            work_reasons: default_work_reasons(),
         }
     }
 }
@@ -726,6 +755,21 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::HashMap;
+
+    #[test]
+    fn a_reason_counts_as_work_by_its_words() {
+        let monitor = MonitorConfig {
+            work_reasons: vec!["meeting".into(), " Pair review ".into(), "".into()],
+            ..Default::default()
+        };
+        for work in ["meeting", "Meeting", "planning meeting", "meeting: Q3", "pair-review", "a pair review"] {
+            assert!(monitor.counts_as_work(Some(work)), "{work}");
+        }
+        for away in ["lunch", "meetings", "review", "pair of shoes, review", "", "  "] {
+            assert!(!monitor.counts_as_work(Some(away)), "{away}");
+        }
+        assert!(!monitor.counts_as_work(None));
+    }
 
     /// The block an older kasl wrote, and a config from the same file.
     fn written_before_1_20(rest: serde_json::Value) -> (Config, LegacyGitLab) {

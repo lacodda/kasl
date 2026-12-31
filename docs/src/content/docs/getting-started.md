@@ -274,13 +274,16 @@ kasl task remove 1
 kasl task add --from-template
 ```
 
-### Absences the monitor missed
+### Lunch, meetings, absences
 
-The monitor only sees the keyboard and the mouse, so an hour in a meeting room
-leaves no trace. Record it yourself:
+The monitor only sees the keyboard and the mouse, so it cannot tell a meeting
+from a lunch. Say which as you leave, or record it afterwards:
 
 ```bash
-# A 40-minute absence starting at 15:00
+# A meeting is work; the pause ends when you are back at the keyboard
+kasl pause meeting
+
+# A 40-minute meeting that started at 15:00
 kasl pauses add --start 15:00 --minutes 40 --reason "offsite meeting"
 
 # See what was recorded

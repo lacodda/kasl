@@ -4,7 +4,8 @@
 //! sends the day - and both come here, so a day's end follows one rule:
 //!
 //! * **Today ends now.** The person saying they stop is the end, and saying
-//!   it again later moves it: they kept working.
+//!   it again later moves it: they kept working. A pause taken by hand ends
+//!   with the day: there is nothing left to come back to.
 //! * **A past day ends at its last observed activity** - the end of its last
 //!   pause, whatever its length, as the report already counts an unclosed
 //!   past day ([`crate::libs::report::workday_end_time`]). Not at the moment
@@ -46,6 +47,10 @@ pub fn close(date: NaiveDate) -> Result<Closed> {
     };
     let now = Local::now().naive_local().with_nanosecond(0).unwrap_or_else(|| Local::now().naive_local());
     let end = if date == now.date() {
+        let pauses = Pauses::new()?;
+        if let Some(pause) = pauses.by_hand()? {
+            pauses.end_by_hand(&pause, now)?;
+        }
         // A start stamped a moment ahead of the clock - a corrected system
         // time - must not give the day an end before its start.
         now.max(workday.start)

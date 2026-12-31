@@ -696,6 +696,31 @@ impl MigrationManager {
             }
             Ok(())
         });
+
+        // Version 26: pauses taken by hand.
+        //
+        // Whether the time away was work, whether it lasts until `kasl resume`
+        // whatever the keyboard does, and which product recorded it. The
+        // watcher looks for an open pause every second, so the open rows get
+        // an index of their own: there is one of them at most, among thousands.
+        self.add_migration(26, "pauses_by_hand", |tx| {
+            for (column, kind) in [
+                ("work", "INTEGER NOT NULL DEFAULT 0"),
+                ("held", "INTEGER NOT NULL DEFAULT 0"),
+                ("source", "TEXT"),
+            ] {
+                // Asked first, so a second run of this migration (a rollback,
+                // `kasl migrations`) finds the column there and goes on.
+                let has_column: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('pauses') WHERE name = ?1)", [column], |row| {
+                    row.get(0)
+                })?;
+                if !has_column {
+                    tx.execute(&format!("ALTER TABLE pauses ADD COLUMN {column} {kind}"), [])?;
+                }
+            }
+            tx.execute("CREATE INDEX IF NOT EXISTS idx_pauses_open ON pauses(id) WHERE end IS NULL", [])?;
+            Ok(())
+        });
     }
 
     /// Registers a single migration in the migration system.

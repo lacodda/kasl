@@ -262,6 +262,16 @@
           "format": "uint64",
           "minimum": 1,
           "type": "integer"
+        },
+        "work_reasons": {
+          "default": [
+            "meeting"
+          ],
+          "description": "Reasons for being away that count as work: `kasl pause meeting` leaves\nthe day's hours alone, and so does `planning meeting`. Whole words, in\nany case; a pause keeps what it was recorded as when this list changes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"

@@ -96,6 +96,9 @@ mod tests {
             end: Some(NaiveDateTime::new(workday.date, NaiveTime::from_hms_opt(13, 0, 0).unwrap())),
             duration: Some(Duration::hours(1)),
             protected: true,
+            reason: None,
+            work: false,
+            source: None,
         }];
 
         let productivity_calc = Productivity::with_test_data(&workday, vec![], long_pauses);
@@ -122,6 +125,9 @@ mod tests {
             end: Some(NaiveDateTime::new(workday.date, NaiveTime::from_hms_opt(13, 0, 0).unwrap())),
             duration: Some(Duration::hours(1)),
             protected: true,
+            reason: None,
+            work: false,
+            source: None,
         }];
 
         let productivity_calc = Productivity::with_test_data(&workday, short_pauses, long_pauses);
@@ -210,6 +216,9 @@ mod tests {
             end: workday.end,
             duration: Some(Duration::hours(8)),
             protected: true,
+            reason: None,
+            work: false,
+            source: None,
         }];
 
         let productivity_calc = Productivity::with_test_data(&workday, vec![], massive_break);
