@@ -127,6 +127,17 @@ pub enum Message {
     TaskCompletenessRange,
 
     // === WORKDAY MESSAGES ===
+    /// The morning of whoever has no workday on record before today.
+    #[display("No day worked before today is on record.")]
+    MorningNoDayYet,
+    #[display("Nothing is in progress.")]
+    MorningNothingOpen,
+    /// The last day worked has no end: the command that writes it, and the end it would write.
+    #[display("That day was never ended; `{command}` ends it at {end}, the last activity seen.")]
+    MorningDayOpen { command: String, end: String },
+    /// Nothing happened in an inbox that holds something: since when, and how much it holds.
+    #[display("Nothing new in the inbox since {since}; it holds {total}.")]
+    MorningNoNews { since: String, total: i64 },
     /// Today was ended: from when to when it ran.
     #[display("Workday ended: {_0}.")]
     WorkdayEnded(String),

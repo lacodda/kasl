@@ -145,6 +145,7 @@ fn every_reading_command_prints_one_json_document() {
         &["sum", "--json"],
         &["week", "--json"],
         &["week", "--last", "--json"],
+        &["morning", "--json"],
         &["status", "--json"],
         &["pauses", "--json"],
         &["pauses", "list", "--json"],

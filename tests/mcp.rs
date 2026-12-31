@@ -231,6 +231,7 @@ fn a_session_lists_the_tools_and_stdout_carries_nothing_but_answers() {
         names,
         [
             "day",
+            "morning",
             "pauses",
             "week",
             "month",

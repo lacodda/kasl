@@ -180,13 +180,13 @@ impl Summary {
         // A rest day is hours nobody worked, so it asks for what it counts
         // for; and nothing is asked of the days before the record began, which
         // kasl knows nothing about.
-        let began = Workdays::new()?.first_recorded()?;
+        let today = Local::now().date_naive();
+        let began = Workdays::new()?.first_recorded()?.unwrap_or(today);
         let norm_of = |date| match days.get(&date) {
             Some(day) if day.rest_day => day.duration,
-            _ if began.is_some_and(|began| date < began) => Duration::zero(),
+            _ if date < began => Duration::zero(),
             _ => calendar.norm(date, full),
         };
-        let today = Local::now().date_naive();
         let mut norm = Duration::zero();
         let mut balance = Duration::zero();
         for date in calendar::dates(from, to) {

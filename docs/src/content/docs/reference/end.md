@@ -133,6 +133,7 @@ kasl end --date yesterday
 
 ## Related commands
 
+- **[`morning`](/reference/morning/)** - The other end of the day
 - **[`watch`](/reference/watch/)** - The daemon that opens the day
 - **[`report`](/reference/report/)** - The day's intervals, tasks and productivity, and sending them
 - **[`day`](/reference/day/)** - Going home ill: ends the day and says why

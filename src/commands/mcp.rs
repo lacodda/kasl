@@ -22,7 +22,7 @@
 
 use crate::commands::{doctor, inbox, pauses::DayPauses, server};
 use crate::db::{inbox::Include, tasks::Tasks};
-use crate::libs::{json, messages::Message, output, report::DayReport, summary::Summary, task::TaskFilter, week::Week};
+use crate::libs::{json, messages::Message, morning::Morning, output, report::DayReport, summary::Summary, task::TaskFilter, week::Week};
 use crate::msg_error_anyhow;
 use anyhow::{Result, bail};
 use chrono::{Local, NaiveDate};
@@ -142,10 +142,11 @@ fn initialize() -> Value {
     intervals between their pauses, tasks, the Jira inbox, the connection to the team's kasl-server. \
     `day` is where a day stands - today unless you give a `date` - with its intervals, work time, \
     productivity, tasks and the inbox at a glance; `week` and `month` total days the same way; `pauses` \
-    lists a day's absences; `tasks` lists tasks by day, tag or id. `inbox` lists the assigned Jira \
+    lists a day's absences; `morning` is where to start: how the last day worked was left, the tasks in \
+    progress, what the inbox did since; `tasks` lists tasks by day, tag or id. `inbox` lists the assigned Jira \
     issues as the local table holds them, cut and ordered like `kasl inbox list`, and `issue` reads \
     one whole. `server_status` asks the team server whether this machine's connection works; \
-    `server_queue` lists the days still owed to it. `doctor` says whether this machine's kasl is in     working order - the watcher, the database, the config, the connections - and what to run where it is not. Every tool answers with the JSON document the \
+    `server_queue` lists the days still owed to it. `doctor` says whether this machine's kasl is in working order - the watcher, the database, the config, the connections - and what to run where it is not. Every tool answers with the JSON document the \
     matching `kasl ... --json` command prints: moments are local time YYYY-MM-DDTHH:MM:SS, \
     durations whole seconds in fields ending in _seconds, percentages 0-100. Nothing here changes \
     the record; the kasl command line does that.",
@@ -211,6 +212,14 @@ fn tools() -> Vec<Value> {
             "One day",
             "One day as `kasl report --json` prints it: when the workday began and ended (null for a day nothing was recorded on), the work intervals between pauses with short ones left out, their sum as work_seconds, productivity and whether it is below the configured minimum, the day's tasks, the inbox counts, and imported_from - the tracker the day was brought in from by `kasl import`, or null.",
             json!({ "date": date_arg("The day, YYYY-MM-DD; today when omitted") }),
+            &[],
+            Reach::Local,
+        ),
+        tool(
+            "morning",
+            "Where to start today",
+            "The start of a day as `kasl morning --json` prints it: today's kind and hours; the last day worked (`last_day`, the document `day` gives, with ended_at, whether it was closed and whether its report is still owed); the tasks under 100% (`open_tasks`, the latest touched first); what the inbox did since that day ended - new, back from a snooze, changed, left; and this week so far. The question to ask first when somebody starts work.",
+            json!({}),
             &[],
             Reach::Local,
         ),
@@ -382,6 +391,10 @@ async fn run_tool(name: String, args: Map<String, Value>) -> Result<Value> {
             args.only(&["date", "min_minutes"])?;
             let date = args.date("date")?.unwrap_or_else(today);
             to_value(DayPauses::read(date, args.whole("min_minutes")?)?.to_json())?
+        }
+        "morning" => {
+            args.only(&[])?;
+            to_value(Morning::read(Local::now().naive_local()).await?.to_json())?
         }
         "week" => {
             args.only(&["date"])?;

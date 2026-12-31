@@ -38,6 +38,7 @@ in the first place - all of these ran clean with stdin closed:
 ```bash
 kasl report < /dev/null
 kasl sum < /dev/null
+kasl morning < /dev/null
 kasl task list < /dev/null
 kasl pauses list < /dev/null
 kasl inbox list < /dev/null
@@ -285,7 +286,7 @@ becomes one under `tracker.example`.
 It works with `--plain` and `--json`, and on the commands that show records
 and change nothing:
 
-- `status`, `report` (not with `--send` or `--month`), `standup` (not with
+- `status`, `morning`, `report` (not with `--send` or `--month`), `standup` (not with
   `--append`)
 - `pauses`, `pauses list`
 - `task list`, `task show <id>`

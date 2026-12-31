@@ -142,6 +142,7 @@ fn a_command_after_the_word_builds_the_demo_too_and_every_reading_command_shows_
         &["demo", "status"],
         &["demo", "status", "--json"],
         &["demo", "standup"],
+        &["demo", "morning"],
         &["demo", "pauses"],
         &["demo", "pauses", "list", "--json"],
         &["demo", "inbox"],

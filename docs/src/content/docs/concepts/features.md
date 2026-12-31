@@ -71,6 +71,10 @@ kasl calendar import holidays.ics
 kasl day off 2027-07-05 --to 2027-07-16 --vacation
 ```
 
+## A Morning And An Evening
+
+[`kasl morning`](/reference/morning/) is where to start: how the last day you worked was left, with the command for whatever it still needs, the tasks in progress, and what the inbox did in between - over the weekend on a Monday, over all of a vacation after one. [`kasl end`](/reference/end/) is where to stop: what the day came to and where the week stands, which of the open tasks are done, and the report, sent on a yes. A day nobody closed is closed the next morning with `kasl end --date yesterday`, at the last activity seen on it.
+
 ## Productivity
 
 ```text

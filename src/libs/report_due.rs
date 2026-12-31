@@ -19,8 +19,8 @@ const RECENT_DAYS: i64 = 7;
 
 /// The last day worked before `today`, when there was one lately.
 pub fn last_worked(today: NaiveDate) -> Result<Option<Workday>> {
-    let Some(yesterday) = today.pred_opt() else { return Ok(None) };
-    Ok(Workdays::new()?.fetch_range(today - Duration::days(RECENT_DAYS), yesterday)?.pop())
+    let last = Workdays::new()?.last_before(today)?;
+    Ok(last.filter(|workday| today - workday.date <= Duration::days(RECENT_DAYS)))
 }
 
 /// Whether a report has anywhere to go: SiServer, or a plugin that hears

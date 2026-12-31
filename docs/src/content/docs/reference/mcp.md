@@ -39,6 +39,7 @@ What does not go through it: credentials. The agent token and the passwords stay
 | Tool | What it answers | The same document as |
 | --- | --- | --- |
 | `day` | One day: when the workday began and ended, the intervals between pauses, work time, productivity, the day's tasks, the inbox counts, and the tracker it was imported from, if it was | `kasl report --json` |
+| `morning` | Where to start: how the last day worked was left and what it still needs, the tasks in progress, what the inbox did since, the week so far | `kasl morning --json` |
 | `pauses` | A day's pauses, each with its length, its reason if one was given, whether it was recorded by hand and whether it counts as work, and their total | `kasl pauses list --json` |
 | `week` | Monday to Sunday: each day's work time and productivity, days off, holidays and company rest days, the norm, the longest stretch without a break, the total and the average, and how many tasks there were | `kasl week --json` |
 | `month` | A month, the same way | `kasl sum --json` |
@@ -54,6 +55,7 @@ What does not go through it: credentials. The agent token and the passwords stay
 | Tool | Arguments |
 | --- | --- |
 | `day` | `date` - `YYYY-MM-DD`; today when left out |
+| `morning` | None |
 | `pauses` | `date`, and `min_minutes` - the shortest pause listed; the configured minimum when left out |
 | `week` | `date` - any day of the week; this week when left out |
 | `month` | `month` - `YYYY-MM`; this month when left out |

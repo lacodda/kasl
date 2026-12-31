@@ -23,6 +23,7 @@ kasl provides a comprehensive set of commands for work activity tracking, task m
 - **[`standup`](/reference/standup/)** - The day or the week as markdown, for a standup or a daily note
 - **[`pause`](/reference/pause/)** - Leave the desk: a pause from this moment, with its reason
 - **[`resume`](/reference/resume/)** - Come back from it
+- **[`morning`](/reference/morning/)** - Start the day: how the last one was left, the tasks in progress, the inbox since
 - **[`end`](/reference/end/)** - End the workday: what it came to, the tasks still open, the report
 - **[`note`](/reference/note/)** - One line about the day, shown with it in the report and the standup
 - **[`day`](/reference/day/)** - Take a day off: a vacation, an illness, or just a day

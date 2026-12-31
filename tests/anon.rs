@@ -158,6 +158,7 @@ fn showing_commands() -> Vec<Vec<&'static str>> {
         &["inbox", "show", "ZEBRA-77"],
         &["tag", "list"],
         &["template", "list"],
+        &["morning"],
     ];
     let text_only: &[&[&str]] = &[&["standup"], &["standup", "--week"]];
 

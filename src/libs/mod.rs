@@ -46,6 +46,7 @@ pub mod keeper;
 pub mod locale;
 pub mod messages;
 pub mod monitor;
+pub mod morning;
 pub mod nudges;
 pub mod output;
 pub mod pause;

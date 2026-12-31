@@ -148,3 +148,4 @@ kasl standup | pbcopy
 - [`task`](/reference/task/) - The tasks it lists, and their progress
 - [`status`](/reference/status/) - Where today stands, in one line
 - [`end`](/reference/end/) - Close the day before summing it up
+- [`morning`](/reference/morning/) - The last day in a line, with what is in progress and what came in since

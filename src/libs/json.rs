@@ -251,6 +251,54 @@ pub struct SummaryDay {
     pub rest_day: bool,
 }
 
+/// A morning: `kasl morning`.
+#[derive(Debug, Serialize)]
+pub struct Morning {
+    pub date: NaiveDate,
+    /// What today is: `work`; `vacation`, `sick` or `day_off` for a day taken
+    /// off; `holiday`, `short_day` or `working_weekend` from the calendar.
+    pub kind: &'static str,
+    /// The hours asked of today.
+    pub norm_seconds: i64,
+    /// The last day worked before today; `null` at the beginning of the record.
+    pub last_day: Option<LastDay>,
+    /// The tasks under 100%, the latest touched first.
+    pub open_tasks: Vec<Task>,
+    pub inbox: InboxNews,
+    pub week: Week,
+}
+
+/// How the last day worked was left.
+#[derive(Debug, Serialize)]
+pub struct LastDay {
+    #[serde(flatten)]
+    pub day: Day,
+    /// The end on record, or the last activity seen on a day nobody closed.
+    #[serde(serialize_with = "moment::local")]
+    pub ended_at: NaiveDateTime,
+    /// Whether the end is on record.
+    pub closed: bool,
+    /// Whether the report has somewhere to go, and no channel has taken it.
+    pub report_owed: bool,
+}
+
+/// What the inbox did since the last day worked ended.
+#[derive(Debug, Serialize)]
+pub struct InboxNews {
+    #[serde(serialize_with = "moment::local")]
+    pub since: NaiveDateTime,
+    /// How many issues the inbox holds now.
+    pub total: i64,
+    /// Seen for the first time.
+    pub new: Vec<Issue>,
+    /// Snoozed, and due again.
+    pub back: Vec<Issue>,
+    /// Changed in the tracker.
+    pub changed: Vec<Issue>,
+    /// Taken as tasks, and no longer in the inbox.
+    pub left: Vec<Issue>,
+}
+
 /// A month: `kasl sum`.
 #[derive(Debug, Serialize)]
 pub struct Month {

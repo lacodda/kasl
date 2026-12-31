@@ -29,6 +29,27 @@ systemd user unit. After that the day starts recording when you do.
 
 ## Morning: what am I working on
 
+One command says where you left off: how the last day went and whether it still
+needs something, what is in progress, and what came into the inbox since.
+
+```console
+$ kasl morning
+
+Wednesday, December 30
+
+Yesterday: 09:20 - 17:45, 7h 30m worked, 93% productive, 3 tasks (3 done).
+This week: 16h 7m worked. Norm 40h: 23h 53m to go, 7m ahead so far.
+
+In progress:
+  [92] ORBIT-455 Signal strength history (25%)
+  [91] Profile the predictor (50%)
+
+The inbox since yesterday, 17:45:
+  NEW               ORBIT-476  Pass times are an hour off after the clock change
+  status→In Review  ORBIT-488  Map legend overlaps the zoom buttons on a phone
+  resolved          ORBIT-449  Orbit refresh fails without a network
+```
+
 Tasks do not have to be typed from memory. If the GitLab plugin (set up with
 `kasl plugin setup gitlab`) or Jira is configured, kasl offers today's commits
 and resolved issues as candidates:

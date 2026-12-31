@@ -32,3 +32,4 @@ Technical decisions that shape kasl, in the order they were made. Format: Contex
 | [0026](0026-a-locked-screen-is-a-pause-at-once.md) | A locked screen is a pause at once, and nothing on it is work | accepted |
 | [0027](0027-a-long-absence-is-asked-about.md) | A long absence is asked about, and one press answers | accepted |
 | [0028](0028-days-off-and-the-norm.md) | The calendar is given, the norm is counted, a day off is said | accepted |
+| [0029](0029-the-ends-of-a-day.md) | The evening asks once the day is closed, the morning asks nothing | accepted |

@@ -29,6 +29,7 @@ const SCHEMA_WORKDAYS: &str = "CREATE TABLE IF NOT EXISTS workdays (
 const INSERT_START: &str = "INSERT INTO workdays (date, start) VALUES (?1, datetime(CURRENT_TIMESTAMP, 'localtime'))";
 const SELECT_BY_DATE: &str = "SELECT id, date, start, end FROM workdays WHERE date = ?1";
 /// Compared as text, like [`SELECT_RECORDED_DATES`]: `YYYY-MM-DD` sorts as the dates it spells.
+const SELECT_LAST_BEFORE: &str = "SELECT id, date, start, end FROM workdays WHERE date < ?1 ORDER BY date DESC LIMIT 1";
 const SELECT_BY_RANGE: &str = "SELECT id, date, start, end FROM workdays WHERE date >= ?1 AND date <= ?2 ORDER BY date";
 /// Every recorded date, oldest first, optionally bounded on either side.
 ///
@@ -154,6 +155,15 @@ impl Workdays {
             .with_context(|| format!("cannot read the workday of {date_str}"))?;
 
         Ok(workday)
+    }
+
+    /// The last workday before `date`, however long ago; `None` at the
+    /// beginning of the record.
+    pub fn last_before(&self, date: NaiveDate) -> Result<Option<Workday>> {
+        self.conn
+            .query_row(SELECT_LAST_BEFORE, [date.to_string()], workday_from_row)
+            .optional()
+            .with_context(|| format!("cannot read the workday before {date}"))
     }
 
     /// Fetches every workday in the calendar month containing `date`.

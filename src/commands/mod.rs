@@ -25,6 +25,7 @@ pub mod inbox;
 pub mod init;
 pub mod mcp;
 pub mod migrations;
+pub mod morning;
 pub mod note;
 pub mod pause;
 pub mod pauses;
@@ -86,6 +87,14 @@ enum Commands {
     /// viewing, and integration with Jira and the plugins (GitLab's among them).
     #[command(about = "Create task")]
     Task(task::TaskArgs),
+
+    /// Where the last day was left, what is in progress, and what came in since
+    ///
+    /// The last day worked and what it still needs - an end, a report - with
+    /// the command that does it; the tasks not finished; the issues that came,
+    /// changed or left while nobody was looking. Asks nothing, changes nothing.
+    #[command(about = "Start the day: how the last one was left, the tasks in progress, the inbox since")]
+    Morning(morning::MorningArgs),
 
     /// End the workday
     ///
@@ -402,7 +411,7 @@ impl Cli {
         }
         if self.anon && !self.command.only_shows_records() {
             bail!(
-                "--anon is for the commands that show records and change nothing: status, report, standup, task list, \
+                "--anon is for the commands that show records and change nothing: status, morning, report, standup, task list, \
                  task show ID, pauses list, inbox list, inbox show KEY, tag list, template list, note"
             );
         }
@@ -467,6 +476,7 @@ impl Cli {
             }
             Commands::Config(args) => config::cmd(args),
             Commands::Task(args) => task::cmd(args).await,
+            Commands::Morning(args) => morning::cmd(args).await,
             Commands::End(args) => end::cmd(args).await,
             Commands::Sum(args) => sum::cmd(args).await,
             Commands::Week(args) => week::cmd(args).await,
@@ -545,7 +555,7 @@ impl Commands {
     /// is worse than one that says where it works.
     fn only_shows_records(&self) -> bool {
         match self {
-            Commands::Status(_) => true,
+            Commands::Status(_) | Commands::Morning(_) => true,
             Commands::Report(args) => args.only_shows(),
             Commands::Pauses(args) => args.only_shows(),
             Commands::Standup(args) => args.only_shows(),
