@@ -25,15 +25,17 @@
 
 use crate::api::kasl_server::{DayUpload, PauseUpload, TaskUpload};
 use crate::db::{
+    calendar::CalendarDays,
     pauses::Pauses,
     tasks::Tasks,
     workdays::{Workday, Workdays},
 };
+use crate::libs::calendar::Leave;
 use crate::libs::config::Config;
 use crate::libs::pause::Pause;
 use crate::libs::task::{Task, TaskFilter};
 use anyhow::{Result, bail};
-use chrono::{DateTime, FixedOffset, Local, NaiveDate, NaiveDateTime, TimeZone};
+use chrono::{DateTime, Duration, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 
 /// Builds the day for `date`, or `None` when that day was never started.
 ///
@@ -47,8 +49,13 @@ use chrono::{DateTime, FixedOffset, Local, NaiveDate, NaiveDateTime, TimeZone};
 /// than either being wrong alone. For the same reason time away that was work
 /// is not among them: the server takes every pause off the day.
 pub fn build_day_upload(date: NaiveDate) -> Result<Option<DayUpload>> {
+    let days_off = CalendarDays::new()?;
+    let leave = days_off.off(date)?.map(|day| day.leave);
     let Some(workday) = Workdays::new()?.fetch(date)? else {
-        return Ok(None);
+        // Nobody worked, and that is the news; or a server that was told so
+        // is told otherwise.
+        let is_news = leave.is_some() || days_off.taken_back(date)?;
+        return is_news.then(|| day_of_no_work(date, leave)).transpose();
     };
 
     let monitor_config = Config::read()?.monitor.unwrap_or_default();
@@ -57,7 +64,11 @@ pub fn build_day_upload(date: NaiveDate) -> Result<Option<DayUpload>> {
         .get_workday_pauses(&workday)?;
     let tasks = Tasks::new()?.fetch(TaskFilter::Date(date))?;
 
-    build_from_parts(&workday, &pauses, &tasks).map(Some)
+    let day = build_from_parts(&workday, &pauses, &tasks)?;
+    Ok(Some(DayUpload {
+        kind: leave.map(Leave::as_str),
+        ..day
+    }))
 }
 
 /// The pure half of the assembly: rows in, payload out.
@@ -95,10 +106,30 @@ pub fn build_from_parts(workday: &Workday, pauses: &[Pause], tasks: &[Task]) -> 
         date: workday.date,
         started_at,
         ended_at,
+        kind: None,
         pauses,
         tasks,
         // kasl sends every task it holds for the date, so the set is
         // authoritative and a task deleted here is deleted there (ADR 0005).
+        tasks_are_complete: true,
+    })
+}
+
+/// A day without an hour of work in it, as the server takes one: it begins and
+/// ends at the same moment.
+///
+/// At noon, because midnight does not exist everywhere: some clocks go forward
+/// at midnight, and that day begins at one. What was said about the day stays
+/// here, as the reason of a pause does.
+fn day_of_no_work(date: NaiveDate, leave: Option<Leave>) -> Result<DayUpload> {
+    let noon = with_local_offset(date.and_time(NaiveTime::MIN) + Duration::hours(12))?;
+    Ok(DayUpload {
+        date,
+        started_at: noon,
+        ended_at: Some(noon),
+        kind: leave.map(Leave::as_str),
+        pauses: Vec::new(),
+        tasks: Vec::new(),
         tasks_are_complete: true,
     })
 }
@@ -181,7 +212,6 @@ fn with_offset_of<Tz: TimeZone>(zone: &Tz, naive: NaiveDateTime) -> Result<DateT
 mod tests {
     use super::*;
     use crate::libs::task::Task;
-    use chrono::{Duration, NaiveDate};
 
     /// A workday with fixed bounds, so assertions can name exact instants.
     fn workday(start: &str, end: Option<&str>) -> Workday {

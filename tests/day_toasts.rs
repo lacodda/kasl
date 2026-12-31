@@ -16,6 +16,7 @@ use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
 use kasl::api::Session;
 use kasl::api::jira::{Jira, JiraConfig};
 use kasl::api::si::SiConfig;
+use kasl::db::calendar::CalendarDays;
 use kasl::db::db::Db;
 use kasl::db::held_toasts::{Held, HeldToasts};
 use kasl::db::inbox::{Inbox, InboxUpsert};
@@ -25,6 +26,7 @@ use kasl::db::report_deliveries::{ReportDeliveries, SI};
 use kasl::db::tasks::Tasks;
 use kasl::db::workdays::Workdays;
 use kasl::libs::by_hand;
+use kasl::libs::calendar::Leave;
 use kasl::libs::config::{Config, InboxConfig, MonitorConfig, NotificationsConfig};
 use kasl::libs::data_storage::DataStorage;
 use kasl::libs::hotkey;
@@ -169,6 +171,23 @@ async fn a_break_is_suggested_once_a_stretch_and_only_to_somebody_at_work() {
         );
     }
     assert_eq!(nudger.look(woke + Duration::minutes(120)).await.unwrap(), Some("break"));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_day_off_is_left_in_peace() {
+    let desk = Desk::new();
+    configure(NotificationsConfig { break_after: 120, ..silent() });
+    let at = NaiveDate::from_ymd_opt(2026, 10, 7).unwrap().and_hms_opt(12, 0, 0).unwrap();
+    workday(at.date(), at - Duration::minutes(130), None);
+    let mut days_off = CalendarDays::new().unwrap();
+    days_off.take_off(&[at.date()], Leave::Sick, None).unwrap();
+    let mut nudger = nudger();
+    assert_eq!(nudger.look(at).await.unwrap(), None);
+    assert!(desk.toasts().is_empty());
+
+    days_off.take_back(at.date(), at.date(), false).unwrap();
+    assert_eq!(nudger.look(at).await.unwrap(), Some("break"));
 }
 
 /// Presses a button of a toast shown, by its label: what the toast's shortcut

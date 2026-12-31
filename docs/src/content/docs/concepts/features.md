@@ -57,6 +57,20 @@ kasl pauses add --start 13:00 --minutes 60 --reason "lunch"
 kasl pauses add --start 16:20 --minutes 10 --keep
 ```
 
+## Days Off, Holidays And The Norm
+
+Forty hours a week is right until the first holiday. kasl reads the year's holidays from a calendar file and holds your hours against what is left:
+
+- **[`kasl day off`](/reference/day/)**: a vacation, an illness or a day of your own. The watcher records no workday on it, and nothing is asked of it.
+- **[`kasl calendar import`](/reference/calendar/)**: holidays from an iCalendar file, short days and worked weekends from a production calendar. No country is built in.
+- **The norm**: [`kasl week`](/reference/week/) and [`kasl sum`](/reference/sum/) say what the days ask for, what is left, and whether you are ahead or behind so far.
+- **Your team knows**: a connected [team server](/reference/server/) hears that you are away and why - one word, never the note.
+
+```bash
+kasl calendar import holidays.ics
+kasl day off 2027-07-05 --to 2027-07-16 --vacation
+```
+
 ## Productivity
 
 ```text

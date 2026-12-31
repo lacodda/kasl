@@ -13,7 +13,9 @@
 //! ```
 
 pub mod autostart;
+pub mod calendar;
 pub mod config;
+pub mod day;
 pub mod demo;
 pub mod doctor;
 pub mod export;
@@ -207,6 +209,20 @@ enum Commands {
     /// activity monitor did not catch or remove one recorded by mistake.
     #[command(about = "View pauses and record ones the monitor missed")]
     Pauses(pauses::PausesArgs),
+
+    /// Take a day off, or make it a working day again
+    ///
+    /// A vacation, an illness or a day off: the watcher starts no workday on
+    /// it, and the norm of the week and the month asks nothing of it.
+    #[command(about = "Take a day off: vacation, illness, or just a day")]
+    Day(day::DayArgs),
+
+    /// Show the year's holidays and days off, and read the holidays from a file
+    ///
+    /// kasl knows weekdays and nothing else. With the year's holidays the
+    /// week and the month are held against the right number of hours.
+    #[command(about = "The year's holidays and days off, and its norm")]
+    Calendar(calendar::CalendarArgs),
 
     /// Put back what the last remove command took away
     ///
@@ -472,6 +488,8 @@ impl Cli {
             Commands::Pause(args) => pause::pause(args),
             Commands::Resume => pause::resume(),
             Commands::Pauses(args) => pauses::cmd(args).await,
+            Commands::Day(args) => day::cmd(args),
+            Commands::Calendar(args) => calendar::cmd(args),
             Commands::Undo(args) => undo::cmd(args),
             Commands::Completions { shell } => {
                 use clap::CommandFactory;

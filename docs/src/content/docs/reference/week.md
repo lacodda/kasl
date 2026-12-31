@@ -39,9 +39,11 @@ Week 49, November 30 - December 6, 2026
 |            |     |       |              |                 |       |
 | TOTAL      |     | 39:09 |              |                 |       |
 | AVERAGE    |     | 07:49 |              |                 |       |
+| NORM       |     | 40:00 |              |                 |       |
 +------------+-----+-------+--------------+-----------------+-------+
 
 39h 9m worked, 8 tasks (6 done), 2 stretches over 3h without a break. Productivity 96.0% on average
+Norm 40h: 50m short
 ```
 
 - **HOURS** and **PRODUCTIVITY** are the day's own, as [`report`](/reference/report/)
@@ -56,6 +58,16 @@ Week 49, November 30 - December 6, 2026
   week - which is why the week has fewer of them than its days add up to.
 - **Stretches over 3h** are counted in the sentence, and left out of it in a
   week that had none.
+
+- **NORM** is what the week's days ask for: `productivity.workday_hours` for each
+  working day, less the holidays and short days of your
+  [calendar](/reference/calendar/) and the [days you took off](/reference/day/).
+  While the week goes on, the last line says how much is left, and how far the
+  days already over are ahead or behind: `Norm 40h: 14h 20m to go, 1h 5m ahead
+  so far`.
+
+A holiday and a day off are rows of their own, with what the day was in place of
+its productivity; neither is in the average.
 
 A company rest day, when the reporting API names one, is a row of its own and a
 full day in the total, as it is in the month; the sentence counts only hours
@@ -84,6 +96,8 @@ A week with nothing recorded says so, and is not a failure.
   "days": [
     {
       "date": "2026-12-03",
+      "kind": "work",
+      "note": null,
       "work_seconds": 25855,
       "productivity": 94.9,
       "rest_day": false,
@@ -94,6 +108,8 @@ A week with nothing recorded says so, and is not a failure.
   "total_seconds": 140944,
   "average_seconds": 28188,
   "productivity": 96.0,
+  "norm_seconds": 144000,
+  "balance_seconds": -3056,
   "worked_seconds": 140944,
   "tasks": 8,
   "tasks_done": 6,
@@ -107,8 +123,10 @@ A week with nothing recorded says so, and is not a failure.
 
 | Field | Meaning |
 | --- | --- |
-| `days` | One entry per recorded day and per company rest day; `longest_stretch_seconds` is `null` on a rest day |
+| `days` | One entry per recorded day, day off, holiday and company rest day; `kind` names it, and `note` is the holiday's name or what was said of the day off. `longest_stretch_seconds` is `null` on a day nobody recorded |
 | `total_seconds`, `average_seconds`, `productivity` | As in [`sum --json`](/reference/sum/#json-output): rest days count as full days |
+| `norm_seconds` | What the week's days ask for |
+| `balance_seconds` | The hours of the days before today, less what those days asked for |
 | `worked_seconds` | What was worked, rest days left out |
 | `tasks`, `tasks_done` | The week's tasks, each counted once, and those that reached 100% |
 | `long_stretches` | Every stretch longer than three hours without a break |

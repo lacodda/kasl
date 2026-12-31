@@ -33,8 +33,8 @@ use chrono::NaiveDate;
 /// between a removal and its undo stays without it; only sending the day
 /// again puts the server right. The outbox holds a date, and the day is
 /// rebuilt when it goes - whether it went before is not worth finding out,
-/// and today's next push takes its own date off the queue. A date with no
-/// workday has nothing to send.
+/// and today's next push takes its own date off the queue. A date with neither
+/// a workday nor a day off on it has nothing to send.
 pub fn queue_changed_days(dates: &[NaiveDate], reason: &str) -> Result<Vec<NaiveDate>> {
     if dates.is_empty() || crate::libs::config::Config::read().unwrap_or_default().kasl_server.is_none() {
         return Ok(vec![]);
@@ -44,10 +44,11 @@ pub fn queue_changed_days(dates: &[NaiveDate], reason: &str) -> Result<Vec<Naive
     dates.dedup();
 
     let mut workdays = crate::db::workdays::Workdays::new()?;
+    let days_off = crate::db::calendar::CalendarDays::new()?;
     let mut outbox = ServerOutbox::new()?;
     let mut queued = Vec::new();
     for date in dates {
-        if workdays.fetch(date)?.is_some() {
+        if workdays.fetch(date)?.is_some() || days_off.off(date)?.is_some() || days_off.taken_back(date)? {
             outbox.enqueue(date, reason)?;
             queued.push(date);
         }

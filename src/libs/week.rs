@@ -10,7 +10,7 @@ use crate::libs::formatter::format_span;
 use crate::libs::json;
 use crate::libs::report::WorkInterval;
 use crate::libs::stretch;
-use crate::libs::summary::{DailySummary, Summary, week_bounds};
+use crate::libs::summary::{DailySummary, Norm, Summary, week_bounds};
 use crate::libs::task::{Task, TaskFilter, latest_in_chains};
 use anyhow::Result;
 use chrono::{Datelike, Duration, NaiveDate};
@@ -19,7 +19,7 @@ use chrono::{Datelike, Duration, NaiveDate};
 #[derive(Debug, Clone)]
 pub struct WeekDay {
     pub summary: DailySummary,
-    /// The longest stretch without a break; `None` for a rest day.
+    /// The longest stretch without a break; `None` for a day not recorded.
     pub longest: Option<Duration>,
     /// Tasks written on the day.
     pub tasks: usize,
@@ -31,12 +31,13 @@ pub struct Week {
     /// The Monday and the Sunday.
     pub from: NaiveDate,
     pub to: NaiveDate,
-    /// Recorded days and company rest days, in date order.
+    /// Recorded days, company rest days, days off and holidays, in date order.
     pub days: Vec<WeekDay>,
     /// Rest days counted as full days among the others, as the month has them.
     pub total: Duration,
     pub average: Duration,
     pub productivity: Option<f64>,
+    pub norm: Norm,
     /// The recorded days alone.
     pub worked: Duration,
     /// Tasks of the week, one carried from day to day counted once.
@@ -84,7 +85,7 @@ impl Week {
         let worked = summary
             .days
             .iter()
-            .filter(|day| !day.rest_day)
+            .filter(|day| day.recorded)
             .fold(Duration::zero(), |sum, day| sum + day.duration);
         let days = summary
             .days
@@ -102,6 +103,7 @@ impl Week {
             total: summary.total,
             average: summary.average,
             productivity: summary.productivity,
+            norm: summary.norm,
             worked,
             tasks,
             tasks_done,
@@ -111,7 +113,7 @@ impl Week {
 
     /// Whether a day of work was recorded at all.
     pub fn has_work(&self) -> bool {
-        self.days.iter().any(|day| !day.summary.rest_day)
+        self.days.iter().any(|day| day.summary.recorded)
     }
 
     /// `38h 10m worked, 12 tasks (9 done), 2 stretches over 3h without a break`.
@@ -151,6 +153,8 @@ impl Week {
             total_seconds: json::seconds(&self.total),
             average_seconds: json::seconds(&self.average),
             productivity: self.productivity.map(json::percent),
+            norm_seconds: json::seconds(&self.norm.asked),
+            balance_seconds: self.norm.balance.num_seconds(),
             worked_seconds: json::seconds(&self.worked),
             tasks: self.tasks,
             tasks_done: self.tasks_done,

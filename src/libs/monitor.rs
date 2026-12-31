@@ -38,6 +38,7 @@
 //! # }
 //! ```
 
+use crate::db::calendar::CalendarDays;
 use crate::db::pauses::{ByHand, Pauses};
 use crate::db::workdays::Workdays;
 use crate::libs::clock::{Moment, since_boot};
@@ -113,6 +114,9 @@ pub struct Monitor {
 
     /// Workday table handle.
     pub workdays: Workdays,
+
+    /// The days nobody means to work.
+    days_off: CalendarDays,
 
     /// The input seen; shared with the listener's thread.
     pub input: Arc<Mutex<Input>>,
@@ -200,6 +204,7 @@ impl Monitor {
             config,
             pauses,
             workdays,
+            days_off: CalendarDays::new()?,
             input: Arc::new(Mutex::new(Input {
                 last: now.counted,
                 streak: None,
@@ -594,14 +599,17 @@ impl Monitor {
 
     /// Creates today's workday once sustained activity outlasts
     /// `activity_threshold`; the streak tracker is cleared afterwards so
-    /// only one workday per date is created.
-    ///
+    /// only one workday per date is created. A day taken off gets none.
     fn ensure_workday_started(&mut self, now: Moment) -> Result<()> {
         let Some(streak) = self.input.lock().unwrap().streak else {
             return Ok(());
         };
         let today = now.local.date();
         if now.counted.saturating_sub(streak) < Duration::from_secs(self.config.activity_threshold) || self.workdays.fetch(today)?.is_some() {
+            return Ok(());
+        }
+        // Somebody on a day off who reads their mail is still on a day off.
+        if self.days_off.off(today)?.is_some() {
             return Ok(());
         }
         match self.workdays.insert_start(today) {

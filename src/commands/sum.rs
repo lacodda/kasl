@@ -24,7 +24,7 @@ use crate::{
     libs::{
         messages::Message,
         output::{self, Format},
-        summary::{Summary, SummaryFormatter},
+        summary::Summary,
         view::View,
     },
     msg_print,
@@ -74,10 +74,11 @@ pub async fn cmd(args: SumArgs) -> Result<()> {
     }
 
     msg_print!(Message::WorkingHoursForMonth(first.format("%B, %Y").to_string()), true);
-    let event_summary = (month.days, month.total, month.average).format_summary();
-    View::sum(&event_summary)?;
-    if let Some(average_productivity) = month.productivity {
-        msg_print!(Message::MonthlyProductivity(average_productivity), true);
+    View::sum(&month)?;
+    let productivity = month.productivity.map(|average| Message::MonthlyProductivity(average).to_string());
+    let closing: Vec<String> = productivity.into_iter().chain(month.norm.sentence()).collect();
+    if !closing.is_empty() {
+        msg_print!(Message::MonthClosing(closing.join("\n")), true);
     }
 
     Ok(())

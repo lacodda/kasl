@@ -18,9 +18,10 @@
 //!   the start of the next one;
 //! - [`week_due`] - Friday, 17:00.
 //!
-//! In the quiet hours none is said. A break and an open day are then not worth
+//! On a day taken off none is said, and in the quiet hours none. A break and an open day are then not worth
 //! saying later; the report and the week are, and come once the hours end.
 
+use crate::db::calendar::CalendarDays;
 use crate::db::imports;
 use crate::db::nudges::Nudges;
 use crate::db::pauses::Pauses;
@@ -117,6 +118,11 @@ impl Nudger {
         let Some(today) = Workdays::new()?.fetch(now.date())? else {
             return Ok(None);
         };
+
+        // The day ended when it was taken off; what is left to say can wait.
+        if CalendarDays::new()?.off(now.date())?.is_some() {
+            return Ok(None);
+        }
 
         // First, while whoever came back remembers where from.
         if today.end.is_none() && nudge_away(&wanted, &today, now)? {

@@ -37,11 +37,13 @@ use super::task::Task;
 use crate::db::templates::TaskTemplate;
 use crate::db::workdays::Workday;
 use crate::libs::anon;
+use crate::libs::calendar::Calendar;
 use crate::libs::formatter::{format_duration, terminal_cols};
 use crate::libs::messages::Message;
 use crate::libs::output;
 use crate::libs::pause::Pause;
 use crate::libs::report;
+use crate::libs::summary::{DailySummary, Summary};
 use crate::libs::week::Week;
 use crate::msg_print;
 use anyhow::Result;
@@ -192,52 +194,82 @@ impl View {
         Ok(())
     }
 
-    /// Displays a monthly summary of working hours with daily breakdowns.
+    /// Displays the dates of a calendar that are not what their weekday says,
+    /// and the days taken off, in one run of dates.
     ///
-    /// # Examples
-    ///
-    /// ```rust,no_run
-    /// # fn f() -> anyhow::Result<()> {
-    /// use kasl::libs::view::View;
-    /// use std::collections::HashMap;
-    ///
-    /// let daily_map = HashMap::new();
-    /// let total_hours = String::new();
-    /// let average_hours = String::new();
-    ///
-    /// let summary_data = (daily_map, total_hours, average_hours);
-    /// View::sum(&summary_data)?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn sum((daily_durations, total_duration, average_duration): &(HashMap<NaiveDate, (String, String)>, String, String)) -> Result<()> {
-        // Initialize table with appropriate formatting for summary data
-        let mut table: Table = Table::new();
-        let titles = row!["DATE", "HOURS", "PRODUCTIVITY"];
-
-        // Sort dates chronologically for logical display order
-        let mut sorted_dates: Vec<&NaiveDate> = daily_durations.keys().collect();
-        sorted_dates.sort();
-
-        // Add each day's data as a table row
-        for date in sorted_dates {
-            if let Some((duration, productivity)) = daily_durations.get(date) {
-                table.add_row(row![
-                    date.format("%Y-%m-%d"), // ISO date format for consistency
-                    duration,                // Formatted duration string
-                    productivity             // Productivity percentage or status
-                ]);
-            }
+    /// A leave is one row, however long: ten of them in a row with the same
+    /// word bury the holidays between.
+    pub fn calendar(calendar: &Calendar) -> Result<()> {
+        let mut rows: Vec<(NaiveDate, [String; 4])> = calendar
+            .exceptions()
+            .map(|day| {
+                let note = day.note.clone().unwrap_or_default();
+                (
+                    day.date,
+                    [day.date.to_string(), day.date.format("%a").to_string(), day.kind.words().to_string(), note],
+                )
+            })
+            .collect();
+        for leave in calendar.leaves() {
+            let (first, last) = (leave.first.date, leave.last);
+            let (dates, days, kind) = if leave.days == 1 {
+                (first.to_string(), first.format("%a").to_string(), leave.first.leave.words().to_string())
+            } else {
+                (
+                    format!("{first} - {last}"),
+                    format!("{} - {}", first.format("%a"), last.format("%a")),
+                    format!("{}, {} days", leave.first.leave.words(), leave.days),
+                )
+            };
+            rows.push((first, [dates, days, kind, leave.first.note.clone().unwrap_or_default()]));
         }
+        rows.sort_by_key(|(date, _)| *date);
 
-        // Add summary statistics with visual separation
-        table.add_empty_row(); // Visual separator before totals
-        table.add_row(row!["TOTAL", total_duration, ""]);
-        table.add_row(row!["AVERAGE", average_duration, ""]);
+        let mut table = Table::new();
+        for (_, [dates, days, kind, note]) in rows {
+            table.add_row(row![dates, days, kind, note]);
+        }
+        output::print_table(row!["DATE", "DAY", "KIND", "NOTE"], table);
+        Ok(())
+    }
 
-        // Render the summary table to console
+    /// Displays a month: a row per day, then the total, the average and the norm.
+    ///
+    /// A day off has no hours, and says what it was instead; one worked on all
+    /// the same has both.
+    pub fn sum(month: &Summary) -> Result<()> {
+        let mut table = Table::new();
+        let titles = row!["DATE", "HOURS", "PRODUCTIVITY"];
+        for day in &month.days {
+            let (hours, went) = Self::hours_and_how(day);
+            table.add_row(row![day.date.format("%Y-%m-%d"), hours, went]);
+        }
+        table.add_empty_row();
+        table.add_row(row!["TOTAL", format_duration(&month.total), ""]);
+        table.add_row(row!["AVERAGE", format_duration(&month.average), ""]);
+        if !month.norm.asked.is_zero() {
+            table.add_row(row!["NORM", format_duration(&month.norm.asked), ""]);
+        }
         output::print_table(titles, table);
         Ok(())
+    }
+
+    /// A day's hours, and how it went: its productivity, what it was instead
+    /// of a day of work, or both.
+    fn hours_and_how(day: &DailySummary) -> (String, String) {
+        let hours = if day.recorded || day.rest_day {
+            format_duration(&day.duration)
+        } else {
+            String::new()
+        };
+        let productivity = format!("{:.1}%", day.productivity);
+        let went = match &day.free {
+            _ if day.rest_day => "rest day".to_string(),
+            Some(free) if day.recorded => format!("{productivity} ({})", free.words),
+            Some(free) => free.words.clone(),
+            None => productivity,
+        };
+        (hours, went)
     }
 
     /// Displays a week: a row per day, then the total and the average.
@@ -248,18 +280,21 @@ impl View {
         let titles = row!["DATE", "DAY", "HOURS", "PRODUCTIVITY", "LONGEST STRETCH", "TASKS"];
         for day in &week.days {
             let summary = &day.summary;
-            let hours = format_duration(&summary.duration);
+            let (hours, went) = Self::hours_and_how(summary);
             let (date, name) = (summary.date.format("%Y-%m-%d"), summary.date.format("%a"));
-            if summary.rest_day {
-                table.add_row(row![date, name, hours, "rest day", "", ""]);
-            } else {
+            if summary.recorded {
                 let longest = day.longest.as_ref().map(format_duration).unwrap_or_default();
-                table.add_row(row![date, name, hours, format!("{:.1}%", summary.productivity), longest, day.tasks]);
+                table.add_row(row![date, name, hours, went, longest, day.tasks]);
+            } else {
+                table.add_row(row![date, name, hours, went, "", ""]);
             }
         }
         table.add_empty_row();
         table.add_row(row!["TOTAL", "", format_duration(&week.total), "", "", ""]);
         table.add_row(row!["AVERAGE", "", format_duration(&week.average), "", "", ""]);
+        if !week.norm.asked.is_zero() {
+            table.add_row(row!["NORM", "", format_duration(&week.norm.asked), "", "", ""]);
+        }
         output::print_table(titles, table);
         Ok(())
     }

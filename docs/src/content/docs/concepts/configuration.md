@@ -89,6 +89,7 @@ it with `kasl watch`, which stops the running watcher and starts a new one.
 | --- | --- | --- | --- |
 | `min_productivity_threshold` | `75.0` | 0 - 100 | Productivity, in percent, below which a report is held back. If an absence is missing from the day, record it with `kasl pauses add` |
 | `workday_hours` | `8.0` | 1 - 24 | The expected workday, in hours |
+| `workdays` | `mon-fri` | days, as `mon-fri` or `mon,tue,thu` | The days you work. With `workday_hours` and the [calendar](/reference/calendar/#what-a-day-asks-for) they make the norm of a week and a month; an empty value is no norm |
 | `min_workday_fraction_before_suggest` | `0.5` | 0 - 1 | How much of the workday must pass before the low-productivity warning appears: early in the day one pause swings the ratio, and warning then would be noise |
 
 ```json title="config.json"
@@ -96,6 +97,7 @@ it with `kasl watch`, which stops the running watcher and starts a new one.
   "productivity": {
     "min_productivity_threshold": 75.0,
     "workday_hours": 8.0,
+    "workdays": "mon-fri",
     "min_workday_fraction_before_suggest": 0.5
   }
 }

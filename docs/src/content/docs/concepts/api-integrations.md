@@ -153,8 +153,9 @@ kasl report --month
 
 Authentication is two-staged: kasl signs in against the LDAP endpoint, exchanges
 the result for a bearer token, and caches the session id as `.si_session_id`.
-The same session also supplies the company's rest days, which is why `kasl sum`
-can tell a holiday from a day you did not work.
+The same session also supplies the company's rest days, which `kasl sum` counts
+as full days; the holidays of your own calendar come from
+[`kasl calendar`](/reference/calendar/).
 
 ## Credentials
 

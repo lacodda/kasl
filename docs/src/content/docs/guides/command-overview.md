@@ -24,6 +24,8 @@ kasl provides a comprehensive set of commands for work activity tracking, task m
 - **[`pause`](/reference/pause/)** - Leave the desk: a pause from this moment, with its reason
 - **[`resume`](/reference/resume/)** - Come back from it
 - **[`end`](/reference/end/)** - Close today's workday by hand
+- **[`day`](/reference/day/)** - Take a day off: a vacation, an illness, or just a day
+- **[`calendar`](/reference/calendar/)** - The year's holidays and days off, read from a calendar file, and the norm they make
 
 ### Data Management
 

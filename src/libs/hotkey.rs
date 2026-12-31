@@ -279,7 +279,7 @@ mod tests {
             ("space", "needs ctrl, alt or win"),
             ("cmd+p", "'cmd' is not one of"),
             ("ctrl+f25", "'f25' is not a key"),
-            ("ctrl+й", "'й' is not a key"),
+            ("ctrl+\u{439}", "'\u{439}' is not a key"),
         ] {
             let said = Hotkey::parse(text).unwrap_err();
             assert!(said.contains(why), "{text:?}: {said}");

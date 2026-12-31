@@ -79,6 +79,9 @@ pub async fn cmd(args: WeekArgs) -> Result<()> {
     if let Some(productivity) = week.productivity {
         sentence.push_str(&format!(". Productivity {productivity:.1}% on average"));
     }
+    if let Some(norm) = week.norm.sentence() {
+        sentence.push_str(&format!("\n{norm}"));
+    }
     msg_print!(Message::WeekSentence(sentence), true);
     Ok(())
 }

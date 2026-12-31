@@ -136,6 +136,11 @@ pub struct ProductivityConfig {
     #[schemars(range(min = 1, max = 24))]
     pub workday_hours: f64,
 
+    /// The days of a working week: `mon-fri`, `mon,tue,thu`. With
+    /// `workday_hours` they make the norm a week and a month are held against;
+    /// none at all is no norm.
+    pub workdays: String,
+
     /// Fraction of the workday that must pass before warnings appear -
     /// early-day ratios swing too wildly to act on.
     #[schemars(range(min = 0, max = 1))]
@@ -572,6 +577,7 @@ impl Default for ProductivityConfig {
         ProductivityConfig {
             min_productivity_threshold: 75.0,
             workday_hours: 8.0,
+            workdays: "mon-fri".to_string(),
             min_workday_fraction_before_suggest: 0.5,
         }
     }

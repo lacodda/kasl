@@ -1,36 +1,32 @@
-//! Monthly summary math: fold in rest days, total and average, format.
+//! A month or a week as its days add up: hours, productivity, and the norm.
 //!
 //! ```rust,no_run
-//! use kasl::libs::summary::{DailySummary, SummaryCalculator, SummaryFormatter};
-//! use chrono::{Duration, NaiveDate};
-//! use std::collections::HashSet;
+//! # async fn f() -> anyhow::Result<()> {
+//! use kasl::libs::summary::Summary;
+//! use chrono::Local;
 //!
-//! let summaries = vec![
-//!     DailySummary {
-//!         date: NaiveDate::from_ymd_opt(2025, 8, 11).unwrap(),
-//!         duration: Duration::hours(8),
-//!         productivity: 85.5,
-//!         rest_day: false,
-//!     },
-//! ];
-//!
-//! let rest_dates = HashSet::new();
-//! let (processed, total, average) = summaries
-//!     .add_rest_dates(rest_dates, Duration::hours(8))
-//!     .calculate_totals();
+//! let month = Summary::month(Local::now().date_naive()).await?;
+//! println!("{} of {} hours", month.total.num_hours(), month.norm.asked.num_hours());
+//! # Ok(())
+//! # }
 //! ```
 
 use crate::api::si::Si;
 use crate::db::workdays::Workdays;
+use crate::libs::calendar::{self, Calendar, Free};
 use crate::libs::config::Config;
-use crate::libs::formatter::format_duration;
+use crate::libs::formatter::format_span;
 use crate::libs::json;
 use crate::libs::messages::Message;
 use crate::libs::report::DayWork;
 use crate::msg_error;
 use anyhow::Result;
-use chrono::{Datelike, Days, Duration, Months, NaiveDate, Weekday};
-use std::collections::{HashMap, HashSet};
+use chrono::{Datelike, Days, Duration, Local, Months, NaiveDate, Weekday};
+use std::collections::{BTreeMap, HashSet};
+
+/// What a company rest day counts for: the monthly report goes to payroll,
+/// and a paid holiday is a day of the month's hours there.
+const REST_DAY_HOURS: i64 = 8;
 
 /// The first and the last day of the month `date` falls in.
 pub fn month_bounds(date: NaiveDate) -> (NaiveDate, NaiveDate) {
@@ -62,12 +58,55 @@ pub fn week_bounds(date: NaiveDate) -> (NaiveDate, NaiveDate) {
 pub struct Summary {
     pub from: NaiveDate,
     pub to: NaiveDate,
-    /// Recorded days and company rest days, in date order.
+    /// Recorded days, company rest days, days off and holidays, in date order.
     pub days: Vec<DailySummary>,
     pub total: Duration,
+    /// Over the days that count for hours: a day off is not a day of none.
     pub average: Duration,
     /// The average over recorded days; `None` while there are none.
     pub productivity: Option<f64>,
+    pub norm: Norm,
+}
+
+/// The hours a run of days asks for, and how they compare with what it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Norm {
+    /// What the calendar asks for over the whole run.
+    pub asked: Duration,
+    /// What the run has come to: [`Summary::total`].
+    pub total: Duration,
+    /// How far the days before today are ahead of what they asked for;
+    /// negative when they are behind it.
+    pub balance: Duration,
+    /// Whether every day of the run is over.
+    pub over: bool,
+}
+
+impl Norm {
+    /// `Norm 40h: 14h 20m to go, 1h 5m ahead so far`; `None` when the
+    /// calendar asks for nothing.
+    pub fn sentence(&self) -> Option<String> {
+        if self.asked <= Duration::zero() {
+            return None;
+        }
+        let minute = Duration::minutes(1);
+        let more = self.total - self.asked;
+        let mut said = if more >= minute {
+            format!("{} over", format_span(&more))
+        } else if more > -minute {
+            "met".to_string()
+        } else if self.over {
+            format!("{} short", format_span(&-more))
+        } else {
+            format!("{} to go", format_span(&-more))
+        };
+        // How the days that are over went, while there are days to come.
+        if !self.over && more <= -minute && self.balance.abs() >= minute {
+            let side = if self.balance < Duration::zero() { "behind" } else { "ahead" };
+            said.push_str(&format!(", {} {side} so far", format_span(&self.balance.abs())));
+        }
+        Some(format!("Norm {}: {said}", format_span(&self.asked)))
+    }
 }
 
 impl Summary {
@@ -99,33 +138,83 @@ impl Summary {
 
     fn with_rest_days(from: NaiveDate, to: NaiveDate, config: &Config, rest_dates: HashSet<NaiveDate>) -> Result<Summary> {
         let monitor = config.monitor.clone().unwrap_or_default();
-        let workdays = Workdays::new()?.fetch_range(from, to)?;
-        let mut daily_summaries = Vec::with_capacity(workdays.len());
-        let mut total_productivity = 0.0;
-        for workday in &workdays {
-            let day = DayWork::of(workday, &monitor)?;
-            total_productivity += day.productivity;
-            daily_summaries.push(DailySummary {
-                date: workday.date,
-                duration: day.work,
-                productivity: day.productivity,
-                rest_day: false,
+        let full = Duration::seconds((config.productivity.clone().unwrap_or_default().workday_hours * 3600.0) as i64);
+        let calendar = Calendar::read(config, from, to)?;
+
+        let mut days = BTreeMap::new();
+        for workday in Workdays::new()?.fetch_range(from, to)? {
+            let work = DayWork::of(&workday, &monitor)?;
+            days.insert(
+                workday.date,
+                DailySummary {
+                    date: workday.date,
+                    duration: work.work,
+                    productivity: work.productivity,
+                    recorded: true,
+                    rest_day: false,
+                    free: calendar.free(workday.date),
+                },
+            );
+        }
+        let nothing = |date, free| DailySummary {
+            date,
+            duration: Duration::zero(),
+            productivity: 0.0,
+            recorded: false,
+            rest_day: false,
+            free,
+        };
+        for date in rest_dates {
+            days.entry(date).or_insert_with(|| DailySummary {
+                duration: Duration::hours(REST_DAY_HOURS),
+                rest_day: true,
+                ..nothing(date, None)
             });
         }
+        for date in calendar::dates(from, to) {
+            if let Some(free) = calendar.free(date) {
+                days.entry(date).or_insert_with(|| nothing(date, Some(free)));
+            }
+        }
 
-        let (days, total, average) = daily_summaries
-            .add_rest_dates(rest_dates, Duration::hours(8)) // Default 8 hours for rest days
-            .calculate_totals();
-        let recorded = workdays.len() as f64;
-        let productivity = (total_productivity > 0.0 && recorded > 0.0).then_some(total_productivity / recorded);
+        // A rest day is hours nobody worked, so it asks for what it counts
+        // for; and nothing is asked of the days before the record began, which
+        // kasl knows nothing about.
+        let began = Workdays::new()?.first_recorded()?;
+        let norm_of = |date| match days.get(&date) {
+            Some(day) if day.rest_day => day.duration,
+            _ if began.is_some_and(|began| date < began) => Duration::zero(),
+            _ => calendar.norm(date, full),
+        };
+        let today = Local::now().date_naive();
+        let mut norm = Duration::zero();
+        let mut balance = Duration::zero();
+        for date in calendar::dates(from, to) {
+            let asked = norm_of(date);
+            norm += asked;
+            if date < today {
+                balance += days.get(&date).map_or(Duration::zero(), |day| day.duration) - asked;
+            }
+        }
 
+        let days: Vec<DailySummary> = days.into_values().collect();
+        let total = days.iter().fold(Duration::zero(), |sum, day| sum + day.duration);
+        let counted = days.iter().filter(|day| day.recorded || day.rest_day).count() as i64;
+        let recorded = days.iter().filter(|day| day.recorded).count() as f64;
+        let productivity: f64 = days.iter().map(|day| day.productivity).sum();
         Ok(Summary {
             from,
             to,
-            days,
             total,
-            average,
-            productivity,
+            average: Duration::seconds(total.num_seconds() / counted.max(1)),
+            productivity: (productivity > 0.0 && recorded > 0.0).then_some(productivity / recorded),
+            days,
+            norm: Norm {
+                asked: norm,
+                total,
+                balance,
+                over: to < today,
+            },
         })
     }
 
@@ -137,6 +226,8 @@ impl Summary {
             total_seconds: json::seconds(&self.total),
             average_seconds: json::seconds(&self.average),
             productivity: self.productivity.map(json::percent),
+            norm_seconds: json::seconds(&self.norm.asked),
+            balance_seconds: self.norm.balance.num_seconds(),
         }
     }
 }
@@ -164,7 +255,7 @@ async fn rest_dates(config: &Config, from: NaiveDate, to: NaiveDate) -> HashSet<
     dates
 }
 
-/// One day's line in the monthly summary.
+/// One day's line in a summary.
 #[derive(Debug, Clone)]
 pub struct DailySummary {
     /// Local calendar date.
@@ -176,15 +267,32 @@ pub struct DailySummary {
     /// Productivity percentage for the day, 0-100.
     pub productivity: f64,
 
+    /// Whether the watcher recorded the day.
+    pub recorded: bool,
+
     /// A company rest day counted as a full day, rather than a recorded one.
     pub rest_day: bool,
+
+    /// A day somebody took off, or a holiday - worked on, perhaps, all the same.
+    pub free: Option<Free>,
 }
 
 impl DailySummary {
+    /// What kind of day it was, as the documents name it.
+    pub fn kind(&self) -> &'static str {
+        match &self.free {
+            _ if self.rest_day => "rest_day",
+            Some(free) => free.kind,
+            None => "work",
+        }
+    }
+
     /// The day as the month's and the week's documents list it.
     pub fn to_json(&self) -> json::SummaryDay {
         json::SummaryDay {
             date: self.date,
+            kind: self.kind(),
+            note: self.free.as_ref().and_then(|free| free.note.clone()),
             work_seconds: json::seconds(&self.duration),
             productivity: json::percent(self.productivity),
             rest_day: self.rest_day,
@@ -192,141 +300,28 @@ impl DailySummary {
     }
 }
 
-/// Builds the monthly figures by chaining transformations:
-///
-/// ```rust,no_run
-/// use kasl::libs::summary::{DailySummary, SummaryCalculator};
-/// use chrono::Duration;
-/// use std::collections::HashSet;
-///
-/// let summaries: Vec<DailySummary> = vec![];
-/// let company_holidays = HashSet::new();
-/// let default_hours = Duration::hours(8);
-///
-/// let result = summaries
-///     .add_rest_dates(company_holidays, default_hours)
-///     .calculate_totals();
-/// ```
-pub trait SummaryCalculator {
-    /// Adds an entry for each rest date the collection does not already
-    /// cover, with the given default duration and zero productivity.
-    ///
-    /// Rest days carry default hours on purpose: the monthly report is what
-    /// goes to payroll, and paid holidays count toward the monthly total
-    /// while contributing no productivity.
-    ///
-    /// ```rust,no_run
-    /// use kasl::libs::summary::{DailySummary, SummaryCalculator};
-    /// use std::collections::HashSet;
-    /// use chrono::{Duration, NaiveDate};
-    ///
-    /// let work_summaries: Vec<DailySummary> = vec![];
-    /// let mut rest_dates = HashSet::new();
-    /// rest_dates.insert(NaiveDate::from_ymd_opt(2025, 8, 15).unwrap()); // Company holiday
-    ///
-    /// let enhanced_summaries = work_summaries
-    ///     .add_rest_dates(rest_dates, Duration::hours(8));
-    /// ```
-    fn add_rest_dates(self, rest_dates: HashSet<NaiveDate>, duration: Duration) -> Self;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    /// Sorts by date and returns `(sorted, total, average-per-day)`;
-    /// an empty collection yields zero for both figures.
-    ///
-    /// ```rust,no_run
-    /// use kasl::libs::summary::{DailySummary, SummaryCalculator};
-    /// use kasl::libs::formatter::format_duration;
-    /// use std::collections::HashSet;
-    /// use chrono::Duration;
-    ///
-    /// let summaries: Vec<DailySummary> = vec![];
-    /// let rest_dates = HashSet::new();
-    ///
-    /// let (processed_summaries, total_hours, average_daily) = summaries
-    ///     .add_rest_dates(rest_dates, Duration::hours(8))
-    ///     .calculate_totals();
-    ///
-    /// println!("Total monthly hours: {}", format_duration(&total_hours));
-    /// println!("Average daily hours: {}", format_duration(&average_daily));
-    /// # let _ = processed_summaries;
-    /// ```
-    fn calculate_totals(self) -> (Self, Duration, Duration)
-    where
-        Self: Sized;
-}
-
-impl SummaryCalculator for Vec<DailySummary> {
-    fn add_rest_dates(mut self, rest_dates: HashSet<NaiveDate>, duration: Duration) -> Self {
-        for rest_date in rest_dates {
-            let date_exists = self.iter().any(|summary| summary.date == rest_date);
-
-            if !date_exists {
-                self.push(DailySummary {
-                    date: rest_date,
-                    duration,
-                    productivity: 0.0, // Rest days have zero productivity
-                    rest_day: true,
-                });
-            }
+    fn said(asked: i64, total: i64, balance: i64, over: bool) -> Option<String> {
+        Norm {
+            asked: Duration::minutes(asked),
+            total: Duration::minutes(total),
+            balance: Duration::minutes(balance),
+            over,
         }
-
-        self
+        .sentence()
     }
 
-    fn calculate_totals(mut self) -> (Self, Duration, Duration) {
-        self.sort_by_key(|summary| summary.date);
-
-        let total_duration = self.iter().fold(Duration::zero(), |accumulator, summary| accumulator + summary.duration);
-
-        let day_count = self.len() as i64;
-        let average_duration = if day_count > 0 {
-            Duration::seconds(total_duration.num_seconds() / day_count)
-        } else {
-            Duration::zero()
-        };
-
-        (self, total_duration, average_duration)
-    }
-}
-
-/// Renders calculated summaries for display.
-pub trait SummaryFormatter {
-    /// Returns `(per-date map of (duration, productivity), total, average)`,
-    /// durations as `HH:MM` and productivity as `XX.X%`.
-    ///
-    /// ```rust,no_run
-    /// use kasl::libs::summary::{DailySummary, SummaryFormatter};
-    /// use chrono::Duration;
-    ///
-    /// let calculated_summaries: (Vec<DailySummary>, Duration, Duration) =
-    ///     (vec![], Duration::zero(), Duration::zero());
-    ///
-    /// let (daily_map, total_str, avg_str) = calculated_summaries.format_summary();
-    ///
-    /// for (date, (duration, productivity)) in daily_map {
-    ///     println!("{}: {} hours ({})", date, duration, productivity);
-    /// }
-    ///
-    /// println!("Total: {}, Average: {}", total_str, avg_str);
-    /// ```
-    fn format_summary(&self) -> (HashMap<NaiveDate, (String, String)>, String, String);
-}
-
-impl SummaryFormatter for (Vec<DailySummary>, Duration, Duration) {
-    fn format_summary(&self) -> (HashMap<NaiveDate, (String, String)>, String, String) {
-        let (daily_summaries, total_duration, average_duration) = self;
-
-        let daily_durations = daily_summaries
-            .iter()
-            .map(|summary| {
-                let formatted_duration = format_duration(&summary.duration);
-                let formatted_productivity = format!("{:.1}%", summary.productivity);
-                (summary.date, (formatted_duration, formatted_productivity))
-            })
-            .collect();
-
-        let total_duration_str = format_duration(total_duration);
-        let average_duration_str = format_duration(average_duration);
-
-        (daily_durations, total_duration_str, average_duration_str)
+    #[test]
+    fn a_norm_says_what_is_left_and_how_it_goes() {
+        assert_eq!(said(2400, 1540, 65, false).unwrap(), "Norm 40h: 14h 20m to go, 1h 5m ahead so far");
+        assert_eq!(said(2400, 1540, -20, false).unwrap(), "Norm 40h: 14h 20m to go, 20m behind so far");
+        assert_eq!(said(2400, 1540, 0, false).unwrap(), "Norm 40h: 14h 20m to go");
+        assert_eq!(said(2400, 2470, 65, false).unwrap(), "Norm 40h: 1h 10m over");
+        assert_eq!(said(2400, 2400, 0, true).unwrap(), "Norm 40h: met");
+        assert_eq!(said(2400, 2330, -70, true).unwrap(), "Norm 40h: 1h 10m short");
+        assert_eq!(said(0, 300, 300, true), None, "a week of vacation asks for nothing");
     }
 }

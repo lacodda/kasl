@@ -12,6 +12,7 @@
 //! functions that read them at run time, on the parts the schema passed.
 
 use super::Config;
+use crate::libs::calendar;
 use crate::libs::hotkey::{self, Hotkey};
 use crate::libs::inbox_filter::{InboxPreset, parse_window};
 use crate::libs::inbox_rules::InboxRule;
@@ -257,6 +258,15 @@ fn check_semantics(doc: &Value, problems: &mut Vec<Problem>) {
                 });
             }
         }
+    }
+
+    if let Some(text) = doc.pointer("/productivity/workdays").and_then(Value::as_str)
+        && let Err(error) = calendar::weekdays(text)
+    {
+        problems.push(Problem {
+            key: "productivity.workdays".to_string(),
+            message: format!("the working week stays mon-fri: {error}"),
+        });
     }
 
     if let Some(text) = doc.pointer("/hotkeys/pause").and_then(Value::as_str) {

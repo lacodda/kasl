@@ -45,7 +45,7 @@ things, each in a desktop toast:
 | **This week** | Once a week, on Friday from 17:00: `39h 9m worked, 8 tasks (6 done), 2 stretches over 3h without a break.` Somebody away on Friday hears it by Tuesday evening. [`kasl week`](/reference/week/) has the days | `notifications.week` |
 
 They come one at a time, and only to somebody who is there: none appears in a
-pause, before the workday has started, or in the
+pause, before the workday has started, on a [day off](/reference/day/), or in the
 [quiet hours](/concepts/configuration/#quiet-hours). An unsent report and the
 week are said once those end; the others are not worth saying later. The answer
 stands over what the watcher saw, as `pauses add --reason meeting` would:

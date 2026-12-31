@@ -269,6 +269,11 @@ impl Workdays {
             .collect()
     }
 
+    /// The day the record begins; `None` while it is empty.
+    pub fn first_recorded(&self) -> Result<Option<NaiveDate>> {
+        Ok(self.conn.query_row("SELECT MIN(date) FROM workdays", [], |row| row.get(0))?)
+    }
+
     pub fn update_start(&mut self, date: NaiveDate, new_start: NaiveDateTime) -> Result<()> {
         let date_str = date.format("%Y-%m-%d").to_string();
         let start_str = new_start.format("%Y-%m-%d %H:%M:%S").to_string();

@@ -113,7 +113,7 @@ kasl server push [OPTIONS]
 - `--last`, `-l`: Send yesterday instead of today.
 - `--date <YYYY-MM-DD>`: Send a specific day.
 
-Sends one day - its start and end, its pauses, and its tasks - to the connected server. A pause's [reason](/reference/pause/#where-the-reason-goes) stays on this machine, and a meeting is not among the pauses: the server takes each of them off the day, and a meeting was work.
+Sends one day - its start and end, its pauses, and its tasks - to the connected server. A [day off](/reference/day/#with-a-team-server) goes with its kind - `vacation`, `sick` or `day_off` - whether an hour of it was worked or not. A pause's [reason](/reference/pause/#where-the-reason-goes) stays on this machine, and a meeting is not among the pauses: the server takes each of them off the day, and a meeting was work.
 
 ```console
 $ kasl server push
@@ -176,7 +176,7 @@ Two properties are worth knowing:
 
 **A queued day is rebuilt when it is sent, not replayed as it was.** The queue holds a date, not a stored copy of the payload. A day you correct while the network is down arrives corrected.
 
-A day lands in the queue for one more reason than a failed push: its tasks or pauses changed after it may have gone up. Removing a task or a pause, and putting one back with [`kasl undo`](/reference/undo/#with-a-team-server), queues its day, because a day the server already has would otherwise keep the old version.
+A day lands in the queue for one more reason than a failed push: its tasks or pauses changed after it may have gone up. Removing a task or a pause, and putting one back with [`kasl undo`](/reference/undo/#with-a-team-server), queues its day, because a day the server already has would otherwise keep the old version. Taking a day off with [`kasl day off`](/reference/day/#with-a-team-server) queues it too.
 
 **A backlog goes in one request.** The server takes a batch of days and answers about each one separately, so a single day it will not accept does not strand the rest behind it. Long backlogs are split into batches automatically.
 
@@ -267,7 +267,7 @@ Sending 214 days...
 
 The first recorded date is named rather than left as "the beginning", because it is the one fact worth reading before a year of your days reaches the server.
 
-Only dates that actually have a workday are queued, so weekends and leave inside the range are skipped rather than queued as days that can never be sent. The days are queued before they are sent, so a run interrupted halfway leaves the rest owed rather than forgotten - running it again, or `flush`, continues where it stopped.
+Only dates that have a workday or a [day off](/reference/day/) are queued, so weekends and holidays inside the range are skipped rather than queued as days that can never be sent. The days are queued before they are sent, so a run interrupted halfway leaves the rest owed rather than forgotten - running it again, or `flush`, continues where it stopped.
 
 ## `kasl server manifest`
 

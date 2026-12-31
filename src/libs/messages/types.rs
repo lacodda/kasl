@@ -242,6 +242,38 @@ pub enum Message {
     WeekHeader { number: u32, from: NaiveDate, to: NaiveDate },
     #[display("Nothing is recorded in week {number}, {}.", date_range(*from, *to))]
     WeekNothingRecorded { number: u32, from: NaiveDate, to: NaiveDate },
+    // === CALENDAR MESSAGES ===
+    #[display("{days}: {leave}.")]
+    DaysTakenOff { days: String, leave: &'static str },
+    #[display("Every day from {from} to {to} is free as it is: weekends and holidays need no taking off. To take one all the same, name it alone.")]
+    NothingToTakeOff { from: NaiveDate, to: NaiveDate },
+    #[display("Today's workday ended at {_0}.")]
+    DayOffEndsTheDay(String), // HH:MM
+    #[display("{_0}: working days again.")]
+    DaysTakenBack(String),
+    #[display("Today's workday is open again.")]
+    DayIsOpenAgain,
+    #[display("{} was taken off.", if from == to { format!("{from}: nothing") } else { format!("From {from} to {to} nothing") })]
+    NoDaysOff { from: NaiveDate, to: NaiveDate },
+    #[display("{_0}")]
+    CalendarHeader(i32), // year
+    #[display("{days} working days, {hours} hours")]
+    CalendarNorm { days: usize, hours: f64 },
+    #[display(
+        "kasl knows no holidays of {_0}: `kasl calendar import holidays.ics` reads them from a calendar file, `kasl calendar set {_0}-01-01 holiday` says one."
+    )]
+    CalendarEmpty(i32), // year
+    #[display("{years}: {found}.")]
+    CalendarImported { years: String, found: String }, // `2026`, `11 holidays on working days`
+    #[display("{count} events repeat by a rule and were left out: {named}{}. Give kasl a calendar with a date for each.", if *count > named.split(", ").count() { ", ..." } else { "" })]
+    CalendarEventsSkipped { count: usize, named: String },
+    #[display("{date} is a {kind}.")]
+    CalendarDaySet { date: String, kind: &'static str },
+    #[display("{_0} is what its weekday says.")]
+    CalendarDayUnset(String), // date
+    #[display("The calendar says nothing of {_0}: it is what its weekday says.")]
+    CalendarDayNotSet(String), // date
+
     /// The week in one sentence, as the Friday toast says it.
     #[display("{_0}")]
     WeekSentence(String),
@@ -561,6 +593,8 @@ The day is unchanged here and stays queued - `kasl server flush` sends it when t
     KaslServerPushRetryable(String), // error message
     #[display("{_0} is queued and will be sent with the next successful push.")]
     KaslServerDayQueued(String), // the date now waiting in the outbox
+    #[display("Queued for the team server, to go with the next push: {_0}.")]
+    KaslServerDaysQueued(String), // the dates, as a stretch
     #[display("Nothing is waiting to be sent.")]
     KaslServerQueueEmpty,
     #[display(
@@ -748,6 +782,8 @@ The watcher keeps trying; `kasl server status` shows how it goes."
     // === PRODUCTIVITY MESSAGES ===
     #[display("Monthly work productivity: {_0:.1}%")]
     MonthlyProductivity(f64), // percentage
+    #[display("{_0}")]
+    MonthClosing(String), // its productivity and its norm, a line each
     #[display(
         "🔴 LOW PRODUCTIVITY: {current:.1}% (minimum: {threshold:.1}%)\n   If an absence is missing from the day, record it: kasl pauses add --start HH:MM --minutes N"
     )]

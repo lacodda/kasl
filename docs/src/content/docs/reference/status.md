@@ -27,6 +27,8 @@ The line is made of segments, each there only when it has something to say:
 - **the day** - today's work so far: the TOTAL [`kasl report`](/reference/report/)
   shows, counted the same way. Absent until the watcher has opened today's
   workday.
+- **the day off** - `vacation`, `sick leave` or `day off` when today was taken off
+  with [`kasl day off`](/reference/day/).
 - **the pause** - `paused 12m` while the [watcher](/reference/watch/) sees a
   pause, measured from when the keyboard went quiet, or while one taken with
   [`kasl pause`](/reference/pause/) is on, with its reason: `paused 12m (lunch)`.
@@ -35,6 +37,7 @@ The line is made of segments, each there only when it has something to say:
   keyboard.
 - **the watcher** - `watch off` when none is running: then nothing is being
   recorded at all, which is the one thing a time tracker must not let you miss.
+  Not on a day off, when nothing is meant to be.
 - **the inbox** - `inbox 9` for the issues waiting in the
   [inbox](/reference/inbox/), and `(3 new)` for the ones that arrived recently.
   The same counts the report's inbox line gives.
@@ -85,6 +88,7 @@ number `kasl report` would not.
   "state": "paused",
   "paused_since": "2026-11-12T15:40:11",
   "by_hand": null,
+  "day_off": null,
   "inbox": { "total": 9, "fresh": 3, "taken": 2 },
   "line": "6h 40m | paused 12m | inbox 9 (3 new)"
 }
@@ -101,6 +105,7 @@ number `kasl report` would not.
 - `by_hand` is the pause taken with `kasl pause`, while it is on, whether a
   watcher runs or not: `{ "since", "reason", "work", "hold" }`, `null`
   otherwise. In a meeting it is here while `state` is `working`.
+- `day_off` is `vacation`, `sick` or `day_off` when today was taken off.
 - `inbox` holds the same counts as the report's `inbox`.
 - `line` is the line `kasl status` prints, `""` when there is nothing to say.
 
@@ -125,5 +130,6 @@ kasl status --json | jq -e '.watcher' > /dev/null || echo "kasl is not watching"
 - [`report`](/reference/report/) - The whole day the first segment sums up
 - [`watch`](/reference/watch/) - The watcher whose pause and absence the line reports
 - [`pause`](/reference/pause/) - The pause that says why
+- [`day`](/reference/day/) - The day off it names
 - [`inbox`](/reference/inbox/) - The issues the last segment counts
 - [`standup`](/reference/standup/) - The day or the week as markdown

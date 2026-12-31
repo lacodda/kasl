@@ -23,9 +23,9 @@ use crate::{
     libs::{config::ConfigModule, messages::Message, secret::Secret},
     msg_error, msg_print,
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use base64::prelude::*;
-use chrono::{Datelike, Duration, Months, NaiveDate, Weekday};
+use chrono::{Datelike, Duration, NaiveDate};
 use dialoguer::{Input, theme::ColorfulTheme};
 use reqwest::{
     Client, StatusCode,
@@ -451,44 +451,6 @@ impl Si {
             status => Err(format!("SiServer answered {status}")),
         }
     }
-
-    /// True when `date` is the month's last working day (weekends walked
-    /// back; company holidays are not consulted).
-    ///
-    /// ```rust,no_run
-    /// # use kasl::api::si::{Si, SiConfig};
-    /// # use chrono::NaiveDate;
-    /// # use anyhow::Result;
-    /// # fn example() -> Result<()> {
-    /// # let config = SiConfig {
-    /// #     login: "username".to_string(),
-    /// #     auth_url: "https://auth.company.com".to_string(),
-    /// #     api_url: "https://api.company.com".to_string(),
-    /// # };
-    /// let si = Si::new(&config);
-    /// let date = NaiveDate::from_ymd_opt(2024, 1, 31).unwrap(); // January 31st
-    ///
-    /// if si.is_last_working_day_of_month(&date)? {
-    ///     println!("Time to submit monthly report!");
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn is_last_working_day_of_month(&self, date: &NaiveDate) -> Result<bool> {
-        // The day before the first of the next month: December's next month
-        // is January of the next year, which `month + 1` never was.
-        let mut last_day_of_month = date
-            .with_day(1)
-            .and_then(|first| first.checked_add_months(Months::new(1)))
-            .and_then(|next| next.pred_opt())
-            .with_context(|| format!("{date} has no last day of its month on the calendar"))?;
-
-        while matches!(last_day_of_month.weekday(), Weekday::Sat | Weekday::Sun) {
-            last_day_of_month -= Duration::days(1);
-        }
-
-        Ok(date == &last_day_of_month)
-    }
 }
 
 /// Every field of the daily report form, in the order it is sent.
@@ -575,36 +537,5 @@ impl SiConfig {
                 .default(config.api_url)
                 .interact_text()?,
         })
-    }
-}
-
-#[cfg(test)]
-mod last_working_day {
-    use super::*;
-
-    fn si() -> Si {
-        Si::new(&SiConfig {
-            login: "employee".to_string(),
-            auth_url: "https://auth.example.com".to_string(),
-            api_url: "https://api.example.com".to_string(),
-        })
-    }
-
-    fn date(text: &str) -> NaiveDate {
-        NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
-    }
-
-    #[test]
-    fn december_ends_on_its_last_weekday() {
-        // 2026-12-31 is a Thursday; December used to ask for a 13th month.
-        assert!(si().is_last_working_day_of_month(&date("2026-12-31")).unwrap());
-        assert!(!si().is_last_working_day_of_month(&date("2026-12-01")).unwrap());
-    }
-
-    #[test]
-    fn a_month_ending_on_a_weekend_ends_on_the_friday_before() {
-        // 2026-10-31 is a Saturday.
-        assert!(si().is_last_working_day_of_month(&date("2026-10-30")).unwrap());
-        assert!(!si().is_last_working_day_of_month(&date("2026-10-31")).unwrap());
     }
 }

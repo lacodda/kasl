@@ -385,6 +385,11 @@
           "maximum": 24,
           "minimum": 1,
           "type": "number"
+        },
+        "workdays": {
+          "default": "mon-fri",
+          "description": "The days of a working week: `mon-fri`, `mon,tue,thu`. With\n`workday_hours` they make the norm a week and a month are held against;\nnone at all is no norm.",
+          "type": "string"
         }
       },
       "type": "object"

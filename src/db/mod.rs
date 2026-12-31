@@ -51,6 +51,9 @@ pub mod inbox;
 /// Catalog of Jira status id → name pairs synced from issues.
 pub mod inbox_statuses;
 
+/// The holidays of a calendar, and the days somebody took off.
+pub mod calendar;
+
 /// The day's nudges already given.
 pub mod nudges;
 

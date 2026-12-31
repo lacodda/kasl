@@ -188,6 +188,9 @@ pub struct Status {
     /// The pause taken with `kasl pause` that is on, watched or not; `null`
     /// otherwise. A meeting is here while `state` says `working`.
     pub by_hand: Option<ByHand>,
+    /// `vacation`, `sick` or `day_off` when today was taken off with
+    /// `kasl day off`; `null` otherwise.
+    pub day_off: Option<&'static str>,
     pub inbox: InboxCounts,
     /// The line `kasl status` prints; `""` when there is nothing to say.
     pub line: String,
@@ -205,10 +208,40 @@ pub struct ByHand {
     pub hold: bool,
 }
 
+/// A year of `kasl calendar`.
+#[derive(Debug, Serialize)]
+pub struct Calendar {
+    pub year: i32,
+    /// The dates that are not what their weekday says.
+    pub days: Vec<CalendarDay>,
+    /// The days taken off.
+    pub days_off: Vec<CalendarDay>,
+    /// The days that ask for work.
+    pub working_days: usize,
+    /// The hours all of them ask for.
+    pub norm_seconds: i64,
+}
+
+/// One date of a calendar.
+#[derive(Debug, Serialize)]
+pub struct CalendarDay {
+    pub date: NaiveDate,
+    /// `holiday`, `short_day` or `working_weekend`; of a day off, `vacation`,
+    /// `sick` or `day_off`.
+    pub kind: &'static str,
+    /// The holiday's name, or what was said when the day was taken off.
+    pub note: Option<String>,
+}
+
 /// One day of a summary, a month's or a week's.
 #[derive(Debug, Serialize)]
 pub struct SummaryDay {
     pub date: NaiveDate,
+    /// `work`; `vacation`, `sick` or `day_off` for a day taken off; `holiday`;
+    /// `rest_day` for one the reporting API named.
+    pub kind: &'static str,
+    /// The holiday's name, or what was said when the day was taken off.
+    pub note: Option<String>,
     /// The day's work time as `kasl report` counts it: the `work_seconds` of its [`Day`].
     pub work_seconds: i64,
     pub productivity: f64,
@@ -226,6 +259,10 @@ pub struct Month {
     pub average_seconds: i64,
     /// The average over recorded days; `null` while there are none.
     pub productivity: Option<f64>,
+    /// The hours the calendar asks for in the whole month.
+    pub norm_seconds: i64,
+    /// The hours of the days before today less what those days asked for.
+    pub balance_seconds: i64,
 }
 
 /// One day of a week: the summary's day, and what the week looks at besides.
@@ -254,6 +291,10 @@ pub struct Week {
     pub average_seconds: i64,
     /// The average over recorded days; `null` while there are none.
     pub productivity: Option<f64>,
+    /// The hours the calendar asks for in the whole week.
+    pub norm_seconds: i64,
+    /// The hours of the days before today less what those days asked for.
+    pub balance_seconds: i64,
     /// The recorded days alone, without the rest days `total_seconds` counts.
     pub worked_seconds: i64,
     /// Tasks of the week; one carried from day to day counts once.

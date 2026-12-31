@@ -10,10 +10,12 @@
 //! disappears instead of showing an empty bracket:
 //!
 //! - **the day** - today's work so far, the figure `kasl report` shows;
+//! - **the day off** - `vacation`, `sick leave` or `day off`, when today was
+//!   taken off;
 //! - **the pause** - `paused 12m` while the watcher sees one or `kasl pause`
 //!   took one, `meeting 12m` while time away counts as work;
 //! - **the watcher** - `watch off` when none runs, because then nothing is
-//!   being recorded at all;
+//!   being recorded at all; not on a day off, when nothing should be;
 //! - **the inbox** - what is waiting, with the new ones in parentheses.
 //!
 //! Every figure comes from the function its own command uses - the day from
@@ -25,9 +27,11 @@
 //! every time it draws.
 
 use crate::api::kasl_server::AgentState;
+use crate::db::calendar::CalendarDays;
 use crate::db::inbox::{Inbox, InboxCounts};
 use crate::db::pauses::{ByHand, Pauses};
 use crate::db::workdays::{Workday, Workdays};
+use crate::libs::calendar::Leave;
 use crate::libs::config::Config;
 use crate::libs::formatter::format_span;
 use crate::libs::report::DayWork;
@@ -53,6 +57,8 @@ pub struct Status {
     pub paused_since: Option<NaiveDateTime>,
     /// The pause taken with `kasl pause` that is on. It needs no watcher.
     pub by_hand: Option<ByHand>,
+    /// What today was taken off as.
+    pub day_off: Option<Leave>,
     pub inbox: InboxCounts,
 }
 
@@ -78,6 +84,7 @@ impl Status {
             work,
             watcher_since,
             paused_since,
+            day_off: CalendarDays::new()?.off(now.date())?.map(|day| day.leave),
             inbox: Inbox::new()?.counts()?,
         })
     }
@@ -130,8 +137,9 @@ impl Status {
         if self.workday.is_some() {
             segments.push(format_span(&self.work));
         }
+        segments.extend(self.day_off.map(|leave| leave.words().to_string()));
         segments.extend(self.away());
-        if self.watcher_since.is_none() {
+        if self.watcher_since.is_none() && self.day_off.is_none() {
             segments.push("watch off".to_string());
         }
         if self.inbox.total > 0 {
@@ -162,6 +170,7 @@ impl Status {
                 work: pause.work,
                 hold: pause.held,
             }),
+            day_off: self.day_off.map(Leave::as_str),
             inbox: self.inbox.into(),
             line: self.line(),
         }
@@ -193,6 +202,7 @@ mod tests {
             watcher_since: Some(at(8, 55)),
             paused_since: None,
             by_hand: None,
+            day_off: None,
             inbox: InboxCounts::default(),
         }
     }
@@ -263,6 +273,27 @@ mod tests {
         assert_eq!(paused("two\nlines", false).line(), "6h 40m | paused 12m");
         assert_eq!(paused("a reason longer than any prompt has room for", false).line(), "6h 40m | paused 12m");
         assert_eq!(paused(lunch, false).to_json().by_hand.unwrap().reason.as_deref(), Some(lunch));
+    }
+
+    #[test]
+    fn a_day_off_says_so_and_wants_no_watcher() {
+        let off = Status {
+            workday: None,
+            work: Duration::zero(),
+            watcher_since: None,
+            day_off: Some(Leave::Vacation),
+            ..status()
+        };
+        assert_eq!(off.line(), "vacation");
+        assert_eq!(off.to_json().day_off, Some("vacation"));
+
+        // Ill since noon: the morning was worked.
+        let ill = Status {
+            day_off: Some(Leave::Sick),
+            work: Duration::minutes(190),
+            ..status()
+        };
+        assert_eq!(ill.line(), "3h 10m | sick leave");
     }
 
     #[test]

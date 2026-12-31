@@ -177,14 +177,17 @@ pub fn truncate_to_width(s: &str, max_width: usize) -> String {
     format!("{}{}", &s[..end], ELLIPSIS)
 }
 
-/// Parses `YYYY-MM-DD` or the (case-insensitive) keyword `today` into a date.
+/// Parses `YYYY-MM-DD`, `today`, `yesterday` or `tomorrow`, in any case, into a date.
 ///
-/// The shared parser behind every command's `--date` argument.
+/// The shared parser behind every argument that is a day.
 pub fn parse_date(date_str: &str) -> anyhow::Result<chrono::NaiveDate> {
-    if date_str.to_lowercase() == "today" {
-        Ok(chrono::Local::now().date_naive())
-    } else {
-        Ok(chrono::NaiveDate::parse_from_str(date_str, "%Y-%m-%d")?)
+    let today = chrono::Local::now().date_naive();
+    match date_str.trim().to_lowercase().as_str() {
+        "today" => Ok(today),
+        "yesterday" => Ok(today - chrono::Days::new(1)),
+        "tomorrow" => Ok(today + chrono::Days::new(1)),
+        text => chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
+            .map_err(|_| anyhow::anyhow!("'{date_str}' is not a day; write it as 2026-11-12, or today, yesterday, tomorrow")),
     }
 }
 

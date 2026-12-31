@@ -133,6 +133,10 @@ Your report dated August 8, 2026 has been successfully submitted
 [i] outlook: Mailed the day to me@example.com
 ```
 
+With SiServer the day that ends the month sends the month too, as
+`kasl report --month` does. That is the last day the month asks you to work: not
+a [holiday](/reference/calendar/), nor a [day you took off](/reference/day/).
+
 Which channels took the day is kept in the local database. The next day at work
 the watcher reads it, and says in a toast when the last day's report went
 nowhere - see [The day's own toasts](/reference/watch/#the-days-own-toasts).

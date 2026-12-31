@@ -721,6 +721,13 @@ impl MigrationManager {
             tx.execute("CREATE INDEX IF NOT EXISTS idx_pauses_open ON pauses(id) WHERE end IS NULL", [])?;
             Ok(())
         });
+
+        // The holidays of an imported calendar, and the days somebody took off.
+        self.add_migration(27, "calendar", |tx| {
+            tx.execute(crate::db::calendar::SCHEMA_CALENDAR_DAYS, [])?;
+            tx.execute(crate::db::calendar::SCHEMA_DAYS_OFF, [])?;
+            Ok(())
+        });
     }
 
     /// Registers a single migration in the migration system.

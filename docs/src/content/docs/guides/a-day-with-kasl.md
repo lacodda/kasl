@@ -196,10 +196,23 @@ Week 49, November 30 - December 6, 2026
 |            |     |       |              |                 |       |
 | TOTAL      |     | 39:09 |              |                 |       |
 | AVERAGE    |     | 07:49 |              |                 |       |
+| NORM       |     | 40:00 |              |                 |       |
 +------------+-----+-------+--------------+-----------------+-------+
 
 39h 9m worked, 8 tasks (6 done), 2 stretches over 3h without a break. Productivity 96.0% on average
+Norm 40h: 50m short
 ```
+
+## A day off
+
+```bash
+kasl day off --sick                                    # ill since this morning
+kasl day off 2027-07-05 --to 2027-07-16 --vacation     # two weeks of summer
+```
+
+Nothing is recorded on such a day and nothing is asked of it; a team server
+hears why you are away. The year's holidays come from a calendar file:
+`kasl calendar import holidays.ics`.
 
 ## End of month
 
@@ -208,23 +221,32 @@ kasl sum            # the month so far, day by day
 kasl report --month # file the monthly summary
 ```
 
-The month accumulates one day at a time:
+The month accumulates one day at a time, against what its
+[calendar](/reference/calendar/) asks for:
 
 ```console
-$ kasl sum
-Working hours for August, 2026
+$ kasl sum --month 2026-11
+Working hours for November, 2026
 
-+------------+-------+--------------+
-| DATE       | HOURS | PRODUCTIVITY |
-+------------+-------+--------------+
-| 2026-08-07 | 08:04 | 94.7%        |
-| 2026-08-08 | 07:37 | 96.1%        |
-|            |       |              |
-| TOTAL      | 15:41 |              |
-| AVERAGE    | 07:50 |              |
-+------------+-------+--------------+
++------------+--------+----------------------+
+| DATE       | HOURS  | PRODUCTIVITY         |
++------------+--------+----------------------+
+| 2026-11-09 | 08:21  | 97.1%                |
+| 2026-11-10 | 07:37  | 97.2%                |
+| 2026-11-11 | 07:30  | 92.1% (Veterans Day) |
+...
+| 2026-11-25 | 07:26  | 96.4%                |
+| 2026-11-26 |        | Thanksgiving Day     |
+| 2026-11-27 | 07:17  | 93.0% (day off)      |
+| 2026-11-30 | 07:36  | 95.8%                |
+|            |        |                      |
+| TOTAL      | 114:30 |                      |
+| AVERAGE    | 07:38  |                      |
+| NORM       | 104:00 |                      |
++------------+--------+----------------------+
 
-Monthly work productivity: 95.4%
+Monthly work productivity: 95.2%
+Norm 104h: 10h 30m over
 ```
 
 For a time sheet that wants hours rather than intervals, export the hourly
@@ -246,6 +268,7 @@ were working.
 - [`watch`](/reference/watch/) - the daemon and its settings
 - [`report`](/reference/report/) - the daily report and submission
 - [`pause`](/reference/pause/) - leaving the desk, with a reason
+- [`day`](/reference/day/) and [`calendar`](/reference/calendar/) - days off, holidays and the norm
 - [`pauses`](/reference/pauses/) - recording absences the monitor missed
 - [`standup`](/reference/standup/) - the day or the week as markdown
 - [`week`](/reference/week/) - the week, day by day and in one sentence

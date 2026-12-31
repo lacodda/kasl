@@ -14,6 +14,7 @@ use crate::{
     },
     libs::{
         anon,
+        calendar::Calendar,
         config::Config,
         day_end::{self, Closed},
         formatter::{format_duration, parse_date},
@@ -28,7 +29,7 @@ use crate::{
     msg_error, msg_error_anyhow, msg_info, msg_print,
 };
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, Duration, Local, NaiveDate};
+use chrono::{DateTime, Days, Duration, Local, NaiveDate};
 use clap::Args;
 use serde_json::json;
 use tracing::warn;
@@ -459,7 +460,8 @@ async fn send_daily_report(date: DateTime<Local>) -> Result<()> {
                     msg_info!(Message::DailyReportSent(date.format("%B %-d, %Y").to_string()));
 
                     // Check if monthly report should be automatically triggered
-                    if si.is_last_working_day_of_month(&naive_date)? {
+                    let calendar = Calendar::read(&Config::read()?, naive_date, naive_date + Days::new(31))?;
+                    if calendar.is_last_worked_of_month(naive_date) {
                         msg_info!(Message::MonthlyReportTriggered);
                         handle_monthly_report(date).await?;
                     }

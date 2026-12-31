@@ -128,6 +128,9 @@ impl Config {
                             .with_prompt(Message::PromptMinWorkdayFraction.to_string())
                             .default(default.min_workday_fraction_before_suggest)
                             .interact_text()?,
+
+                        // Not asked about: `kasl config set` changes it.
+                        workdays: default.workdays,
                     });
                 }
 

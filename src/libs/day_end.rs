@@ -14,6 +14,8 @@
 //! * **A past day already closed keeps its end.** Re-sending it is not a
 //!   reason to move it.
 //!
+//! A day taken off in the middle ends when it is taken off, by the same rule.
+//!
 //! An end newly written is a `workday_end` for the plugins that hear it.
 
 use crate::db::pauses::Pauses;
@@ -61,6 +63,15 @@ pub fn close(date: NaiveDate) -> Result<Closed> {
     };
     workdays.update_end(date, Some(end))?;
     Ok(Closed::Ended(end))
+}
+
+/// Ends today's workday now if it is still open; a day already ended keeps its
+/// end, which [`close`] would move.
+pub fn close_open(today: NaiveDate) -> Result<Closed> {
+    match Workdays::new()?.fetch(today)?.and_then(|workday| workday.end) {
+        Some(end) => Ok(Closed::Kept(end)),
+        None => close(today),
+    }
 }
 
 /// Tells the plugins that hear `workday_end` that `date` ended.

@@ -127,8 +127,11 @@ pub struct ExportDaySum {
     pub date: String,
     /// Working hours for this date formatted as duration
     pub hours: String,
-    /// Whether this was a working day (true) or rest day (false)
+    /// Whether the day was recorded (true), rather than a rest day, a holiday
+    /// or a day off nobody worked (false)
     pub is_workday: bool,
+    /// `work`, `rest_day`, `holiday`, `vacation`, `sick` or `day_off`
+    pub kind: String,
 }
 
 /// Gathers data and writes it in the chosen format.
@@ -428,7 +431,7 @@ impl Exporter {
     /// "hours" next to `report` and `sum`.
     async fn gather_summary_data(&self, date: NaiveDate) -> Result<ExportSummary> {
         let month = Summary::month(date).await?;
-        let recorded = month.days.iter().filter(|day| !day.rest_day).count();
+        let recorded = month.days.iter().filter(|day| day.recorded).count();
         Ok(ExportSummary {
             month: date.format("%B %Y").to_string(), // "January 2025" format
             days: month
@@ -437,7 +440,8 @@ impl Exporter {
                 .map(|day| ExportDaySum {
                     date: day.date.format("%Y-%m-%d").to_string(),
                     hours: format_duration(&day.duration),
-                    is_workday: !day.rest_day,
+                    is_workday: day.recorded,
+                    kind: day.kind().to_string(),
                 })
                 .collect(),
             total_hours: format_duration(&month.total),

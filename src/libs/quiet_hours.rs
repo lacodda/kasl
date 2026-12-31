@@ -73,7 +73,7 @@ impl Span {
 }
 
 /// `mon`, `mon-fri`, `mon,wed`, `fri-sun,tue`; a range may run over the weekend.
-fn parse_days(text: &str) -> Result<[bool; 7]> {
+pub(crate) fn parse_days(text: &str) -> Result<[bool; 7]> {
     let mut days = [false; 7];
     for part in text.split(',') {
         let (first, last) = part.split_once('-').unwrap_or((part, part));

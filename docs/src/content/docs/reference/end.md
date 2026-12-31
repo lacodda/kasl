@@ -87,5 +87,6 @@ kasl report --send
 
 - **[`watch`](/reference/watch/)** - The daemon that normally opens and closes the day
 - **[`report`](/reference/report/)** - The day's intervals, tasks and productivity
+- **[`day`](/reference/day/)** - Going home ill: ends the day and says why
 - **[`pauses`](/reference/pauses/)** - Record an absence the monitor missed
 - **[`plugin`](/reference/plugin/)** - The plugins that hear `workday_end`

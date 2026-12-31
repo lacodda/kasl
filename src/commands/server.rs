@@ -21,6 +21,7 @@
 //! is connecting, and the answer is printed.
 
 use crate::api::kasl_server::{AGENT_TOKEN_PROMPT, AGENT_TOKEN_SECRET, Health, KaslServer, UploadError, normalize_url};
+use crate::db::calendar::{CalendarDays, first_of};
 use crate::db::server_outbox::ServerOutbox;
 use crate::db::server_pulse::ServerPulse;
 use crate::db::workdays::Workdays;
@@ -919,7 +920,12 @@ async fn backfill(args: BackfillArgs) -> Result<()> {
 
     let (client, token) = connected_client()?;
 
-    let dates = Workdays::new()?.recorded_dates(args.from, Some(to))?;
+    let mut dates = Workdays::new()?.recorded_dates(args.from, Some(to))?;
+    // A day off nobody worked is recorded too, only not as a workday.
+    let days_off = CalendarDays::new()?.taken_off(args.from.unwrap_or(first_of(1970)), to)?;
+    dates.extend(days_off.into_iter().map(|day| day.date));
+    dates.sort_unstable();
+    dates.dedup();
 
     if dates.is_empty() {
         match args.from {

@@ -2,8 +2,10 @@
 //! the machine sleeps between two looks, and the pause is where the work was not.
 
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
+use kasl::db::calendar::CalendarDays;
 use kasl::db::pauses::{ByHand, Pauses};
 use kasl::db::workdays::Workdays;
+use kasl::libs::calendar::Leave;
 use kasl::libs::clock::Moment;
 use kasl::libs::config::MonitorConfig;
 use kasl::libs::monitor::Monitor;
@@ -468,6 +470,24 @@ fn a_machine_that_wakes_up_locked_slept_from_the_last_input_before() {
     desk.lock(true, 301 + HOUR);
     desk.lock(false, 330 + HOUR);
     assert_eq!(desk.pauses(), [whole(300, 330 + HOUR)]);
+}
+
+#[test]
+#[serial]
+fn a_day_off_gets_no_workday_however_long_the_typing() {
+    let mut desk = Desk::new();
+    let today = noon().date();
+    CalendarDays::new().unwrap().take_off(&[today], Leave::Vacation, None).unwrap();
+    for second in (0..DAY_AFTER * 4).step_by(5) {
+        desk.input(second);
+        desk.look(second);
+    }
+    assert!(Workdays::new().unwrap().fetch(today).unwrap().is_none(), "a letter answered on vacation");
+
+    // Taken back, the same typing is the day's beginning.
+    CalendarDays::new().unwrap().take_back(today, today, false).unwrap();
+    desk.look(DAY_AFTER * 4);
+    assert!(Workdays::new().unwrap().fetch(today).unwrap().is_some());
 }
 
 #[test]

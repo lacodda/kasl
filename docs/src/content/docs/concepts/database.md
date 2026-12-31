@@ -273,6 +273,30 @@ CREATE TABLE nudges (
 
 - `kind` is `day-open`, `report` or `week`; `about` is the day, or the week's Monday. The suggestion to take a break is not here: it is about the stretch going on now, and the watcher counts that itself.
 
+#### `calendar_days`
+The holidays, short days and worked weekends of an imported [calendar](/reference/calendar/):
+```sql
+CREATE TABLE calendar_days (
+    date TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    note TEXT
+);
+```
+
+- `kind` is `holiday`, `short_day` or `working_weekend`; `note` is the holiday's name. An import replaces the rows of the years it covers.
+
+#### `days_off`
+The days taken off with [`kasl day off`](/reference/day/):
+```sql
+CREATE TABLE days_off (
+    date TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    note TEXT
+);
+```
+
+- `kind` is `vacation`, `sick` or `day_off`; or `work` for a day taken back while a team server is connected, which has to be told so.
+
 #### `held_toasts`
 What the inbox had to say in the [quiet hours](/concepts/configuration/#quiet-hours), one row per issue until they end:
 ```sql
@@ -352,6 +376,7 @@ Schema history, in order:
 24. `the_days_toasts` - `report_deliveries` (every day recorded so far marked `unknown`), `nudges` and `held_toasts`
 25. `moments_in_one_form` - brings the times of `pauses` and `workdays` that the first releases wrote in RFC 3339 with an offset to `YYYY-MM-DD HH:MM:SS`, the time the wall clock showed
 26. `pauses_by_hand` - adds `work`, `held` and `source` to `pauses`, and an index of the open ones
+27. `calendar` - `calendar_days` and `days_off`
 
 Each migration runs inside a transaction; a failure rolls back that migration.
 

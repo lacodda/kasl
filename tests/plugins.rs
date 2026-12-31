@@ -312,6 +312,7 @@ fn sending_the_day_hands_it_to_report_ready_without_siserver() {
         min_productivity_threshold: 0.0,
         workday_hours: 8.0,
         min_workday_fraction_before_suggest: 0.5,
+        ..Default::default()
     });
     config.save().unwrap();
 

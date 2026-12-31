@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn a_button_carries_its_reason_there_and_back() {
-        for reason in ["meeting", "1:1", "стендап", "on call / rota #2"] {
+        for reason in ["meeting", "1:1", "\u{441}\u{442}\u{435}\u{43d}\u{434}\u{430}\u{43f}", "on call / rota #2"] {
             let about = format!("412:{}", issue_key::file_stem(reason));
             assert!(issue_key::check(&about).is_ok(), "{about} has to pass for a key on a command line");
             assert_eq!(asked(&about), Some((412, reason.to_string())));
@@ -277,7 +277,10 @@ mod tests {
     #[test]
     fn a_label_opens_with_a_capital() {
         assert_eq!(capitalized("meeting"), "Meeting");
-        assert_eq!(capitalized("стендап"), "Стендап");
+        assert_eq!(
+            capitalized("\u{441}\u{442}\u{435}\u{43d}\u{434}\u{430}\u{43f}"),
+            "\u{421}\u{442}\u{435}\u{43d}\u{434}\u{430}\u{43f}"
+        );
         assert_eq!(capitalized(""), "");
     }
 }

@@ -310,6 +310,11 @@ pub struct DayUpload {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<DateTime<FixedOffset>>,
 
+    /// Why nobody was working: `vacation`, `sick` or `day_off`. Absent for a
+    /// day of work, which is what a server older than 0.21 takes every day for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<&'static str>,
+
     pub pauses: Vec<PauseUpload>,
 
     pub tasks: Vec<TaskUpload>,
