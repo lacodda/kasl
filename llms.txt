@@ -1,0 +1,21 @@
+# kasl
+
+> Work activity tracker CLI: automatic workday and break detection, task management with Jira/GitLab integration, productivity reports and exports
+
+The repository is a `cli` project of [lyrn](https://github.com/lacodda/lyrn),
+and `lyrn.toml` says which revision of the lacodda line's standard it carries.
+Everything below is written for people and agents alike: there is no second
+set of instructions kept elsewhere.
+
+## Docs
+
+- [Documentation](https://kasl.lacodda.com): every command, the configuration and the database
+- [README](README.md): what it is, how to install it, what working with it looks like
+- [Architecture decisions](docs/adr/README.md): why it is built the way it is, one decision per file
+- [Changelog](CHANGELOG.md): what each release changed
+
+## Optional
+
+- [Security policy](SECURITY.md): how to report a vulnerability, privately
+- [Code of Conduct](CODE_OF_CONDUCT.md): how people taking part treat each other
+- [License](LICENSE): MIT

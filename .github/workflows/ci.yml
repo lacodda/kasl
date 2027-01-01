@@ -6,6 +6,7 @@ on:
     paths-ignore: ['docs/**']
   pull_request:
     paths-ignore: ['docs/**']
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always

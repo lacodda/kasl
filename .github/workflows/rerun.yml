@@ -1,0 +1,47 @@
+name: Rerun
+
+# A run GitHub had no machine for says nothing about the commit: a job is
+# dropped with "not acquired by Runner", and what waited for it is skipped.
+# Such a run is started again from here, so nobody has to watch for it. A run
+# where any job failed on its own is left as it is.
+on:
+  workflow_run:
+    workflows: [CI, Release, Publish, Docs]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    name: rerun
+    if: >-
+      contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+      && github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      API: repos/${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Start again what had no machine
+        run: |
+          # The job `ci` only sums the others up: it failed because they did.
+          jobs=$(gh api --paginate "$API/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name != "ci" and (.conclusion == "failure" or .conclusion == "cancelled")) | .id')
+          if [ -z "$jobs" ]; then
+            echo "no job to start again"
+            exit 0
+          fi
+          for job in $jobs; do
+            if ! gh api "$API/check-runs/$job/annotations" --jq '.[].message' \
+              | grep -qi 'not acquired by Runner'; then
+              echo "job $job ended by itself: the run stays as it is"
+              exit 0
+            fi
+          done
+          # Machines come back in minutes, not in seconds.
+          sleep 300
+          gh api --method POST "$API/actions/runs/$RUN/rerun-failed-jobs"
