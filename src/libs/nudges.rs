@@ -1,5 +1,5 @@
 //! The day's own toasts: a break is due, the day is open, the report was not
-//! sent, the week in one sentence.
+//! sent, a day did not reach the team server, the week in one sentence.
 //!
 //! And the one question it has: whether a long time away was a break.
 //!
@@ -16,6 +16,8 @@
 //!   `productivity.workday_hours`;
 //! - [`unsent_day`] - the last day worked went to no report channel, said at
 //!   the start of the next one;
+//! - a day the team server would not take, and days it has not answered for
+//!   in more than a day;
 //! - [`week_due`] - Friday, 17:00.
 //!
 //! On a day taken off none is said, and in the quiet hours none. A break and an open day are then not worth
@@ -24,9 +26,12 @@
 use crate::db::calendar::CalendarDays;
 use crate::db::nudges::Nudges;
 use crate::db::pauses::Pauses;
+use crate::db::server_days::ServerDays;
+use crate::db::server_outbox::ServerOutbox;
 use crate::db::workdays::{Workday, Workdays};
 use crate::libs::by_hand;
-use crate::libs::config::{Config, NotificationsConfig};
+use crate::libs::config::{Config, KaslServerConfig, NotificationsConfig};
+use crate::libs::day_courier;
 use crate::libs::formatter::format_span;
 use crate::libs::pause::Pause;
 use crate::libs::report::DayWork;
@@ -58,10 +63,18 @@ const WEEK_IS_NEWS: Duration = Duration::days(4);
 /// How long after coming back the time away is still fresh enough to ask about.
 const BACK_IS_NEWS: Duration = Duration::minutes(30);
 
+/// How long a day may be on its way to the team server before it is said: a
+/// day, and then an hour of trying at this desk. A laptop opened on Monday has
+/// owed Friday for two days, and a minute later it may not any more.
+const OWED_IS_NEWS: Duration = Duration::days(1);
+const OWED_TRIED_FOR: Duration = Duration::hours(1);
+
 /// The kinds of nudge given once about one thing, as the record files them.
 const AWAY: &str = "away";
 const DAY_OPEN: &str = "day-open";
 const REPORT: &str = "report";
+const OWED: &str = "server-owed";
+const REFUSED: &str = "server-refused";
 const WEEK: &str = "week";
 
 /// What the nudges are decided by and said to, between one look and the next.
@@ -77,6 +90,8 @@ pub struct Nudger {
     /// The day the question of an unsent report was settled on: asking it
     /// starts the plugins, so once a day is enough.
     report_settled: Option<NaiveDate>,
+    /// Since when days have been on their way to the team server, seen from here.
+    owed_since: Option<NaiveDateTime>,
     /// The quiet hours already named in the log as unreadable.
     named: Vec<QuietProblem>,
 }
@@ -89,6 +104,7 @@ impl Nudger {
             woke_at: None,
             break_said: None,
             report_settled: None,
+            owed_since: None,
             named: Vec::new(),
         }
     }
@@ -124,6 +140,12 @@ impl Nudger {
         if wanted.report_unsent && self.nudge_report(&config, now.date()).await? {
             return Ok(Some(REPORT));
         }
+        if wanted.report_unsent
+            && let Some(server) = &config.kasl_server
+            && let Some(kind) = self.nudge_server(server, now)?
+        {
+            return Ok(Some(kind));
+        }
         if wanted.week && nudge_week(now)? {
             return Ok(Some(WEEK));
         }
@@ -157,6 +179,57 @@ impl Nudger {
             &format!("{} is recorded here and nowhere else. `{command}` sends it.", day.format("%B %-d")),
             &[],
         )
+    }
+
+    /// Says that a day did not get to the team server: one it would not take,
+    /// or ones it has not answered for in a long time. They go without anybody
+    /// watching, so nobody would find out otherwise.
+    fn nudge_server(&mut self, server: &KaslServerConfig, now: NaiveDateTime) -> Result<Option<&'static str>> {
+        for day in ServerDays::new()?.refused(&server.url)? {
+            if now - day.answered_at > WEEK_IS_NEWS {
+                continue;
+            }
+            let said = say_once(
+                REFUSED,
+                &format!("{} {}", day.date, day.content),
+                &format!("{} did not reach the team server", day.date.format("%A, %B %-d")),
+                &format!(
+                    "It was refused: {}. The day goes again once that is put right here.",
+                    day.refused.unwrap_or_default().trim_end_matches('.')
+                ),
+                &[],
+            )?;
+            if said {
+                return Ok(Some(REFUSED));
+            }
+        }
+
+        let mut owed = Vec::new();
+        for day in ServerOutbox::new()?.pending()? {
+            if day.asked && day_courier::takes(day.date)? {
+                owed.push(day);
+            }
+        }
+        let Some(longest) = owed.iter().min_by_key(|day| day.queued_at) else {
+            self.owed_since = None;
+            return Ok(None);
+        };
+        let since = *self.owed_since.get_or_insert(now);
+        if now - longest.queued_at < OWED_IS_NEWS || now - since < OWED_TRIED_FOR {
+            return Ok(None);
+        }
+        let title = match owed.len() {
+            1 => format!("{} has not reached the team server", longest.date.format("%A, %B %-d")),
+            n => format!("{n} days have not reached the team server"),
+        };
+        let said = say_once(
+            OWED,
+            &longest.queued_at.to_string(),
+            &title,
+            "Nothing is lost, and the watcher goes on trying. `kasl server status` says what is in the way.",
+            &[],
+        )?;
+        Ok(said.then_some(OWED))
     }
 
     fn nudge_break(&mut self, wanted: &NotificationsConfig, today: &Workday, now: NaiveDateTime) -> Result<bool> {

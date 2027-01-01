@@ -664,7 +664,13 @@ impl Jira {
         }
         let url = format!("{}/{}", self.config.api_url.trim_end_matches('/'), MYSELF_URL);
         let cookie = HeaderValue::from_str(session_id).map_err(|error| format!("invalid session cookie: {error}"))?;
-        let res = self.client.get(&url).header(COOKIE, cookie).send().await.map_err(|error| error.to_string())?;
+        let res = self
+            .client
+            .get(&url)
+            .header(COOKIE, cookie)
+            .send()
+            .await
+            .map_err(|error| super::no_answer(&error))?;
         if res.status() == StatusCode::UNAUTHORIZED || session_is_anonymous(res.headers()) {
             return Ok(None);
         }

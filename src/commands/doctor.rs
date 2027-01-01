@@ -43,6 +43,7 @@ use crate::db::server_pulse::ServerPulse;
 use crate::libs::config::{Config, KaslServerConfig, keys, schema};
 use crate::libs::copies::{self, Copy, Why};
 use crate::libs::data_storage::DataStorage;
+use crate::libs::day_courier::Standing;
 use crate::libs::formatter::format_size;
 use crate::libs::watcher_record::{self, Absence, Record, when};
 use crate::libs::{autostart, daemon, install, json, plugin, prompt, pulse};
@@ -972,7 +973,7 @@ fn sign_in_line(section: &'static str, service: &str, fix: &str, outcome: SignIn
     }
 }
 
-/// The team server: the token, the server, whose token it is, the clock, the days owed, the pulse.
+/// The team server: the token, the server, whose token it is, the clock, how the days go, the ones owed, the pulse.
 async fn server_checks(server_config: &KaslServerConfig) -> Vec<Check> {
     let url = &server_config.url;
     let check = match tokio::time::timeout(PATIENCE * 2, server::check_connection(server_config)).await {
@@ -1015,6 +1016,7 @@ async fn server_checks(server_config: &KaslServerConfig) -> Vec<Check> {
         Some(Err(error)) => checks.push(Check::problem(SERVER, "token", format!("The server refused the token: {error}")).fix("kasl server connect")),
         None => {}
     }
+    checks.extend(days_checks(server_config));
     checks.push(queue_check(matches!(check.identity, Some(Ok(_)))));
     checks.extend(pulse_check(server_config.pulse));
     checks
@@ -1044,6 +1046,28 @@ pub fn clock_check(skew: Option<i64>) -> Check {
     } else {
         Check::ok(SERVER, "clock", format!("The clock agrees with the server's (within {off} s)"))
     }
+}
+
+/// Whether finished days go by themselves, and the ones the server would not take.
+fn days_checks(server_config: &KaslServerConfig) -> Vec<Check> {
+    let standing = match Standing::read(server_config) {
+        Ok(standing) => standing,
+        Err(error) => return vec![Check::warning(SERVER, "days", format!("How the days go could not be read: {error:#}"))],
+    };
+    let mut checks = vec![match (standing.from, &standing.last) {
+        (None, _) => Check::info(SERVER, "days", "Finished days go only when you send them").fix("kasl server days enable"),
+        (Some(from), None) => Check::ok(SERVER, "days", format!("Finished days go by themselves, from {from} on; none has yet")),
+        (Some(_), Some(last)) => Check::ok(SERVER, "days", format!("Finished days go by themselves; the last was {}", last.date)),
+    }];
+    for day in &standing.refused {
+        let reason = day.refused.as_deref().unwrap_or_default();
+        checks.push(
+            Check::problem(SERVER, "days", format!("The server would not take {}: {reason}", day.date))
+                .detail("It goes again once something in it changes.")
+                .fix(format!("kasl report --date {}", day.date)),
+        );
+    }
+    checks
 }
 
 /// The days waiting to go up to the server; `--fix` sends them when the token is accepted.

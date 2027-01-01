@@ -36,3 +36,4 @@ Technical decisions that shape kasl, in the order they were made. Format: Contex
 | [0030](0030-a-correction-is-stated-over-the-record.md) | A correction is stated over the record, not written into it | accepted |
 | [0031](0031-the-toast-crate-serves-an-application-too.md) | The toast crate serves an application too | accepted |
 | [0032](0032-copies-of-the-database.md) | The database is copied without being asked, and no upgrade goes without a copy | accepted |
+| [0033](0033-finished-days-go-by-themselves.md) | Finished days go to the team server by themselves, from the day it was connected | accepted |

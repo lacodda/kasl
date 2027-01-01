@@ -9,6 +9,10 @@
 //! rather than in a readable config file, and saying whose token it is out
 //! loud, while a person is watching.
 //!
+//! Connecting agrees to send finished days, and from then on they go by
+//! themselves ([`crate::libs::day_courier`]); `kasl server days` switches that
+//! and says how it goes.
+//!
 //! The pulse is the one part that is not about days: whether this person is
 //! working right now. It is turned on separately (`kasl server pulse
 //! enable`), because connecting agrees to send finished days and a live
@@ -22,17 +26,19 @@
 
 use crate::api::kasl_server::{AGENT_TOKEN_PROMPT, AGENT_TOKEN_SECRET, Health, KaslServer, UploadError, is_readable_on_the_way, normalize_url};
 use crate::db::calendar::{CalendarDays, first_of};
+use crate::db::server_days::ServerDays;
 use crate::db::server_outbox::ServerOutbox;
 use crate::db::server_pulse::ServerPulse;
 use crate::db::workdays::Workdays;
 use crate::libs::config::{Config, KaslServerConfig};
 use crate::libs::daemon;
-use crate::libs::day_delivery::{Delivered, deliver, record_single};
+use crate::libs::day_courier::Standing;
+use crate::libs::day_delivery::{Delivered, deliver, note_answer, record_single};
 use crate::libs::day_upload::build_day_upload;
 use crate::libs::json;
 use crate::libs::messages::Message;
 use crate::libs::output::{self, Format};
-use crate::libs::pulse::{self, format_ago};
+use crate::libs::pulse::{self, StatusLine, format_ago};
 use crate::libs::secret::Secret;
 use crate::{msg_error_anyhow, msg_info, msg_print, msg_success, msg_warning};
 use anyhow::{Context, Result, bail};
@@ -88,6 +94,10 @@ enum ServerCommand {
     #[command(about = "Queue every recorded day in a date range and send them")]
     Backfill(BackfillArgs),
 
+    /// Have finished days go by themselves, or only by hand
+    #[command(about = "Have finished days go by themselves or not, or show how they are going")]
+    Days(DaysArgs),
+
     /// Tell the server whether you are working right now
     #[command(about = "Turn the live pulse on or off, or show how it is going")]
     Pulse(PulseArgs),
@@ -107,6 +117,30 @@ pub struct BackfillArgs {
     /// Last date of the range, YYYY-MM-DD; defaults to today
     #[arg(long, value_name = "YYYY-MM-DD")]
     to: Option<NaiveDate>,
+}
+
+/// Arguments accepted by `kasl server days`.
+#[derive(Debug, Args)]
+pub struct DaysArgs {
+    #[command(subcommand)]
+    command: Option<DaysCommand>,
+
+    /// How the days are going, as JSON; applies to the bare `kasl server days`
+    #[command(flatten)]
+    format: Format,
+}
+
+/// What `kasl server days` can do; without one, it shows how the days are
+/// going.
+#[derive(Debug, Subcommand)]
+enum DaysCommand {
+    /// Have each day go by itself once it is over, from today on
+    #[command(about = "Have each day go by itself once it is over, from today on")]
+    Enable,
+
+    /// Send days only by hand
+    #[command(about = "Send days only by hand, with `kasl server push`")]
+    Disable,
 }
 
 /// Arguments accepted by `kasl server pulse`.
@@ -167,6 +201,12 @@ pub async fn cmd(args: ServerArgs) -> Result<()> {
         ServerCommand::Queue { format } => queue(format.json),
         ServerCommand::Manifest { format } => manifest(format.json).await,
         ServerCommand::Backfill(args) => backfill(args).await,
+        ServerCommand::Days(args) => match args.command {
+            Some(_) if args.format.json => bail!("--json applies to showing how the days go: `kasl server days --json`"),
+            Some(DaysCommand::Enable) => days_enable(),
+            Some(DaysCommand::Disable) => days_disable(),
+            None => days_show(args.format.json),
+        },
         ServerCommand::Pulse(args) => match args.command {
             // `--json` belongs to showing; turning the pulse on or off prints what it did.
             Some(_) if args.format.json => bail!("--json applies to showing the pulse: `kasl server pulse --json`"),
@@ -219,7 +259,9 @@ async fn connect(args: ConnectArgs) -> Result<()> {
             .ca_certificate
             .or_else(|| config.kasl_server.as_ref().and_then(|s| s.ca_certificate.clone())),
         pulse: keeps_pulse(config.kasl_server.as_ref(), &url),
+        send_days_from: sends_days_from(config.kasl_server.as_ref(), &url, Local::now().date_naive()),
     };
+    let another = config.kasl_server.as_ref().is_some_and(|previous| previous.url != url);
 
     let client = KaslServer::new(&candidate)?;
 
@@ -262,6 +304,7 @@ async fn connect(args: ConnectArgs) -> Result<()> {
     secret
         .store(&token)
         .context("the token was accepted but could not be stored in the OS keyring")?;
+    let sends_from = candidate.send_days_from;
     config.kasl_server = Some(candidate);
     config.save()?;
 
@@ -269,6 +312,22 @@ async fn connect(args: ConnectArgs) -> Result<()> {
         user_name: identity.user_name,
         agent_name: identity.agent_name,
     });
+
+    // What was owed was owed to the other server, and this one has answered
+    // for nothing.
+    if another {
+        ServerDays::new()?.clear()?;
+        let left_behind = ServerOutbox::new()?.clear()?;
+        if left_behind > 0 {
+            msg_info!(Message::KaslServerQueueLeftBehind(left_behind));
+        }
+    }
+    // Said where it is agreed to, whichever way it stands.
+    match sends_from {
+        Some(from) if from == Local::now().date_naive() => say_days_enabled(url)?,
+        Some(from) => msg_info!(Message::DaysAlreadyOn(from.to_string())),
+        None => msg_info!(Message::DaysGoByHand),
+    }
     Ok(())
 }
 
@@ -293,9 +352,10 @@ async fn status(json: bool) -> Result<()> {
     let clock_measured = check.clock_skew_seconds().is_some();
     report_connection(&server_config, check);
 
-    // Last, and whatever the connection checks found: the pulse's record is
-    // local, and a server that cannot be reached is exactly when "the last
-    // one went 20 min ago" is worth reading.
+    // Last, and whatever the connection checks found: both records are local,
+    // and a server that cannot be reached is exactly when "the last one went
+    // 20 min ago" is worth reading.
+    print_lines(Standing::read(&server_config)?.lines(Local::now().naive_local()));
     report_pulse(server_config.pulse, clock_measured)
 }
 
@@ -316,6 +376,7 @@ pub(crate) async fn status_document() -> Result<json::ServerStatus> {
             privacy_level: None,
             problem: None,
             clock_skew_seconds: None,
+            days: None,
             pulse: None,
         });
     };
@@ -337,6 +398,7 @@ pub(crate) async fn status_document() -> Result<json::ServerStatus> {
         agent: identity.map(|identity| identity.agent_name.clone()),
         privacy_level: check.privacy.as_ref().map(|privacy| privacy.level.clone()),
         problem: check.problem().map(|problem| problem.to_string()),
+        days: Some(json::ServerDays::from(Standing::read(&server_config)?)),
         pulse: Some(pulse_json(server_config.pulse)?),
     })
 }
@@ -476,18 +538,20 @@ fn report_connection(server_config: &KaslServerConfig, check: ConnectionCheck) {
 /// one the last pulse recorded is not repeated beside it.
 fn report_pulse(enabled: bool, clock_measured: bool) -> Result<()> {
     let record = if enabled { ServerPulse::new()?.last()? } else { None };
-    let lines = pulse::describe(enabled, record.as_ref(), Utc::now());
-    for line in lines
-        .into_iter()
-        .filter(|line| !(clock_measured && matches!(line.message, Message::PulseClockSkew(_))))
-    {
+    let mut lines = pulse::describe(enabled, record.as_ref(), Utc::now());
+    lines.retain(|line| !(clock_measured && matches!(line.message, Message::PulseClockSkew(_))));
+    print_lines(lines);
+    Ok(())
+}
+
+fn print_lines(lines: Vec<StatusLine>) {
+    for line in lines {
         if line.warning {
             msg_warning!(line.message);
         } else {
             msg_info!(line.message);
         }
     }
-    Ok(())
 }
 
 /// How the pulse is going, as `--json` prints it: the record, and the warnings `status` would print.
@@ -515,6 +579,84 @@ fn pulse_json(enabled: bool) -> Result<json::Pulse> {
 /// reporting to it what the employee agreed to report somewhere else.
 fn keeps_pulse(previous: Option<&KaslServerConfig>, url: &str) -> bool {
     previous.is_some_and(|previous| previous.pulse && previous.url == url)
+}
+
+/// The first day that goes by itself over a connection being made.
+///
+/// To a server connected to for the first time, today: connecting agrees to
+/// send finished days, and nothing worked before that was agreed to. Connecting
+/// to the same one again - a token renewed - leaves it as it stood, off as well.
+fn sends_days_from(previous: Option<&KaslServerConfig>, url: &str, today: NaiveDate) -> Option<NaiveDate> {
+    match previous {
+        Some(previous) if previous.url == url => previous.send_days_from,
+        _ => Some(today),
+    }
+}
+
+/// Has finished days go by themselves, from today on.
+fn days_enable() -> Result<()> {
+    let mut config = Config::read().unwrap_or_default();
+    let Some(server) = config.kasl_server.as_mut() else {
+        return Err(msg_error_anyhow!(Message::KaslServerNotConnected));
+    };
+    if let Some(from) = server.send_days_from {
+        msg_print!(Message::DaysAlreadyOn(from.to_string()));
+        return Ok(());
+    }
+    // Now rather than from a watcher nobody is looking at.
+    if Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT).try_get_cached().is_none() {
+        return Err(msg_error_anyhow!(Message::KaslServerTokenMissing));
+    }
+    server.send_days_from = Some(Local::now().date_naive());
+    let url = server.url.clone();
+    config.save()?;
+    say_days_enabled(url)
+}
+
+/// Says that days go by themselves from now on, and what does not.
+fn say_days_enabled(url: String) -> Result<()> {
+    msg_success!(Message::DaysEnabled(url));
+    let today = Local::now().date_naive();
+    if Workdays::new()?.first_recorded()?.is_some_and(|first| first < today) {
+        msg_info!(Message::DaysBeforeStay);
+    }
+    if !daemon::is_running() {
+        msg_warning!(Message::DaysNoWatcher);
+    }
+    Ok(())
+}
+
+/// Has days go only by hand.
+fn days_disable() -> Result<()> {
+    let mut config = Config::read().unwrap_or_default();
+    let Some(server) = config.kasl_server.as_mut() else {
+        msg_print!(Message::KaslServerNotConnected);
+        return Ok(());
+    };
+    if server.send_days_from.take().is_none() {
+        msg_print!(Message::DaysAlreadyOff);
+        return Ok(());
+    }
+    config.save()?;
+    msg_success!(Message::DaysDisabled);
+    Ok(())
+}
+
+/// Shows how the days are going, without touching the network.
+fn days_show(json: bool) -> Result<()> {
+    let Some(server) = Config::read().unwrap_or_default().kasl_server else {
+        if json {
+            return output::print_json(&json::ServerDays::default());
+        }
+        msg_print!(Message::KaslServerNotConnected);
+        return Ok(());
+    };
+    let standing = Standing::read(&server)?;
+    if json {
+        return output::print_json(&json::ServerDays::from(standing));
+    }
+    print_lines(standing.lines(Local::now().naive_local()));
+    Ok(())
 }
 
 /// How long to wait for the watcher's first pulse after turning it on.
@@ -759,9 +901,17 @@ async fn push(args: PushArgs) -> Result<()> {
     };
 
     let client = KaslServer::new(&server_config)?;
+    let answers = ServerDays::new()?;
 
     match client.upload_day(&token, &day).await {
         Ok(accepted) => {
+            let taken = Delivered::Accepted {
+                date,
+                pauses: accepted.pauses,
+                tasks: accepted.tasks,
+                deleted_tasks: accepted.deleted_tasks,
+            };
+            note_answer(&answers, &client, date, &day, &taken)?;
             msg_success!(Message::KaslServerDayPushed {
                 date: accepted.date.to_string(),
                 pauses: accepted.pauses,
@@ -796,7 +946,16 @@ async fn push(args: PushArgs) -> Result<()> {
             // work: a day the server will never accept as sent would
             // otherwise sit in the queue retrying until someone noticed.
             let outcome = record_single(&mut ServerOutbox::new()?, date, &error)?;
-            if matches!(outcome, Delivered::Deferred { .. }) {
+            note_answer(&answers, &client, date, &day, &outcome)?;
+            // Nobody has to remember it where the watcher carries days.
+            if outcome.is_deferred() && error.is_retryable() && server_config.send_days_from.is_some() {
+                return Err(msg_error_anyhow!(Message::KaslServerDaysWait {
+                    days: date.to_string(),
+                    reason: error.to_string(),
+                    watched: daemon::is_running(),
+                }));
+            }
+            if outcome.is_deferred() {
                 msg_info!(Message::KaslServerDayQueued(date.to_string()));
             }
 
@@ -1034,9 +1193,12 @@ fn disconnect() -> Result<()> {
 
     if config.kasl_server.take().is_some() {
         config.save()?;
-        // The pulse's consent went with the connection; its record goes too,
-        // so a later connection does not start out reporting an old one.
+        // What was agreed to went with the connection. The records go too, so
+        // a later one does not start out reporting an old pulse, or take the
+        // days owed to this server for its own.
         ServerPulse::new()?.clear()?;
+        ServerDays::new()?.clear()?;
+        ServerOutbox::new()?.clear()?;
         msg_success!(Message::KaslServerDisconnected);
     } else {
         // The token is gone either way, which is what was asked for.
@@ -1055,7 +1217,25 @@ mod tests {
             url: url.to_string(),
             ca_certificate: None,
             pulse,
+            send_days_from: None,
         }
+    }
+
+    #[test]
+    fn a_new_server_gets_days_from_today_and_the_same_one_as_it_stood() {
+        let date = |day| NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+        let known = KaslServerConfig {
+            send_days_from: Some(date(1)),
+            ..connection("https://kasl.example.com", false)
+        };
+        assert_eq!(sends_days_from(None, "https://kasl.example.com", date(9)), Some(date(9)));
+        assert_eq!(sends_days_from(Some(&known), "https://kasl.other.example", date(9)), Some(date(9)));
+        assert_eq!(sends_days_from(Some(&known), "https://kasl.example.com", date(9)), Some(date(1)));
+
+        // Turned off, or from before kasl sent days by itself: a renewed
+        // token does not turn it on.
+        let by_hand = connection("https://kasl.example.com", false);
+        assert_eq!(sends_days_from(Some(&by_hand), "https://kasl.example.com", date(9)), None);
     }
 
     #[test]

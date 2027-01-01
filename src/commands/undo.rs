@@ -19,7 +19,7 @@ use crate::db::trash::{Kind, RETENTION_DAYS, Removal, Trash};
 use crate::libs::messages::Message;
 use crate::libs::output::{self, Format};
 use crate::libs::pulse::format_ago;
-use crate::libs::{day_delivery, json};
+use crate::libs::{day_courier, day_delivery, json};
 use crate::{msg_info, msg_print, msg_success};
 use anyhow::Result;
 use chrono::{NaiveDate, Utc};
@@ -72,7 +72,7 @@ pub fn cmd(args: UndoArgs) -> Result<()> {
     });
     print_items(&removal);
     for date in queued {
-        msg_info!(Message::KaslServerDayQueued(date.to_string()));
+        msg_info!(day_courier::queued(&[date], date.to_string())?);
     }
 
     Ok(())

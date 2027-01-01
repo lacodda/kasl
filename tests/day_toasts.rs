@@ -23,11 +23,13 @@ use kasl::db::inbox::{Inbox, InboxUpsert};
 use kasl::db::migrations::MigrationManager;
 use kasl::db::pauses::Pauses;
 use kasl::db::report_deliveries::{ReportDeliveries, SI};
+use kasl::db::server_days::ServerDays;
+use kasl::db::server_outbox::ServerOutbox;
 use kasl::db::tasks::Tasks;
 use kasl::db::workdays::Workdays;
 use kasl::libs::by_hand;
 use kasl::libs::calendar::Leave;
-use kasl::libs::config::{Config, InboxConfig, MonitorConfig, NotificationsConfig};
+use kasl::libs::config::{Config, InboxConfig, KaslServerConfig, MonitorConfig, NotificationsConfig};
 use kasl::libs::data_storage::DataStorage;
 use kasl::libs::hotkey;
 use kasl::libs::inbox::{ToastBudget, release_held, sync_jira, wake_snoozed};
@@ -692,4 +694,91 @@ async fn an_upgrade_does_not_ask_after_reports_from_before_the_record() {
     workday(at.date(), at - Duration::minutes(5), None);
     assert_eq!(nudger().look(at).await.unwrap(), None);
     assert!(desk.toasts().is_empty());
+}
+
+/// A team server that days go to by themselves, from long ago. Nothing here calls it.
+fn with_team_server(notifications: NotificationsConfig) -> String {
+    let url = "https://kasl.example.com".to_string();
+    Config {
+        kasl_server: Some(KaslServerConfig {
+            url: url.clone(),
+            ca_certificate: None,
+            pulse: false,
+            send_days_from: NaiveDate::from_ymd_opt(2026, 1, 1),
+        }),
+        notifications: Some(notifications),
+        ..Config::default()
+    }
+    .save()
+    .unwrap();
+    url
+}
+
+#[serial]
+#[tokio::test]
+async fn a_day_the_team_server_refused_is_said_once_for_each_time_it_was() {
+    let desk = Desk::new();
+    let url = with_team_server(NotificationsConfig {
+        report_unsent: true,
+        ..silent()
+    });
+    workday(now().date(), now() - Duration::minutes(10), None);
+    let yesterday = now().date() - Duration::days(1);
+    let days = ServerDays::new().unwrap();
+    days.answered(&url, yesterday, "one", Some("tasks[0]: name is empty")).unwrap();
+
+    let mut nudger = nudger();
+    nudger.look(now()).await.unwrap();
+    nudger.look(now()).await.unwrap();
+    assert_eq!(desk.titles(), [format!("{} did not reach the team server", yesterday.format("%A, %B %-d"))]);
+    assert_eq!(
+        desk.toasts()[0]["body"],
+        "It was refused: tasks[0]: name is empty. The day goes again once that is put right here."
+    );
+
+    // Put right the wrong way, and refused once more.
+    days.answered(&url, yesterday, "two", Some("pauses[1]: ends before it starts")).unwrap();
+    nudger.look(now()).await.unwrap();
+    assert_eq!(desk.titles().len(), 2);
+
+    days.answered(&url, yesterday, "three", None).unwrap();
+    nudger.look(now()).await.unwrap();
+    assert_eq!(desk.titles().len(), 2, "taken is not news");
+}
+
+#[serial]
+#[tokio::test]
+async fn days_that_do_not_get_through_are_said_after_a_day_and_an_hour_of_trying() {
+    let desk = Desk::new();
+    with_team_server(NotificationsConfig {
+        report_unsent: true,
+        ..silent()
+    });
+    let noon = now().date().and_hms_opt(12, 0, 0).unwrap();
+    workday(noon.date(), noon - Duration::hours(3), None);
+    let mut outbox = ServerOutbox::new().unwrap();
+    let friday = noon.date() - Duration::days(3);
+    outbox.enqueue(friday, "no connection").unwrap();
+    let owed_for = |hours: i64| {
+        let since = (noon - Duration::hours(hours)).format("%Y-%m-%d %H:%M:%S").to_string();
+        let conn = Db::new().unwrap().conn;
+        conn.execute("UPDATE server_outbox SET queued_at = ?1", [since]).unwrap();
+    };
+
+    // Since this morning: a server that is down for an hour is nobody's news.
+    owed_for(2);
+    let mut nudger = nudger();
+    nudger.look(noon).await.unwrap();
+    nudger.look(noon + Duration::hours(1)).await.unwrap();
+    assert!(desk.titles().is_empty(), "{:?}", desk.titles());
+
+    // Since Friday, and the laptop has just been opened.
+    owed_for(60);
+    let mut nudger = self::nudger();
+    nudger.look(noon).await.unwrap();
+    nudger.look(noon + Duration::minutes(59)).await.unwrap();
+    assert!(desk.titles().is_empty(), "{:?}", desk.titles());
+    nudger.look(noon + Duration::minutes(60)).await.unwrap();
+    nudger.look(noon + Duration::minutes(61)).await.unwrap();
+    assert_eq!(desk.titles(), [format!("{} has not reached the team server", friday.format("%A, %B %-d"))]);
 }

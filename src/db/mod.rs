@@ -72,6 +72,9 @@ pub mod tasks;
 /// Which days' reports were taken by which channel.
 pub mod report_deliveries;
 
+/// What kasl-server last said of each day sent to it.
+pub mod server_days;
+
 /// Days owed to kasl-server after a failed or skipped upload.
 pub mod server_outbox;
 

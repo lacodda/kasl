@@ -27,6 +27,7 @@ pub mod config;
 pub mod copies;
 pub mod daemon;
 pub mod data_storage;
+pub mod day_courier;
 pub mod day_delivery;
 pub mod day_edit;
 pub mod day_end;

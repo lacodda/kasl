@@ -135,7 +135,7 @@ Two blocks are not set by hand, because a command does more than write them:
 
 | Block | Written by |
 | --- | --- |
-| `kasl_server` | [`kasl server connect`](/reference/server/), which checks the server before keeping it, and `kasl server pulse enable` / `disable` |
+| `kasl_server` | [`kasl server connect`](/reference/server/), which checks the server before keeping it, and `kasl server days` and `kasl server pulse`, which switch what goes there |
 | `plugins` | [`kasl plugin setup NAME`](/reference/plugin/) - only the plugin knows which of its settings are secret, and those go to the OS keyring, never to this file |
 
 `kasl config get` and `show` read both.

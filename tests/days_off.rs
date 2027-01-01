@@ -36,6 +36,7 @@ impl Desk {
                 url: "https://team.example.com".to_string(),
                 ca_certificate: None,
                 pulse: false,
+                send_days_from: None,
             }),
             ..Config::default()
         }

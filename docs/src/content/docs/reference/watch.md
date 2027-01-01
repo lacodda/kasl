@@ -2,11 +2,13 @@
 title: "watch"
 ---
 
-The `watch` command is kasl's activity monitor. It watches keyboard and mouse input to detect when a workday starts, records pauses when input stops, and closes the day when activity ends for good.
+The `watch` command is kasl's activity monitor. It watches keyboard and mouse input to detect when a workday starts, and records pauses when input stops. Ending the day is [yours](/reference/end/).
 
 It also does two things for the [inbox](/reference/inbox/): it polls its sources - Jira, and every [plugin](/reference/plugin/) source that is set up - on their cadence, and it is what answers the **Take** / **Snooze** / **Dismiss** buttons on an inbox toast. Both run in daemon and `--foreground` modes alike. With the watcher stopped, a toast button still works - the press is carried out on the spot instead - but nothing polls, so no new toast appears.
 
-If this machine is connected to a team server and you have turned on [the pulse](/reference/server/#kasl-server-pulse), the watcher is also what sends it: once a minute, and at once on a change, whether you are working, paused or not in a day. With the watcher stopped, no pulse goes, and the server shows you as offline once the last one is too old to believe.
+If this machine is connected to a team server, the watcher sends it the days that are over and have not gone yet: one nobody ended, one that was corrected, one that waited for the server to come back - see [when a day goes](/reference/server/#when-a-day-goes).
+
+If you have also turned on [the pulse](/reference/server/#kasl-server-pulse), the watcher is also what sends it: once a minute, and at once on a change, whether you are working, paused or not in a day. With the watcher stopped, no pulse goes, and the server shows you as offline once the last one is too old to believe.
 
 ## Usage
 
@@ -33,7 +35,7 @@ Running `kasl watch` with no options starts the background daemon - the normal w
 
 ## The day's own toasts
 
-While you work, the watcher looks at the day once a minute and says five
+While you work, the watcher looks at the day once a minute and says six
 things, each in a desktop toast:
 
 | Toast | When | Setting |
@@ -42,11 +44,12 @@ things, each in a desktop toast:
 | **Away for 41m** | Within a minute of coming back from 25 minutes away or more. It is a break unless you say otherwise: a button for each of `monitor.work_reasons`, three at most, says it was [work](/reference/pause/#a-meeting-is-work), and the day gets its hours back. Not asked about a pause you took or recorded yourself, nor when that list is empty | `notifications.away_after`, in minutes; `0` is never |
 | **The day is still open** | Once a day, when today's work reaches `productivity.workday_hours`. Its button, **End the day**, writes the end as [`kasl end`](/reference/end/) does, and says what the day came to | `notifications.day_open` |
 | **Thursday's report was not sent** | Once, at the start of the next day you work. Only where a report has somewhere to go - SiServer, or a plugin that hears `report_ready` - and with SiServer set up it is SiServer that has to have taken it. Looks back a week; imported days are not asked after | `notifications.report_unsent` |
+| **Wednesday, December 30 did not reach the team server** | Once, when the [team server](/reference/server/#when-one-does-not-arrive) would not take a day, with its reason. Days it has not answered for in more than a day are said once too, after an hour of trying at your desk | `notifications.report_unsent` |
 | **This week** | Once a week, on Friday from 17:00: `39h 9m worked, 8 tasks (6 done), 2 stretches over 3h without a break.` Somebody away on Friday hears it by Tuesday evening. [`kasl week`](/reference/week/) has the days | `notifications.week` |
 
 They come one at a time, and only to somebody who is there: none appears in a
 pause, before the workday has started, on a [day off](/reference/day/), or in the
-[quiet hours](/concepts/configuration/#quiet-hours). An unsent report and the
+[quiet hours](/concepts/configuration/#quiet-hours). What did not go out and the
 week are said once those end; the others are not worth saying later. The answer
 stands over what the watcher saw, as `pauses add --reason meeting` would:
 `kasl pauses remove` takes it back, and leaves the break.

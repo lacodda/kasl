@@ -15,7 +15,7 @@ use crate::libs::messages::Message;
 use crate::libs::pause::Pause;
 use crate::libs::prompt::ensure_interactive;
 use crate::libs::report::DayReport;
-use crate::libs::{day_delivery, day_end, report_due};
+use crate::libs::{day_courier, day_delivery, day_end, report_due};
 use crate::{msg_info, msg_print, msg_success};
 use anyhow::{Result, bail};
 use chrono::{Duration, NaiveDate, NaiveTime};
@@ -355,7 +355,7 @@ fn follow(date: NaiveDate, edited: &Edited) -> Result<()> {
         day_end::tell(date);
     }
     for date in day_delivery::queue_changed_days(&[date], QUEUED_BECAUSE)? {
-        msg_info!(Message::KaslServerDayQueued(date.to_string()));
+        msg_info!(day_courier::queued(&[date], date.to_string())?);
     }
     if !ReportDeliveries::new()?.channels(date)?.is_empty() {
         msg_info!(Message::ReportWentBefore(report_due::command(date, this_second().date())));

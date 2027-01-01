@@ -32,6 +32,7 @@ use crate::libs::messages::Message;
 use crate::libs::task::normalize_task_name;
 use crate::msg_error;
 use anyhow::Result;
+use chrono::NaiveDate;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::env;
@@ -211,6 +212,17 @@ pub struct KaslServerConfig {
     /// server does not inherit it.
     #[serde(default)]
     pub pulse: bool,
+
+    /// The first day that goes to this server by itself once it is over,
+    /// `YYYY-MM-DD`: the day `kasl server connect` or `kasl server days
+    /// enable` was run. Absent, days go only when somebody sends them.
+    ///
+    /// Days from before it stay here until `kasl server backfill` names them:
+    /// agreeing to send what is worked from now on is not agreeing to send
+    /// what was worked before there was anybody to read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>", extend("format" = "date"))]
+    pub send_days_from: Option<NaiveDate>,
 }
 
 /// The root configuration. Every module is optional, and unset modules

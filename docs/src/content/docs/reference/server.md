@@ -16,7 +16,8 @@ kasl server <SUBCOMMAND>
 | --- | --- |
 | `connect` | Connect this machine with an agent token |
 | `status` | Show the connection and whether it still works |
-| `push` | Send a day's work to the server |
+| `days` | Have finished days go by themselves or not, and see how they go |
+| `push` | Send a day's work to the server now |
 | `flush` | Send every day still waiting to reach the server |
 | `queue` | Show the days still waiting, and why |
 | `manifest` | Show what this server stores about you |
@@ -45,7 +46,11 @@ kasl-server URL: https://kasl.example.com
 https://kasl.example.com is kasl-server vX.Y.Z
 Agent token (issued by your administrator): ****************
 Connected as Kirill Lakhtachev (agent 'laptop')
+From today on, each day goes to https://kasl.example.com by itself once it is over: when `kasl end` closes it, or the next morning if nothing did. `kasl server days disable` stops that.
+What was recorded before today stays here until you send it: `kasl server backfill`.
 ```
+
+That is what connecting agrees to: [finished days, from today on](#kasl-server-days). Connecting to the same server again, with a new token, leaves it as it was.
 
 ### What it checks, and why in that order
 
@@ -92,6 +97,7 @@ server vX.Y.Z - api v1 - ok
 privacy level moderate: This server stores your working hours, when you were
 interrupted, and the names of tasks you logged - but none of the text you typed
 about them. `kasl server manifest` has the whole of it.
+Days: each one goes by itself once it is over. The last to arrive was 2026-12-30, 15 h ago.
 Pulse: on - the last one went 12 s ago (working).
 ```
 
@@ -101,13 +107,63 @@ The `server ... api ...` line is the pair that decides whether this agent and th
 
 The privacy level is the server's own sentence about what it keeps, asked for at that moment; [`kasl server manifest`](#kasl-server-manifest) is the whole of it. A server that does not say has no such line.
 
-The last line is [the pulse](#kasl-server-pulse). It is read from what the watcher recorded, not from the server, so it is printed whatever the checks above it found - a server that cannot be reached is exactly when "the last one went 20 min ago" is worth reading.
+The last lines are [the days](#kasl-server-days) and [the pulse](#kasl-server-pulse). They are read from what kasl recorded, not from the server, so they are printed whatever the checks above them found - a server that cannot be reached is exactly when "the last one went 20 min ago" is worth reading.
 
 ### The clock
 
 The health check that asks whether the server answers also measures this machine's clock against the server's: the answer carries the server's time in its `Date` header, and kasl compares it with the middle of the request's round trip on its own clock. It needs neither the token nor the pulse, so it works from the first `connect`.
 
 Ten seconds apart or more, either way, `status` says so in a warning: every moment kasl records - a workday's start, a pause - is off by as much. More than a minute ahead matters to the server itself: it refuses a pulse stamped further than that in its future. The fix is the system's own time sync. The measurement is good to about a second plus half the round trip - plenty for a check that cares about ten. `--json` carries it as `clock_skew_seconds`, and [`kasl doctor`](/reference/doctor/) checks it among everything else.
+
+## `kasl server days`
+
+```bash
+kasl server days [enable | disable]
+```
+
+- `enable`: Have each day go by itself once it is over, from today on.
+- `disable`: Send days only by hand, with [`push`](#kasl-server-push).
+- With neither, shows how the days go, without touching the network.
+- `--json`: With neither, print that as one JSON document - see [JSON output](#json-output). Refused with `enable` or `disable`, which print what they did.
+
+Connecting turns it on. A connection made by a kasl that only sent days by hand stays as it was until you run `enable`.
+
+```console
+$ kasl server days
+Days: each one goes by itself once it is over. The last to arrive was 2026-12-30, 15 h ago.
+```
+
+### When a day goes
+
+- **When you end it.** [`kasl end`](/reference/end/) sends the day after its questions about the tasks, and waits five seconds for the server at most. So does `kasl report --send`, which ends the day too.
+- **Within minutes, when something else ended it** - the button on a toast, `kasl day off` at noon. The [watcher](/reference/watch/) sends it.
+- **The next morning, when nobody ended it.** It goes as it stands, without an end, as soon as the next day has begun. `kasl end --date yesterday` gives it one, and it goes again.
+- **Again, when it changes.** A task finished later, a pause added, a start corrected: the watcher compares the last two weeks with what the server has, and sends the days that differ. An older day goes again after a command that changed it, if the server has it.
+- **A [day off](/reference/day/#with-a-team-server)** goes as soon as you say it, the ones to come too.
+
+A day that is still going on never goes by itself. What the server hears about the present is [the pulse](#kasl-server-pulse), and that is off until you turn it on.
+
+With no watcher running, days go when `kasl end` runs, and it takes along the ones that are late.
+
+### What stays
+
+Days from before you connected, and days recorded while it was off. Changing one of them does not send it either. [`kasl server backfill`](#kasl-server-backfill) sends them when you say so.
+
+### When one does not arrive
+
+A server that is down, or a token that was revoked, loses nothing: the day waits in [the queue](#the-queue), and is tried every five minutes.
+
+A day the server would not take as it is - a task without a name - is not offered again and again. It goes once something in it has changed, and until then it is named:
+
+```console
+$ kasl server days
+Days: each one goes by itself once it is over. The last to arrive was 2026-12-29, 1 d ago.
+2026-12-30 was refused by the team server, and goes again once something in it changes: tasks[0]: name is empty
+```
+
+`kasl doctor` names it too, and while you are at work [a toast](/reference/watch/#the-days-own-toasts) says it once. Days that have been on their way for more than a day are said the same way.
+
+Why it is done this way: [ADR 0033](https://github.com/lacodda/kasl/blob/main/docs/adr/0033-finished-days-go-by-themselves.md).
 
 ## `kasl server push`
 
@@ -118,7 +174,7 @@ kasl server push [OPTIONS]
 - `--last`, `-l`: Send yesterday instead of today.
 - `--date <YYYY-MM-DD>`: Send a specific day.
 
-Sends one day - its start and end, its pauses, and its tasks - to the connected server. A [day off](/reference/day/#with-a-team-server) goes with its kind - `vacation`, `sick` or `day_off` - whether an hour of it was worked or not. A pause's [reason](/reference/pause/#where-the-reason-goes) stays on this machine, and a meeting is not among the pauses: the server takes each of them off the day, and a meeting was work.
+Sends one day now, whether it is over or not - its start and end, its pauses, and its tasks. Finished days [go by themselves](#kasl-server-days); this is for the rest, and for a script. A [day off](/reference/day/#with-a-team-server) goes with its kind - `vacation`, `sick` or `day_off` - whether an hour of it was worked or not. A pause's [reason](/reference/pause/#where-the-reason-goes) stays on this machine, and a meeting is not among the pauses: the server takes each of them off the day, and a meeting was work.
 
 ```console
 $ kasl server push
@@ -158,30 +214,35 @@ The offset is taken per timestamp, so a day spanning a daylight-saving change ke
 
 ### When a push fails
 
-The two kinds of failure need different things from you, so they are reported differently.
+The kinds of failure need different things from you, so they are reported differently.
 
-**The server refused the day.** The payload will not be accepted as sent, and sending it again will not help. The server's own explanation is printed - which task, which field - so it can be fixed here and pushed again. A revoked token lands here too: the fix is [`kasl server connect`](#kasl-server-connect), not another attempt.
+**The server refused the day.** The payload will not be accepted as sent, and sending it again will not help. The server's own explanation is printed - which task, which field - so it can be fixed here and pushed again.
+
+**The server refused you.** The token was revoked, or the account closed. The fix is [`kasl server connect`](#kasl-server-connect); the day is queued meanwhile.
 
 **The server could not answer.** It is down, unreachable, or asking for a pause. The day is unchanged locally, and it is queued:
 
 ```console
 $ kasl server push
-Cannot reach kasl-server at https://kasl.example.com: connection refused
-The day is unchanged here and stays queued - `kasl server flush` sends it when the server is back.
-2026-08-31 is queued and will be sent with the next successful push.
+2026-08-31 did not reach the team server: cannot reach kasl-server at https://kasl.example.com: connection refused
+Nothing is lost: the watcher goes on trying.
 ```
 
-Only the second kind is queued. A day the server will never accept as sent is not put in a queue that would retry it forever - it is reported, so you can fix it and push again.
+With [days sent by hand](#kasl-server-days) nobody goes on trying: the next push takes the day along, or `kasl server flush` does.
+
+A day the server will never accept as sent is the one that is not queued: it would be retried forever. It is reported, so you can fix it and push again.
 
 ## The queue
 
-A laptop that spends a week off the network still has that week's work. Every day that could not be delivered is remembered, and the next successful push pays the whole debt off - so in normal use the queue is something you never have to think about.
+A laptop that spends a week off the network still has that week's work. Every day that could not be delivered is remembered. Where days [go by themselves](#kasl-server-days) the watcher sends them when the server is back; otherwise the next successful push pays the whole debt off. In normal use the queue is something you never have to think about.
 
 Two properties are worth knowing:
 
 **A queued day is rebuilt when it is sent, not replayed as it was.** The queue holds a date, not a stored copy of the payload. A day you correct while the network is down arrives corrected.
 
-A day lands in the queue for one more reason than a failed push: its tasks or pauses changed after it may have gone up. Removing a task or a pause, and putting one back with [`kasl undo`](/reference/undo/#with-a-team-server), queues its day, because a day the server already has would otherwise keep the old version. Taking a day off with [`kasl day off`](/reference/day/#with-a-team-server) queues it too.
+A day lands in the queue for one more reason than a failed push: its tasks or pauses changed after it may have gone up. Removing a task or a pause, and putting one back with [`kasl undo`](/reference/undo/#with-a-team-server), queues its day, because a day the server already has would otherwise keep the old version. Taking a day off with [`kasl day off`](/reference/day/#with-a-team-server) queues it too. Such a day goes by itself when it is from after the connection or the server has it; any other waits for a push or `flush`.
+
+The queue belongs to the connection. Disconnecting empties it, and so does connecting to another server: what was owed to one is not for the other.
 
 **A backlog goes in one request.** The server takes a batch of days and answers about each one separately, so a single day it will not accept does not strand the rest behind it. Long backlogs are split into batches automatically.
 
@@ -195,7 +256,7 @@ Sent 2026-09-03 to the server: 3 pauses, 5 tasks
 Sending 4 days...
 Sent 2026-08-28 to the server: 2 pauses, 4 tasks
 Sent 2026-08-29 to the server: 5 pauses, 6 tasks
-Sent 2026-08-30 to the server: 1 pauses, 2 tasks
+Sent 2026-08-30 to the server: 1 pause, 2 tasks
 Sent 2026-08-31 to the server: 4 pauses, 6 tasks
 4 sent, 0 refused, 0 still waiting
 ```
@@ -211,7 +272,7 @@ Sends what is owed without pushing today - useful from a script, or when you wan
 ```console
 $ kasl server flush
 Sending 2 days...
-Sent 2026-08-30 to the server: 1 pauses, 2 tasks
+Sent 2026-08-30 to the server: 1 pause, 2 tasks
 2026-08-31 was refused and has been dropped from the queue: tasks[0]: name is empty
 1 sent, 1 refused, 0 still waiting
 ```
@@ -231,8 +292,8 @@ Shows what is still owed, with how many attempts each has taken and what went wr
 ```console
 $ kasl server queue
 2 days are waiting to be sent:
-  2026-08-30 - 3 attempts, last: cannot reach kasl-server at https://kasl.example.com
-  2026-08-31 - 1 attempt, last: cannot reach kasl-server at https://kasl.example.com
+  2026-08-30 - 3 attempts, last: cannot reach kasl-server at https://kasl.example.com: connection refused
+  2026-08-31 - 1 attempt, last: cannot reach kasl-server at https://kasl.example.com: connection refused
 ```
 
 ```console
@@ -356,7 +417,7 @@ kasl server pulse [enable | disable]
 - With neither, shows how the pulse is going, without touching the network.
 - `--json`: With neither, print how the pulse is going as one JSON document - see [JSON output](#json-output). Refused with `enable` or `disable`, which print what they did.
 
-Everything else this command sends is about the past: a day goes up when it is pushed. The pulse is the one thing about the present. Once it is on, the watcher tells the server once a minute whether you are **working** (in an open workday, not in a pause), **paused** (in an open workday, in a pause) or **idle** (no workday open - before it starts, or after `kasl end`). The team dashboard shows it as who is working right now.
+Everything else this command sends is about the past: a day goes up when it is over. The pulse is the one thing about the present. Once it is on, the watcher tells the server once a minute whether you are **working** (in an open workday, not in a pause), **paused** (in an open workday, in a pause) or **idle** (no workday open - before it starts, or after `kasl end`). The team dashboard shows it as who is working right now.
 
 ```console
 $ kasl server pulse enable
@@ -430,6 +491,7 @@ names the endpoint it calls and the server version that first answered it.
 | v1.9.0 | `queue`, `flush`, `backfill` | `POST /api/v1/days/batch` | **0.14.1** |
 | v1.13.0 | `manifest` | `GET /api/v1/privacy/agent` | **0.14.1** |
 | v1.14.0 | `pulse` | `POST /api/v1/agent/heartbeat` | **0.17.0** |
+| v1.31.0 | `days` | `POST /api/v1/days/batch` | **0.14.1** |
 
 The floor is the same for all but the pulse, and `whoami` is what sets it. The
 server has accepted uploads since 0.3.0, backlogs since 0.4.0 and the agent
@@ -452,9 +514,8 @@ again only every five minutes. Days are unaffected.
 `/api` path with `{"error":"no such endpoint"}` and `404`, so the failure names
 the endpoint rather than arriving as a hang or as HTML read back as success.
 
-A `404` counts as a rejection, not a temporary fault, so days are not queued
-against a server that will never take them - see [when a push
-fails](#when-a-push-fails).
+A server that turned into an old one after you connected answers a day the same
+way. That says nothing about the day, so it stays in [the queue](#the-queue).
 
 ### On a newer server
 
@@ -470,13 +531,13 @@ sends.
 kasl server disconnect
 ```
 
-Removes the stored token, then the configured address - in that order, so a failure never leaves a working credential behind with nothing pointing at it. The pulse goes with the address: a later `connect` starts with it off. Disconnecting does not revoke the token on the server; ask an administrator to revoke it if the machine is being handed on.
+Removes the stored token, then the configured address - in that order, so a failure never leaves a working credential behind with nothing pointing at it. What you agreed to goes with the address, and [the queue](#the-queue) with it: a later `connect` starts with the pulse off, and with days going from that day on. Disconnecting does not revoke the token on the server; ask an administrator to revoke it if the machine is being handed on.
 
 Local data is untouched. Days already uploaded stay on the server, and everything in the local database stays where it is.
 
 ## JSON output
 
-`status`, `queue`, `pulse` and `manifest` take `--json` and print one document
+`status`, `days`, `queue`, `pulse` and `manifest` take `--json` and print one document
 each; the conventions every kasl document keeps are in
 [kasl in scripts and CI](/guides/scripting/#json-for-programs).
 
@@ -495,6 +556,14 @@ each; the conventions every kasl document keeps are in
   "privacy_level": "moderate",
   "problem": null,
   "clock_skew_seconds": 1,
+  "days": {
+    "by_themselves": true,
+    "from": "2026-09-01",
+    "last": { "date": "2026-09-02", "at": "2026-09-02T18:04:11" },
+    "waiting": 0,
+    "waiting_because": null,
+    "refused": []
+  },
   "pulse": {
     "enabled": true,
     "sent_at": "2026-09-03T14:05:12",
@@ -515,6 +584,12 @@ positive when this machine is ahead - see [The clock](#the-clock); `null`
 when the server was not reached or its answer carried no date.
 `privacy_level` is `full`, `moderate` or `coarse`, and `null` when the server
 did not say. Not connected at all, everything but `connected: false` is `null`.
+
+`kasl server days --json` is the `days` object on its own. `from` is the first
+day that goes by itself, `null` when days go only by hand. `last` is the last
+day the server took, whoever sent it, and when. `waiting` counts the days still
+to go - `kasl server queue --json` names them - and `waiting_because` is why the
+last of them did not. Each of `refused` is a `date` and the server's `reason`.
 
 `kasl server pulse --json` is the `pulse` object on its own. `state` is what
 the last pulse that arrived said - `working`, `paused` or `idle`; `error` is

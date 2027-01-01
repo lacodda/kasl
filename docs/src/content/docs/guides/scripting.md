@@ -368,9 +368,10 @@ if ! kasl report --send > /tmp/kasl-report.log 2>&1; then
 fi
 ```
 
-A machine that reports to a [kasl-server](/reference/server/) can drain its
-queue the same way. `kasl server flush` sends whatever is owed and exits 0
-when there is nothing waiting, so it is safe to run on a schedule:
+A machine that reports to a [kasl-server](/reference/server/) sends its finished
+days by itself, through the watcher. One without a watcher can drain its queue
+on a schedule: `kasl server flush` sends whatever is owed and exits 0 when there
+is nothing waiting:
 
 ```bash
 0 * * * * kasl server flush > /dev/null 2>&1

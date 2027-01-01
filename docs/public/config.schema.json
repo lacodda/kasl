@@ -229,6 +229,11 @@
           "description": "Whether the watcher tells this server, once a minute, if you are\nworking, on a break, or not in a day.\n\nOff until the employee turns it on with `kasl server pulse enable`:\nconnecting agrees to send finished days, and a live signal of whether\nsomeone is at their keyboard is a different thing to agree to. It\nlives here, beside the address, so the consent belongs to this\nconnection - disconnecting forgets it, and connecting to another\nserver does not inherit it.",
           "type": "boolean"
         },
+        "send_days_from": {
+          "description": "The first day that goes to this server by itself once it is over,\n`YYYY-MM-DD`: the day `kasl server connect` or `kasl server days\nenable` was run. Absent, days go only when somebody sends them.\n\nDays from before it stay here until `kasl server backfill` names them:\nagreeing to send what is worked from now on is not agreeing to send\nwhat was worked before there was anybody to read it.",
+          "format": "date",
+          "type": "string"
+        },
         "url": {
           "description": "Base URL of the server, e.g. `https://kasl.example.com`. Stored\nwithout a trailing slash so endpoint paths can be appended as-is.",
           "type": "string"

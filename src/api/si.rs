@@ -441,7 +441,7 @@ impl Si {
             .multipart(form)
             .send()
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| super::no_answer(&error))?;
         match res.status() {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Ok(false),
             status if status.is_success() => Ok(true),

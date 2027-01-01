@@ -16,6 +16,7 @@ use crate::{
         anon,
         calendar::Calendar,
         config::Config,
+        day_courier,
         day_end::{self, Closed},
         formatter::{format_duration, parse_date},
         json,
@@ -444,7 +445,10 @@ async fn send_daily_report(date: NaiveDate) -> Result<()> {
         Closed::Ended(_) => day_end::tell_those(&plugins, date),
         Closed::Kept(_) => {}
     }
-    send_closed(date, channels).await
+    let sent = send_closed(date, channels).await;
+    // The day ended here as much as with `kasl end`, whatever became of the report.
+    day_courier::after_an_end().await;
+    sent
 }
 
 /// Why a day cannot be sent as it stands, or `None` when it can: it has no

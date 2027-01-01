@@ -53,7 +53,7 @@ You state the time; nothing is inferred.
 
 If the entry overlaps a pause already on record, it is refused rather than silently merged - a day should not hold two contradictory accounts of the same minutes - and the command exits with 1. When the other account is only the watcher's, `--keep` puts yours over it.
 
-A day before today may already have gone to a [team server](/reference/server/); adding a pause to it queues it to go again.
+A day before today may already have gone to a [team server](/reference/server/); adding a pause to it has it go again.
 
 ### Time away that was work
 

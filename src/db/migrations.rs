@@ -736,6 +736,21 @@ impl MigrationManager {
             tx.execute(crate::db::day_notes::SCHEMA_DAY_NOTES, [])?;
             Ok(())
         });
+
+        // Finished days go to the team server by themselves: what it said of
+        // each, and whether somebody asked for an owed one to go.
+        self.add_migration(29, "server_days", |tx| {
+            tx.execute(crate::db::server_days::SCHEMA_SERVER_DAYS, [])?;
+            let has_column: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info('server_outbox') WHERE name = 'asked')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !has_column {
+                tx.execute("ALTER TABLE server_outbox ADD COLUMN asked INTEGER NOT NULL DEFAULT 0", [])?;
+            }
+            Ok(())
+        });
     }
 
     /// Registers a single migration in the migration system.

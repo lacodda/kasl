@@ -90,7 +90,7 @@ For today the beginning is enough, and the day goes on from there.
 A day changed after its report was sent is still the old one wherever it went,
 and `edit` names the command that sends it again. It does not send it by itself:
 a second mail is yours to decide on. A connected [team
-server](/reference/server/) gets the day anew with the next push.
+server](/reference/server/#when-a-day-goes) gets the day anew by itself.
 
 ## `kasl day off`
 
@@ -151,9 +151,9 @@ If the day is today and its workday was ended, the workday is open again.
 ## With a team server
 
 A team that sees nobody on Tuesday wants to know why. When this machine is
-connected to a [kasl-server](/reference/server/), the days are queued as you say
-them, and go with the next push - the days to come too, so your team knows
-before you leave.
+connected to a [kasl-server](/reference/server/), the days go there as you say
+them - the days to come too, so your team knows before you leave. Where you send
+days by hand, they go with the next push.
 
 What goes is the date and one word: `vacation`, `sick` or `day_off`. The note
 does not. If the reason is nobody's business, leave it out: a plain

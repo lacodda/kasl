@@ -18,6 +18,7 @@ fn client_for(server: &MockServer) -> KaslServer {
         url: server.uri(),
         ca_certificate: None,
         pulse: false,
+        send_days_from: None,
     })
     .expect("the client should build for a plain http url")
 }
@@ -170,11 +171,14 @@ async fn a_server_that_is_not_listening_is_reported_by_url() {
         url: "http://127.0.0.1:1".to_string(),
         ca_certificate: None,
         pulse: false,
+        send_days_from: None,
     };
 
     let error = KaslServer::new(&config).unwrap().health().await.unwrap_err().to_string();
 
     assert!(error.contains("cannot reach"), "unexpected error: {}", error);
+    // The reason, rather than that there is one - and in English on every system.
+    assert!(error.ends_with(": connection refused"), "unexpected error: {}", error);
     assert!(error.contains("127.0.0.1:1"), "the error should name the url: {}", error);
 }
 
@@ -197,6 +201,7 @@ async fn a_url_with_a_trailing_slash_still_addresses_the_endpoints() {
         url: format!("{}/", server.uri()),
         ca_certificate: None,
         pulse: false,
+        send_days_from: None,
     })
     .unwrap();
 
@@ -403,6 +408,7 @@ async fn an_unreachable_server_keeps_the_day() {
         url: "http://127.0.0.1:1".to_string(),
         ca_certificate: None,
         pulse: false,
+        send_days_from: None,
     })
     .unwrap();
 

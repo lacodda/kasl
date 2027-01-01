@@ -628,7 +628,7 @@ pub enum Message {
     KaslServerDisconnected,
     #[display("No workday recorded for {_0} - nothing to send.")]
     KaslServerNoDayToPush(String), // the date, as the user would read it
-    #[display("Sent {date} to the server: {pauses} pauses, {tasks} tasks")]
+    #[display("Sent {date} to the server: {}, {}", how_many(*pauses, "pause"), how_many(*tasks, "task"))]
     KaslServerDayPushed { date: String, pauses: usize, tasks: usize },
     #[display("{_0} task(s) removed on the server - deleted here since the last upload")]
     KaslServerTasksDeleted(u64), // how many the server dropped as no longer held here
@@ -651,6 +651,30 @@ The day is unchanged here and stays queued - `kasl server flush` sends it when t
     KaslServerDayQueued(String), // the date now waiting in the outbox
     #[display("Queued for the team server, to go with the next push: {_0}.")]
     KaslServerDaysQueued(String), // the dates, as a stretch
+    #[display("The team server gets it by itself: {_0}.")]
+    KaslServerDaysGoAgain(String), // the dates, as a stretch
+    #[display("{date} was refused by the team server, and goes again once something in it changes: {reason}")]
+    KaslServerDayNotTaken { date: String, reason: String },
+    #[display(
+        "{days} did not reach the team server: {reason}
+{}",
+        if *watched {
+            "Nothing is lost: the watcher goes on trying."
+        } else {
+            "Nothing is lost: the next `kasl end` tries again, and so does `kasl server flush`."
+        }
+    )]
+    KaslServerDaysWait { days: String, reason: String, watched: bool },
+    #[display("What is still to go to the team server could not be looked at: {_0}")]
+    KaslServerDaysNotLookedAt(String), // error message
+    #[display(
+        "{}",
+        match _0 {
+            1 => "1 day was waiting for the server this machine was connected to before, and waits no longer. `kasl server backfill` sends days to this one.".to_string(),
+            n => format!("{n} days were waiting for the server this machine was connected to before, and wait no longer. `kasl server backfill` sends days to this one."),
+        }
+    )]
+    KaslServerQueueLeftBehind(usize), // how many were owed to the other server
     #[display("Nothing is waiting to be sent.")]
     KaslServerQueueEmpty,
     #[display(
@@ -745,6 +769,38 @@ The day is unchanged here and stays queued - `kasl server flush` sends it when t
     KaslServerPrivacyUpdatedAt(String), // when the level was last set
     #[display("The level is the installation's, set by an administrator on the server. kasl shows it; it cannot widen or narrow it from here.")]
     KaslServerPrivacySetByAdmin,
+
+    // === DAYS THAT GO BY THEMSELVES ===
+    #[display("Days: only the ones you send, with `kasl server push`. `kasl server days enable` has each one go by itself once it is over.")]
+    DaysGoByHand,
+    #[display("Days: each one goes by itself once it is over, from {_0} on. None has gone yet.")]
+    DaysNoneYet(String), // the first day that goes
+    #[display("Days: each one goes by itself once it is over. The last to arrive was {date}, {ago} ago.")]
+    DaysLastTaken { date: String, ago: String },
+    #[display(
+        "{}{}",
+        match count {
+            1 => "1 day is still to go - `kasl server queue` names it".to_string(),
+            n => format!("{n} days are still to go - `kasl server queue` names them"),
+        },
+        reason.as_ref().map_or_else(|| ".".to_string(), |reason| format!(": {reason}"))
+    )]
+    DaysStillToGo { count: usize, reason: Option<String> },
+    #[display("No background watcher is running, so a day goes only when `kasl end` sends it. `kasl watch` starts one.")]
+    DaysNoWatcher,
+    #[display(
+        "From today on, each day goes to {_0} by itself once it is over: when `kasl end` closes it, or the next morning if nothing did. \
+         `kasl server days disable` stops that."
+    )]
+    DaysEnabled(String), // the server's address
+    #[display("What was recorded before today stays here until you send it: `kasl server backfill`.")]
+    DaysBeforeStay,
+    #[display("Days go by themselves already, from {_0} on.")]
+    DaysAlreadyOn(String), // the first day that goes
+    #[display("Days go only when you send them now: `kasl server push`. The server keeps the ones it has.")]
+    DaysDisabled,
+    #[display("Days go only when you send them already.")]
+    DaysAlreadyOff,
 
     // === PULSE MESSAGES ===
     #[display("Pulse: off - the server is not told whether you are working right now. `kasl server pulse enable` turns it on.")]
@@ -1256,6 +1312,11 @@ fn discovery_summary(incomplete: usize, jira: usize, plugins: &[(String, usize)]
     let mut counts = vec![(incomplete as u64, "incomplete"), (jira as u64, "jira")];
     counts.extend(plugins.iter().map(|(plugin, count)| (*count as u64, plugin.as_str())));
     counted(&counts).join(", ")
+}
+
+/// `1 task`, `2 tasks`.
+fn how_many(count: usize, what: &str) -> String {
+    format!("{count} {what}{}", if count == 1 { "" } else { "s" })
 }
 
 /// One queued day: its date, how often it was tried, and the last error if any.

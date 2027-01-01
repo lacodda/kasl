@@ -50,6 +50,7 @@ mod tests {
             url: server.uri(),
             ca_certificate: None,
             pulse: false,
+            send_days_from: None,
         })
         .unwrap()
     }

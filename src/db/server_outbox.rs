@@ -16,6 +16,8 @@
 //!
 //! let mut outbox = ServerOutbox::new()?;
 //! outbox.enqueue(Local::now().date_naive(), "the server could not be reached")?;
+//! // A day somebody changed, rather than one they tried to send:
+//! outbox.enqueue_changed(Local::now().date_naive(), "a pause was added")?;
 //!
 //! for owed in outbox.pending()? {
 //!     println!("{} is still owed", owed.date);
@@ -35,7 +37,8 @@ const SCHEMA_SERVER_OUTBOX: &str = "CREATE TABLE IF NOT EXISTS server_outbox (
     queued_at TIMESTAMP NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
     last_attempt_at TIMESTAMP,
-    last_error TEXT
+    last_error TEXT,
+    asked INTEGER NOT NULL DEFAULT 0
 );";
 
 /// Records a day as owed, or notes another failed attempt at one already
@@ -46,14 +49,15 @@ const SCHEMA_SERVER_OUTBOX: &str = "CREATE TABLE IF NOT EXISTS server_outbox (
 /// pay it again does not create a second one. `queued_at` is deliberately not
 /// touched on conflict - it answers "how long has this been stuck", which a
 /// refresh on every retry would erase.
-const ENQUEUE: &str = "INSERT INTO server_outbox (date, queued_at, attempts, last_attempt_at, last_error)
-     VALUES (?1, datetime(CURRENT_TIMESTAMP, 'localtime'), 1, datetime(CURRENT_TIMESTAMP, 'localtime'), ?2)
+const ENQUEUE: &str = "INSERT INTO server_outbox (date, queued_at, attempts, last_attempt_at, last_error, asked)
+     VALUES (?1, datetime(CURRENT_TIMESTAMP, 'localtime'), 1, datetime(CURRENT_TIMESTAMP, 'localtime'), ?2, ?3)
      ON CONFLICT(date) DO UPDATE SET
         attempts = attempts + 1,
         last_attempt_at = datetime(CURRENT_TIMESTAMP, 'localtime'),
-        last_error = ?2";
+        last_error = ?2,
+        asked = max(asked, ?3)";
 
-const SELECT_PENDING: &str = "SELECT id, date, queued_at, attempts, last_attempt_at, last_error FROM server_outbox ORDER BY date ASC";
+const SELECT_PENDING: &str = "SELECT id, date, queued_at, attempts, last_attempt_at, last_error, asked FROM server_outbox ORDER BY date ASC";
 
 const DELETE_BY_DATE: &str = "DELETE FROM server_outbox WHERE date = ?1";
 
@@ -80,6 +84,11 @@ pub struct OwedDay {
 
     /// What went wrong last time, as the user would read it.
     pub last_error: Option<String>,
+
+    /// Whether the day was on its way to the server: sent, or named to
+    /// `kasl server backfill`. False for one that only changed here, which
+    /// says nothing about the server ever having had it.
+    pub asked: bool,
 }
 
 /// Access to the outbox table.
@@ -100,7 +109,16 @@ impl ServerOutbox {
     /// Safe to call for a date already queued: the row is updated rather than
     /// duplicated.
     pub fn enqueue(&mut self, date: NaiveDate, error: &str) -> Result<()> {
-        self.conn.execute(ENQUEUE, rusqlite::params![date, error])?;
+        self.conn.execute(ENQUEUE, rusqlite::params![date, error, true])?;
+        Ok(())
+    }
+
+    /// Records `date` as owed because something in it changed here.
+    ///
+    /// Nobody asked for it to go by that, and a day from before the
+    /// connection stays until somebody does ([`crate::libs::day_courier`]).
+    pub fn enqueue_changed(&mut self, date: NaiveDate, reason: &str) -> Result<()> {
+        self.conn.execute(ENQUEUE, rusqlite::params![date, reason, false])?;
         Ok(())
     }
 
@@ -119,6 +137,7 @@ impl ServerOutbox {
                 attempts: row.get(3)?,
                 last_attempt_at: row.get(4)?,
                 last_error: row.get(5)?,
+                asked: row.get(6)?,
             })
         })?;
 
@@ -138,5 +157,11 @@ impl ServerOutbox {
     /// out loud by the caller, where the user can see it.
     pub fn remove(&mut self, date: NaiveDate) -> Result<bool> {
         Ok(self.conn.execute(DELETE_BY_DATE, rusqlite::params![date])? > 0)
+    }
+
+    /// Forgets every day, and returns how many there were: they were owed to
+    /// a server this machine is no longer connected to.
+    pub fn clear(&mut self) -> Result<usize> {
+        Ok(self.conn.execute("DELETE FROM server_outbox", [])?)
     }
 }

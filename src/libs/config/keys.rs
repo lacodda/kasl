@@ -28,7 +28,7 @@ use std::path::Path;
 const OWNED: [(&str, &str); 2] = [
     (
         "kasl_server",
-        "the connection is written by `kasl server connect`, and the pulse by `kasl server pulse enable` / `disable`",
+        "the connection is written by `kasl server connect`, and what goes over it by `kasl server days` and `kasl server pulse`, each with `enable` and `disable`",
     ),
     (
         "plugins",
@@ -654,12 +654,7 @@ mod tests {
 
     #[test]
     fn blocks_a_command_owns_are_not_set_by_hand() {
-        assert!(
-            refuse_owned(&key("kasl_server.pulse"))
-                .unwrap_err()
-                .to_string()
-                .contains("kasl server pulse enable")
-        );
+        assert!(refuse_owned(&key("kasl_server.pulse")).unwrap_err().to_string().contains("kasl server pulse"));
         assert!(
             refuse_owned(&key("plugins.gitlab.settings.token"))
                 .unwrap_err()

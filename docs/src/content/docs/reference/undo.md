@@ -72,15 +72,18 @@ A day sent to [kasl-server](/reference/server/) tells it "these are all the
 tasks of this day", so a day pushed after the removal left the server
 without the task. When this machine is connected to a server, `undo` puts
 the day of every task or pause it brings back into the
-[queue](/reference/server/#kasl-server-queue), and the next
-`kasl server push` or `kasl server flush` sends it as it now stands:
+[queue](/reference/server/#kasl-server-queue), and it goes again as it now
+stands:
 
 ```text
 $ kasl undo
 ✅ Put back 1 task that `kasl task remove` removed 3 h 12 min ago.
   12  Reconcile the invoices  (2026-11-13)
-ℹ️ 2026-11-13 is queued and will be sent with the next successful push.
+ℹ️ The team server gets it by itself: 2026-11-13.
 ```
+
+Where you [send days by hand](/reference/server/#kasl-server-days), it waits for
+the next `kasl server push` or `kasl server flush`.
 
 A day with no workday on record has nothing to send and is not queued.
 

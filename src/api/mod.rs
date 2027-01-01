@@ -53,6 +53,31 @@ pub(crate) fn client_to(addresses: &[&str]) -> reqwest::ClientBuilder {
     }
 }
 
+/// Why a request got no answer, in a few words: `connection refused`, `the
+/// name does not resolve`, `invalid peer certificate: UnknownIssuer`.
+///
+/// reqwest says that there was an error sending a request and names the whole
+/// address; the reason is further down. What the system says of it is in the
+/// language of the system, so the kind of the error speaks for it.
+pub fn no_answer(error: &reqwest::Error) -> String {
+    let mut reason = None;
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if cause.to_string().contains("dns error") {
+            return "the name does not resolve".to_string();
+        }
+        match cause.downcast_ref::<std::io::Error>() {
+            Some(io) if io.raw_os_error().is_some() => return io.kind().to_string(),
+            _ => reason = Some(cause.to_string()),
+        }
+        source = cause.source();
+    }
+    if error.is_timeout() {
+        return "no answer in time".to_string();
+    }
+    reason.unwrap_or_else(|| error.to_string())
+}
+
 /// Authentication attempts before giving up on a password.
 const MAX_RETRY_COUNT: i32 = 3;
 
@@ -75,7 +100,7 @@ impl SignIn {
     /// that never got an answer to judge.
     pub fn from_login_error(error: &anyhow::Error) -> SignIn {
         match error.downcast_ref::<reqwest::Error>() {
-            Some(error) if error.is_connect() || error.is_timeout() || error.is_request() => SignIn::Unreachable(error.to_string()),
+            Some(error) if error.is_connect() || error.is_timeout() || error.is_request() => SignIn::Unreachable(no_answer(error)),
             _ => SignIn::Refused,
         }
     }

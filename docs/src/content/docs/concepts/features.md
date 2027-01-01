@@ -287,7 +287,7 @@ A program named `kasl-plugin-*` hears the day end and the report go out, runs on
 
 ## A Team Server
 
-`kasl server connect` points this machine at a self-hosted [kasl-server](https://github.com/lacodda/kasl-server). A day that cannot be delivered is queued, and the next push carries the backlog with it. `kasl server pulse enable` lets the team dashboard show whether you are working right now - off until you turn it on. Connecting is optional and changes nothing locally. See [`server`](/reference/server/).
+`kasl server connect` points this machine at a self-hosted [kasl-server](https://github.com/lacodda/kasl-server). From then on each day goes there by itself once it is over, and again when you correct it; one that cannot be delivered waits until the server is back. `kasl server pulse enable` lets the team dashboard show whether you are working right now - off until you turn it on. Connecting is optional and changes nothing locally. See [`server`](/reference/server/).
 
 ## A Short Alias and Completions
 

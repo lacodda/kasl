@@ -48,7 +48,11 @@ This week: 23h 35m worked. Norm 40h: 16h 25m to go, 7m ahead so far.
    `workday_end` is handed the day, as `kasl report --json` prints it, with the
    end and your answers in it. A plugin that fails is a warning, and the day
    stays ended.
-5. **The report is offered**, when there is somewhere to send it - SiServer, or
+5. **The team server gets the day**, when this machine is connected to one and
+   [finished days go by themselves](/reference/server/#kasl-server-days). That
+   was agreed to when it was connected, so it is not asked about. A server that
+   does not answer in five seconds is left, and the day goes later.
+6. **The report is offered**, when there is somewhere to send it - SiServer, or
    a [plugin](/reference/plugin/) that hears `report_ready` - and no channel has
    taken the day yet. Enter alone sends nothing. `y` sends it the way
    [`report --send`](/reference/report/#sending) does. A day that cannot be sent
@@ -106,7 +110,8 @@ that day's report; a task you have carried on since is not asked about.
   what the day came to - see [The day's own
   toasts](/reference/watch/#the-days-own-toasts).
 - **Something should hear that the day is over.** A plugin that mails the day or
-  files it somewhere hears `workday_end` when an end is written.
+  files it somewhere hears `workday_end` when an end is written, and a team
+  server gets the day.
 
 The command closes a day that exists; it never opens one. If nothing was
 recorded, there is no day to close, and `end` says so and fails rather than
@@ -141,3 +146,4 @@ kasl end --date yesterday
 - **[`task`](/reference/task/)** - The tasks `end` asks about
 - **[`pauses`](/reference/pauses/)** - Record an absence the monitor missed
 - **[`plugin`](/reference/plugin/)** - The plugins that hear `workday_end`
+- **[`server`](/reference/server/)** - The team server the day goes to

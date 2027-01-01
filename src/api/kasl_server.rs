@@ -14,6 +14,7 @@
 //!     url: "https://kasl.example.com".to_string(),
 //!     ca_certificate: None,
 //!     pulse: false,
+//!     send_days_from: None,
 //! };
 //!
 //! let server = KaslServer::new(&config)?;
@@ -24,7 +25,7 @@
 //! ```
 
 use crate::libs::config::KaslServerConfig;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -458,6 +459,22 @@ impl UploadError {
     pub fn is_retryable(&self) -> bool {
         matches!(self, UploadError::Retryable { .. })
     }
+
+    /// Whether it is the day that was refused, rather than whoever sent it or
+    /// the way it was sent.
+    ///
+    /// A revoked token, an address that turned out to be something else, a
+    /// batch too large: none of them says anything about the day, and it is
+    /// owed as much as before.
+    pub fn is_about_the_day(&self) -> bool {
+        matches!(
+            self,
+            UploadError::Rejected {
+                status: StatusCode::BAD_REQUEST | StatusCode::CONFLICT | StatusCode::UNPROCESSABLE_ENTITY,
+                ..
+            }
+        )
+    }
 }
 
 impl std::fmt::Display for UploadError {
@@ -514,6 +531,16 @@ impl KaslServer {
         })
     }
 
+    /// The sentence for a request that got no answer.
+    fn unreached(&self, error: &reqwest::Error) -> String {
+        format!("cannot reach kasl-server at {}: {}", self.base_url, super::no_answer(error))
+    }
+
+    /// The server's address, as the connection keeps it.
+    pub fn address(&self) -> &str {
+        &self.base_url
+    }
+
     /// Asks the server whether it is serviceable, and which version it runs.
     ///
     /// Unauthenticated: this is the call that tells a misspelled URL from a
@@ -525,12 +552,7 @@ impl KaslServer {
     pub async fn health(&self) -> Result<Health> {
         let url = format!("{}/health", self.base_url);
         let sent = Utc::now();
-        let response = self
-            .client
-            .get(&url)
-            .send()
-            .await
-            .with_context(|| format!("cannot reach kasl-server at {}", self.base_url))?;
+        let response = self.client.get(&url).send().await.map_err(|error| anyhow!("{}", self.unreached(&error)))?;
         let received = Utc::now();
 
         let status = response.status();
@@ -563,7 +585,7 @@ impl KaslServer {
             .bearer_auth(token)
             .send()
             .await
-            .with_context(|| format!("cannot reach kasl-server at {}", self.base_url))?;
+            .map_err(|error| anyhow!("{}", self.unreached(&error)))?;
 
         match response.status() {
             StatusCode::OK => response.json::<AgentIdentity>().await.context("cannot read the server's answer"),
@@ -596,7 +618,7 @@ impl KaslServer {
             .bearer_auth(token)
             .send()
             .await
-            .with_context(|| format!("cannot reach kasl-server at {}", self.base_url))?;
+            .map_err(|error| anyhow!("{}", self.unreached(&error)))?;
 
         match response.status() {
             StatusCode::OK => response.json::<PrivacyManifest>().await.context("cannot read the server's privacy manifest"),
@@ -621,7 +643,7 @@ impl KaslServer {
             // The day is untouched on the server and worth sending again.
             Err(error) => {
                 return Err(UploadError::Retryable {
-                    message: format!("cannot reach kasl-server at {}: {}", self.base_url, error),
+                    message: self.unreached(&error),
                 });
             }
         };
@@ -665,7 +687,7 @@ impl KaslServer {
             Ok(response) => response,
             Err(error) => {
                 return Err(UploadError::Retryable {
-                    message: format!("cannot reach kasl-server at {}: {}", self.base_url, error),
+                    message: self.unreached(&error),
                 });
             }
         };
@@ -699,7 +721,7 @@ impl KaslServer {
             Ok(response) => response,
             Err(error) => {
                 return Err(UploadError::Retryable {
-                    message: format!("cannot reach kasl-server at {}: {}", self.base_url, error),
+                    message: self.unreached(&error),
                 });
             }
         };
@@ -866,6 +888,7 @@ mod tests {
             url: "https://kasl.example.com/".to_string(),
             ca_certificate: None,
             pulse: false,
+            send_days_from: None,
         };
 
         let server = KaslServer::new(&config).unwrap();
@@ -878,6 +901,7 @@ mod tests {
             url: "https://kasl.example.com".to_string(),
             ca_certificate: Some("/nonexistent/company-ca.pem".to_string()),
             pulse: false,
+            send_days_from: None,
         };
 
         let error = KaslServer::new(&config).unwrap_err().to_string();
@@ -913,6 +937,7 @@ mod tests {
                 url: "https://kasl.example.com".to_string(),
                 ca_certificate: Some(path.to_string_lossy().into_owned()),
                 pulse: false,
+                send_days_from: None,
             };
 
             let error = match KaslServer::new(&config) {
@@ -937,6 +962,7 @@ mod tests {
             url: "https://kasl.example.com".to_string(),
             ca_certificate: Some(path.to_string_lossy().into_owned()),
             pulse: false,
+            send_days_from: None,
         };
 
         // Accepted by our check; whether the bytes decode is the backend's

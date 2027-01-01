@@ -29,6 +29,7 @@ async fn ask_all(address: &str) {
         url: address.to_string(),
         ca_certificate: None,
         pulse: false,
+        send_days_from: None,
     };
     let _ = KaslServer::new(&server).unwrap().health().await;
 

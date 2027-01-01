@@ -910,6 +910,61 @@ pub struct Pulse {
     pub warnings: Vec<String>,
 }
 
+/// How finished days go to the server: `kasl server days`.
+#[derive(Debug, Default, Serialize)]
+pub struct ServerDays {
+    /// Whether each day goes by itself once it is over.
+    pub by_themselves: bool,
+    /// The first day that does; `null` when none does.
+    pub from: Option<NaiveDate>,
+    /// The last day the server took, and when.
+    pub last: Option<TakenDay>,
+    /// How many are still to go: `kasl server queue` names them.
+    pub waiting: usize,
+    /// Why the last of them did not go.
+    pub waiting_because: Option<String>,
+    /// The ones the server would not take as they are.
+    pub refused: Vec<RefusedDay>,
+}
+
+/// A day the server took.
+#[derive(Debug, Serialize)]
+pub struct TakenDay {
+    pub date: NaiveDate,
+    #[serde(serialize_with = "moment::local")]
+    pub at: NaiveDateTime,
+}
+
+/// A day the server would not take, and its reason.
+#[derive(Debug, Serialize)]
+pub struct RefusedDay {
+    pub date: NaiveDate,
+    pub reason: String,
+}
+
+impl From<crate::libs::day_courier::Standing> for ServerDays {
+    fn from(standing: crate::libs::day_courier::Standing) -> Self {
+        ServerDays {
+            by_themselves: standing.from.is_some(),
+            from: standing.from,
+            last: standing.last.map(|last| TakenDay {
+                date: last.date,
+                at: last.answered_at,
+            }),
+            waiting: standing.waiting,
+            waiting_because: standing.waiting_because,
+            refused: standing
+                .refused
+                .into_iter()
+                .map(|day| RefusedDay {
+                    date: day.date,
+                    reason: day.refused.unwrap_or_default(),
+                })
+                .collect(),
+        }
+    }
+}
+
 /// The connection to a kasl-server: `kasl server status`.
 ///
 /// Fields the checks did not reach are `null`: no token means the server was
@@ -935,6 +990,8 @@ pub struct ServerStatus {
     /// How far this machine's clock is from the server's, positive when this
     /// machine is ahead; `null` when the server was not reached or sent no date.
     pub clock_skew_seconds: Option<i64>,
+    /// How finished days go; `null` when not connected.
+    pub days: Option<ServerDays>,
     /// `null` when not connected.
     pub pulse: Option<Pulse>,
 }

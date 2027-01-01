@@ -9,9 +9,10 @@
 //! goes wrong:
 //!
 //! * **A failure is sorted before it is stored.** A day the server will never
-//!   accept as sent (`4xx`) is not queued - queuing it creates a row that
-//!   retries forever and never succeeds. Only a day the server could not
-//!   answer for (`5xx`, `429`, no connection at all) is worth keeping.
+//!   accept as sent (`400`, `409`, `422`) is not queued - queuing it creates a
+//!   row that retries forever and never succeeds. Everything else says nothing
+//!   about the day: a server that could not answer, no connection at all, a
+//!   token that was revoked. The day is kept.
 //! * **A queued day is rebuilt, not replayed.** The outbox holds a date; the
 //!   payload is assembled at delivery. A day corrected while the network was
 //!   down arrives corrected.
@@ -20,7 +21,9 @@
 //!   kasl-server).
 
 use crate::api::kasl_server::{DayResult, DayUpload, KaslServer, UploadError};
+use crate::db::server_days::ServerDays;
 use crate::db::server_outbox::ServerOutbox;
+use crate::libs::day_courier::fingerprint;
 use crate::libs::day_upload::build_day_upload;
 use anyhow::Result;
 use chrono::NaiveDate;
@@ -49,7 +52,7 @@ pub fn queue_changed_days(dates: &[NaiveDate], reason: &str) -> Result<Vec<Naive
     let mut queued = Vec::new();
     for date in dates {
         if workdays.fetch(date)?.is_some() || days_off.off(date)?.is_some() || days_off.taken_back(date)? {
-            outbox.enqueue(date, reason)?;
+            outbox.enqueue_changed(date, reason)?;
             queued.push(date);
         }
     }
@@ -91,9 +94,15 @@ impl Delivered {
             Delivered::Accepted { date, .. } | Delivered::Refused { date, .. } | Delivered::Deferred { date, .. } => *date,
         }
     }
+
+    /// Whether the day is still to go.
+    pub fn is_deferred(&self) -> bool {
+        matches!(self, Delivered::Deferred { .. })
+    }
 }
 
-/// Sends `dates` to the server, updating the outbox for each.
+/// Sends `dates` to the server, updating the outbox for each, and noting the
+/// answer about it ([`ServerDays`]).
 ///
 /// A date whose day no longer exists locally is dropped from the queue rather
 /// than carried: the workday was deleted after it was queued, and there is
@@ -102,6 +111,7 @@ impl Delivered {
 /// The return is one outcome per date that had something to send, in the
 /// order the dates were given.
 pub async fn deliver(client: &KaslServer, token: &str, outbox: &mut ServerOutbox, dates: &[NaiveDate]) -> Result<Vec<Delivered>> {
+    let answers = ServerDays::new()?;
     let mut outcomes = Vec::new();
     let mut sendable: Vec<(NaiveDate, DayUpload)> = Vec::new();
 
@@ -136,6 +146,9 @@ pub async fn deliver(client: &KaslServer, token: &str, outbox: &mut ServerOutbox
                 let mut answered: Vec<NaiveDate> = Vec::with_capacity(result.results.len());
                 for day_result in &result.results {
                     let outcome = record(outbox, day_result)?;
+                    if let Some((date, day)) = chunk.iter().find(|(date, _)| *date == outcome.date()) {
+                        note_answer(&answers, client, *date, day, &outcome)?;
+                    }
                     answered.push(outcome.date());
                     outcomes.push(outcome);
                 }
@@ -155,16 +168,28 @@ pub async fn deliver(client: &KaslServer, token: &str, outbox: &mut ServerOutbox
             // The request itself failed. Whether these days are worth keeping
             // is the same question the single-day path asks.
             Err(error) => {
-                let retryable = error.is_retryable();
+                let keep = !error.is_about_the_day();
                 let reason = error.to_string();
-                for date in dates {
-                    outcomes.push(settle(outbox, date, &reason, retryable)?);
+                for (date, day) in chunk {
+                    let outcome = settle(outbox, *date, &reason, keep)?;
+                    note_answer(&answers, client, *date, day, &outcome)?;
+                    outcomes.push(outcome);
                 }
             }
         }
     }
 
     Ok(outcomes)
+}
+
+/// Notes what the server said of a day as it was sent, where it said anything.
+pub(crate) fn note_answer(answers: &ServerDays, client: &KaslServer, date: NaiveDate, day: &DayUpload, outcome: &Delivered) -> Result<()> {
+    let refused = match outcome {
+        Delivered::Accepted { .. } => None,
+        Delivered::Refused { reason, .. } => Some(reason.as_str()),
+        Delivered::Deferred { .. } => return Ok(()),
+    };
+    answers.answered(client.address(), date, &fingerprint(day)?, refused)
 }
 
 /// Applies one day's reported fate to the outbox.
@@ -192,9 +217,9 @@ fn record(outbox: &mut ServerOutbox, result: &DayResult) -> Result<Delivered> {
     }
 }
 
-/// Queues or drops one date after a failure, by whether a retry could work.
-fn settle(outbox: &mut ServerOutbox, date: NaiveDate, reason: &str, retryable: bool) -> Result<Delivered> {
-    if retryable {
+/// Queues or drops one date after a failure, by whether it could still go.
+fn settle(outbox: &mut ServerOutbox, date: NaiveDate, reason: &str, keep: bool) -> Result<Delivered> {
+    if keep {
         outbox.enqueue(date, reason)?;
         Ok(Delivered::Deferred {
             date,
@@ -218,7 +243,7 @@ fn settle(outbox: &mut ServerOutbox, date: NaiveDate, reason: &str, retryable: b
 /// since the two paths disagreeing about what is worth retrying is exactly
 /// the bug this shape prevents.
 pub fn record_single(outbox: &mut ServerOutbox, date: NaiveDate, error: &UploadError) -> Result<Delivered> {
-    settle(outbox, date, &error.to_string(), error.is_retryable())
+    settle(outbox, date, &error.to_string(), !error.is_about_the_day())
 }
 
 // The batch size is exercised where it can actually be observed - by counting

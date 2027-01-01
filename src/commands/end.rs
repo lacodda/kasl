@@ -5,6 +5,10 @@
 //! been sent. On a terminal it asks about both; anywhere else it names them,
 //! so a script or a scheduled task runs through.
 //!
+//! Where this machine reports to a team server, the day goes there without
+//! being asked about: that was agreed to when it was connected
+//! ([`crate::libs::day_courier`]).
+//!
 //! The end is written first, before any question: whoever closes the terminal
 //! on a question has still ended the day. The questions about tasks come
 //! before the plugins are told, so what they are handed is the day as it was
@@ -17,6 +21,7 @@ use crate::commands::report::{self, Channels};
 use crate::commands::task::finished_issue_key;
 use crate::db::tasks::Tasks;
 use crate::db::workdays::Workdays;
+use crate::libs::day_courier;
 use crate::libs::day_end::{self, Closed};
 use crate::libs::formatter::{format_span, parse_date};
 use crate::libs::messages::Message;
@@ -84,6 +89,8 @@ pub async fn cmd(args: EndArgs) -> Result<()> {
     if matches!(closed, Closed::Ended(_)) {
         day_end::tell_those(&plugins, date);
     }
+    // After the questions, so the team gets the day as it was left.
+    day_courier::after_an_end().await;
 
     let channels = Channels::among(&plugins)?;
     if args.send {

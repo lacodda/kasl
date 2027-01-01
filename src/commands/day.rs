@@ -21,6 +21,7 @@ use crate::db::calendar::CalendarDays;
 use crate::db::workdays::Workdays;
 use crate::libs::calendar::{self, Calendar, Leave};
 use crate::libs::config::Config;
+use crate::libs::day_courier;
 use crate::libs::day_delivery;
 use crate::libs::day_end::{self, Closed};
 use crate::libs::formatter::parse_date;
@@ -188,7 +189,7 @@ fn on(args: OnArgs) -> Result<()> {
 fn queue(dates: &[NaiveDate]) -> Result<()> {
     let queued = day_delivery::queue_changed_days(dates, QUEUED_BECAUSE)?;
     if !queued.is_empty() {
-        msg_info!(Message::KaslServerDaysQueued(spoken(&queued)));
+        msg_info!(day_courier::queued(&queued, spoken(&queued))?);
     }
     Ok(())
 }

@@ -39,7 +39,7 @@ use crate::libs::messages::Message;
 use crate::libs::output::{self, Format};
 use crate::libs::pick;
 use crate::libs::view::View;
-use crate::libs::{day_delivery, pause::Pause};
+use crate::libs::{day_courier, day_delivery, pause::Pause};
 use crate::{msg_error_anyhow, msg_info, msg_print, msg_success};
 use anyhow::{Result, bail};
 use chrono::{Duration, Local, NaiveDate, NaiveTime, TimeDelta, Timelike};
@@ -310,7 +310,7 @@ fn add(args: AddArgs) -> Result<()> {
     // A day that went up without this pause is put right by sending it again.
     if start.date() != now.date() {
         for date in day_delivery::queue_changed_days(&[start.date()], QUEUED_BECAUSE)? {
-            msg_info!(Message::KaslServerDayQueued(date.to_string()));
+            msg_info!(day_courier::queued(&[date], date.to_string())?);
         }
     }
     Ok(())

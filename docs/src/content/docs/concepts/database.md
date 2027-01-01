@@ -186,9 +186,28 @@ CREATE TABLE server_outbox (
     queued_at TIMESTAMP NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
     last_attempt_at TIMESTAMP,
-    last_error TEXT
+    last_error TEXT,
+    asked INTEGER NOT NULL DEFAULT 0
 );
 ```
+
+- `asked` is 1 for a day somebody sent or named to `kasl server backfill`, and 0 for one that only changed here. A day from before the connection goes by itself only when it was asked for.
+
+#### `server_days`
+What kasl-server last said of each day sent to it, which is how a day [goes by itself](/reference/server/#kasl-server-days) once and not twice:
+```sql
+CREATE TABLE server_days (
+    date DATE PRIMARY KEY,
+    server TEXT NOT NULL,
+    content TEXT NOT NULL,
+    answered_at TIMESTAMP NOT NULL,
+    refused TEXT
+);
+```
+
+- `content` is a fingerprint of the day as it was sent, and not the day. A day whose fingerprint is another now has changed since, and goes again.
+- `refused` is the server's reason for not taking it, `NULL` when it did.
+- Disconnecting clears the table, and so does connecting to another server.
 
 #### `trash`
 What the remove commands took away, kept for 30 days so [`kasl undo`](/reference/undo/) can put it back:
@@ -387,6 +406,7 @@ Schema history, in order:
 26. `pauses_by_hand` - adds `work`, `held` and `source` to `pauses`, and an index of the open ones
 27. `calendar` - `calendar_days` and `days_off`
 28. `day_notes`
+29. `server_days` - `server_days`, and `asked` on `server_outbox`
 
 Each migration runs inside a transaction; a failure rolls back that migration.
 

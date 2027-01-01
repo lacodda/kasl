@@ -177,6 +177,8 @@ pub async fn shutdown_signal() {
 pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
     let mut monitor = new_monitor()?;
     let mut pulse = tokio::spawn(crate::libs::pulse::run(monitor.pause_flag()));
+    // Days that are over go to the team server, where there is one.
+    let mut courier = tokio::spawn(crate::libs::day_courier::run());
     // What the day itself has to say: a break due, the day left open.
     let mut nudges = tokio::spawn(crate::libs::nudges::run(monitor.away_flag()));
     let mut monitor_task = tokio::spawn(async move { monitor.run().await });
@@ -202,6 +204,7 @@ pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
         result = &mut inbox => Err(part_ended("inbox poller", result.err())),
         result = &mut mailbox => Err(part_ended("toast mailbox", result.err())),
         result = &mut pulse => Err(part_ended("pulse", result.err())),
+        result = &mut courier => Err(part_ended("day courier", result.err())),
         result = &mut nudges => Err(part_ended("day's nudges", result.err())),
         result = &mut hotkey => Err(part_ended("hotkey", result.err())),
         result = &mut copies => Err(part_ended("daily copies", result.err())),
@@ -215,6 +218,7 @@ pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
     inbox.abort();
     mailbox.abort();
     pulse.abort();
+    courier.abort();
     nudges.abort();
     hotkey.abort();
     copies.abort();

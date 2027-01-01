@@ -380,7 +380,7 @@ pub async fn run(in_pause: Arc<AtomicBool>) {
     }
 }
 
-/// One line of the pulse's report, and whether it is a warning.
+/// One line of a report on what goes to the server, and whether it is a warning.
 #[derive(Debug)]
 pub struct StatusLine {
     pub warning: bool,
@@ -388,11 +388,11 @@ pub struct StatusLine {
 }
 
 impl StatusLine {
-    fn info(message: Message) -> Self {
+    pub(crate) fn info(message: Message) -> Self {
         Self { warning: false, message }
     }
 
-    fn warning(message: Message) -> Self {
+    pub(crate) fn warning(message: Message) -> Self {
         Self { warning: true, message }
     }
 }

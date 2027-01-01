@@ -70,6 +70,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 base64 = "0.23.1"                              # Base64 encoding/decoding
 aes = "0.9.4"                                  # AES encryption
 cbc = { version = "0.2.1", features = ["alloc"] } # CBC block mode with padding
+sha2 = "0.11.3"                                # Tells a day that changed from one the team server has
 
 # Date and time handling
 chrono = { version = "0.4.45", features = ["serde"] } # Date and time library; serde for the kasl-server payload
