@@ -51,6 +51,7 @@ mod tests {
             url: url.to_string(),
             ca_certificate: None,
             pulse,
+            send_days_from: None,
         }
     }
 

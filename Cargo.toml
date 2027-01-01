@@ -172,6 +172,7 @@ winapi = { version = "0.3", features = [
 # Development dependencies for testing
 [dev-dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+lacodda-tear = "0.1.1" # Tears a connection where a test says
 portable-pty = "0.9.0"
 serial_test = "4.0.1"
 tempfile = "3.27.0"    # Temporary files for tests
