@@ -303,7 +303,7 @@ pub fn analyze_short_intervals(intervals: &[WorkInterval], min_minutes: u64) -> 
 ///
 /// ```rust
 /// use kasl::libs::report::{calculate_work_intervals, filter_short_intervals, workday_end_time};
-/// use kasl::db::workdays::Workday;
+/// use kasl::db::{day_bounds::DayBounds, workdays::Workday};
 /// use kasl::libs::pause::Pause;
 /// use chrono::Local;
 ///
@@ -315,7 +315,8 @@ pub fn analyze_short_intervals(intervals: &[WorkInterval], min_minutes: u64) -> 
 /// };
 /// let pauses: Vec<Pause> = vec![];
 ///
-/// let intervals = calculate_work_intervals(&workday, workday_end_time(&workday, &pauses), &pauses);
+/// let bounds = DayBounds::midnight(&kasl::libs::config::MonitorConfig::default());
+/// let intervals = calculate_work_intervals(&workday, workday_end_time(&workday, &pauses, &bounds), &pauses);
 /// let (filtered, info) = filter_short_intervals(&intervals, 30);
 ///
 /// if let Some(info) = info {
