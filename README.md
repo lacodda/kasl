@@ -24,7 +24,7 @@ $ kasl watch
 Watcher started in the background (PID: 24180).
 ```
 
-Later, note what you worked on. Candidates come from today's GitLab commits and resolved Jira issues, so most of this is picking from a list rather than typing:
+Later, note what you worked on. Candidates come from today's commits and resolved Jira issues, so most of this is picking from a list rather than typing:
 
 ```console
 $ kasl task find
@@ -85,13 +85,15 @@ The next morning `kasl morning` says where you left off, `kasl standup --last` h
 
 Every line below is a section of [Features](https://kasl.lacodda.com/concepts/features/).
 
-- **A workday that records itself** - the daemon starts the day on sustained activity and closes pauses when you come back.
+- **A workday that records itself** - the daemon starts the day on sustained activity, closes pauses when you come back, and counts work after midnight to the evening it belongs to.
 - **Pauses with a reason** - `kasl pause lunch` as you leave; a meeting stays in the day's hours.
 - **A watcher that does not die quietly** - restarted after a crash, with `kasl doctor --fix` to check everything it depends on and put it right.
 - **A day you can put right** - `kasl day edit` lists it stretch by stretch: say what a pause was, or when the day really began.
 - **Days off and the norm** - `kasl day off --vacation`, holidays from a calendar file, and the week and the month held against what is left.
 - **A morning and an evening, a command each** - `kasl morning` says where you left off and what came in since; `kasl end` sums the day up, asks which tasks are done and offers to send the report.
+- **Your commits, read here** - the day shows what you committed in the repositories on your disk, pushed or not; nothing of it goes out.
 - **Tasks you do not have to remember** - commits and issues from GitLab and Jira arrive as candidates, and one inbox holds what waits on you.
+- **Where the day went** - say how long a task should take and how long it took, and the report holds one against the other; what nobody said stays unsaid.
 - **Jira kept in step** - taking, finishing and resolving move the issue and the task together.
 - **The day in your prompt** - `kasl status` for a status bar, `kasl standup` for the standup.
 - **A word when it matters** - a toast for an overdue break, an hour away that was a meeting, a day left open, a report not sent, and the week on Friday (`kasl week`); quiet hours keep them all for later.
@@ -102,7 +104,7 @@ Every line below is a section of [Features](https://kasl.lacodda.com/concepts/fe
 - **Shown before it leaves the machine** - `--show` and `kasl server manifest` print what would be sent.
 - **Passwords in the OS keyring**, never in a key shipped inside the binary.
 - **Output a script can read** - `--json` and `--plain` on every command that prints data.
-- **Plugins in any language**, an **MCP server** for your coding assistant, and an optional **team server**.
+- **Plugins in any language**, an **MCP server** your coding assistant reads the day through and writes what you tell it, and an optional **team server**.
 - **Reports, exports and a short `ka` alias** - CSV, JSON and Excel, completions for five shells.
 
 ## Install

@@ -50,11 +50,13 @@ The inbox since yesterday, 17:45:
   resolved          ORBIT-449  Orbit refresh fails without a network
 ```
 
-Tasks do not have to be typed from memory. If the GitLab plugin (set up with
-`kasl plugin setup gitlab`) or Jira is configured, kasl offers today's commits
-and resolved issues as candidates:
+Tasks do not have to be typed from memory. Say once where your repositories are,
+and kasl offers today's commits as candidates. With Jira or the GitLab plugin
+(`kasl plugin setup gitlab`) set up, resolved issues and what you pushed there
+come too:
 
 ```bash
+kasl config set git.repositories '["~/code"]'
 kasl task find
 ```
 
@@ -156,7 +158,12 @@ Update progress as work moves:
 ```bash
 kasl task list          # ids for today
 kasl task edit 3        # name, comment, completeness
+kasl task edit 3 --completeness 80 --spent 1h30m
 ```
+
+With `--spent` on a task or two, the report says [where the day
+went](/reference/report/#where-the-day-went), and with an `--estimate` how each
+stands against its plan.
 
 ## End of day: look, then file
 

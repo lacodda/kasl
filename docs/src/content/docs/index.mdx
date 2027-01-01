@@ -61,6 +61,8 @@ You never started a timer or stopped one. The daemon has been watching activity 
 	<Card title="Tracks itself" icon="laptop">
 		A background daemon watches keyboard and mouse activity and turns it into
 		workdays, work intervals and pauses. Nothing to start and stop by hand.
+		Work after midnight is still the evening's, and
+		[a day ends](/concepts/configuration/#where-a-day-ends) when its work does.
 	</Card>
 	<Card title="Takes your word for it" icon="approve-check">
 		A quiet keyboard is a lunch or a meeting, and only you know which:
@@ -77,8 +79,9 @@ You never started a timer or stopped one. The daemon has been watching activity 
 		server's clock, names what to run, and with `--fix` runs it.
 	</Card>
 	<Card title="Collects your tasks" icon="list-format">
-		Pulls today's resolved Jira issues and, through the GitLab plugin that ships
-		with kasl, your GitLab commits, keeps an inbox of assigned issues and merge
+		Reads today's commits from the [repositories on your
+		disk](/concepts/configuration/#git), pulls resolved Jira issues and, through
+		the GitLab plugin that ships with kasl, what you pushed there, keeps an inbox of assigned issues and merge
 		requests that rules pin, hide and tag by themselves, and lets you
 		add your own with tags and templates. Taking and finishing an issue can
 		move it in Jira too. A task removed by mistake comes back with
@@ -89,7 +92,8 @@ You never started a timer or stopped one. The daemon has been watching activity 
 		corporate API with one command, or exported to CSV, JSON or Excel. Sent
 		with the VPN off, a report
 		[waits](/reference/report/#when-siserver-cannot-be-reached) and goes by
-		itself once it is on.
+		itself once it is on. Say how long your tasks took, and the report shows
+		you [where the day went](/reference/report/#where-the-day-went).
 	</Card>
 	<Card title="Does not lose your days" icon="document">
 		The database is [copied](/reference/backup/) once a day and before every

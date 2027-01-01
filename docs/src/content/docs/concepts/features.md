@@ -119,8 +119,6 @@ kasl tag add "urgent" --color "red"
 
 Completeness is a 0-100 percentage: 0 means not started, 100 means done, anything between is in progress.
 
-Say how long a task should take, `--estimate 4h`, and how long it took, `--spent 2h30m`, and the [report](/reference/report/#where-the-day-went) shows what the day went on, which task ran over its plan, and how many hours nobody accounted for. See [Plan and fact](/reference/task/#plan-and-fact).
-
 ## Reporting
 
 ```bash
@@ -258,6 +256,15 @@ Taking an inbox issue can start it in Jira, finishing its task offers to close o
 ## The Day in Your Prompt
 
 [`kasl status`](/reference/status/) prints one line for a shell prompt or a status bar - `6h 40m | paused 12m | inbox 9 (3 new)`, or `watch off` when nothing is recording. [`kasl standup`](/reference/standup/) sums up the day or the week as markdown, for the standup or written into your daily note with `--append`. See [The day in your prompt](/guides/prompt-line/).
+
+## Where the Day Went
+
+Say how long a task should take, `--estimate 4h`, and how long it took, `--spent 2h30m`, and the [report](/reference/report/#where-the-day-went) shows what the day went on, which task ran over its plan, and how many hours nobody accounted for. See [Plan and fact](/reference/task/#plan-and-fact).
+
+```bash
+kasl task add --name "Calibrate the dish" --completeness 0 --estimate 4h
+kasl task edit 12 --spent 2h30m
+```
 
 ## Your Commits, Read Here
 
