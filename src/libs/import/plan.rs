@@ -98,8 +98,17 @@ pub struct Task {
     pub name: String,
     /// The project first, then the entries' tags, each once.
     pub tags: Vec<String>,
-    /// When its first entry of each day began, in date order.
-    pub rows: Vec<NaiveDateTime>,
+    /// The days it was worked on, in date order.
+    pub rows: Vec<TaskDay>,
+}
+
+/// One day of a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskDay {
+    /// When its first entry of the day began.
+    pub at: NaiveDateTime,
+    /// What its entries of the day add up to.
+    pub spent: Duration,
 }
 
 /// A date the file has entries on that is not imported.
@@ -194,11 +203,17 @@ fn tasks(entries: &[&Entry], bounds: &DayBounds) -> Vec<Task> {
             continue;
         };
         let date = bounds.of(entry.start);
+        let day = TaskDay {
+            at: entry.start,
+            spent: entry.end - entry.start,
+        };
         let at = match found.get_mut(&(name, entry.project.as_str())) {
             Some((at, last)) => {
                 if *last != date {
-                    tasks[*at].rows.push(entry.start);
+                    tasks[*at].rows.push(day);
                     *last = date;
+                } else if let Some(row) = tasks[*at].rows.last_mut() {
+                    row.spent += day.spent;
                 }
                 *at
             }
@@ -208,7 +223,7 @@ fn tasks(entries: &[&Entry], bounds: &DayBounds) -> Vec<Task> {
                 tasks.push(Task {
                     name: name.to_string(),
                     tags,
-                    rows: vec![entry.start],
+                    rows: vec![day],
                 });
                 tasks.len() - 1
             }
@@ -371,7 +386,7 @@ mod tests {
             ]
         );
         // A task's rows are on the imported days only.
-        assert_eq!(plan.tasks[0].rows, [at("2026-11-03 09:00")]);
+        assert_eq!(plan.tasks[0].rows.iter().map(|row| row.at).collect::<Vec<_>>(), [at("2026-11-03 09:00")]);
     }
 
     #[test]
@@ -388,7 +403,11 @@ mod tests {
         let web = &plan.tasks[0];
         assert_eq!(web.name, "Fix login");
         assert_eq!(web.tags, ["Web", "bug"]);
-        assert_eq!(web.rows, [at("2026-11-03 09:00"), at("2026-11-04 14:00")]);
+        let row = |start: &str, minutes: i64| TaskDay {
+            at: at(start),
+            spent: Duration::minutes(minutes),
+        };
+        assert_eq!(web.rows, [row("2026-11-03 09:00", 120), row("2026-11-04 14:00", 60)]);
         assert_eq!(plan.tasks[1].tags, ["Mobile"]);
     }
 

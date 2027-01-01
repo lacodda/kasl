@@ -471,6 +471,16 @@ fn a_task_is_added_changed_and_carried_on_and_answered_as_it_then_stands() {
     let (_, changed) = done(server.call(4, "update_task", json!({ "id": id, "comment": "", "tags": [] })));
     let task = &changed["tasks"][0];
     assert_eq!((&task["comment"], &task["completeness"], &task["tags"]), (&json!(""), &json!(80), &json!([])));
+    // The plan and the time are minutes to an assistant and seconds in the document.
+    let (_, timed) = done(server.call(9, "update_task", json!({ "id": id, "estimate_minutes": 120, "spent_minutes": 45 })));
+    let task = &timed["tasks"][0];
+    assert_eq!(
+        (&task["estimate_seconds"], &task["spent_seconds"], &task["completeness"]),
+        (&json!(7200), &json!(2700), &json!(80))
+    );
+    let (_, untimed) = done(server.call(10, "update_task", json!({ "id": id, "estimate_minutes": 0 })));
+    let task = &untimed["tasks"][0];
+    assert_eq!((&task["estimate_seconds"], &task["spent_seconds"]), (&json!(null), &json!(2700)));
     let missing = server.call_error(5, "update_task", json!({ "id": 999, "completeness": 1 }));
     assert!(missing.contains("999"), "{missing}");
 
@@ -501,6 +511,7 @@ fn a_write_that_was_not_said_whole_is_refused_and_says_what_it_needs() {
         ("add_task", json!({ "completeness": 0 }), "needs a `name`"),
         ("add_task", json!({ "name": "Read the log", "completeness": 101 }), "100"),
         ("update_task", json!({ "id": 1 }), "say what changes"),
+        ("update_task", json!({ "id": 1, "spent_minutes": 1441 }), "1440"),
         ("update_task", json!({ "id": 1, "name": " " }), "needs a name"),
         ("add_pause", json!({ "minutes": 0 }), "1"),
         ("add_pause", json!({ "minutes": 20, "date": "2026-10-19" }), "`start` is needed"),

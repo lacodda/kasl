@@ -2,8 +2,9 @@
 //!
 //! `kasl end` writes the end, says what the day came to, and goes through what
 //! an evening leaves behind: the tasks still open, and a report that has not
-//! been sent. On a terminal it asks about both; anywhere else it names them,
-//! so a script or a scheduled task runs through.
+//! been sent. On a terminal it asks about both, and how long a task that was
+//! estimated took; anywhere else it names them, so a script or a scheduled
+//! task runs through.
 //!
 //! Where this machine reports to a team server, the day goes there without
 //! being asked about: that was agreed to when it was connected
@@ -32,12 +33,12 @@ use crate::libs::prompt::is_interactive;
 use crate::libs::report::DayReport;
 use crate::libs::task::{Task, TaskFilter};
 use crate::libs::week::Week;
-use crate::libs::{jira_bridge, pick, report_courier, report_due};
+use crate::libs::{effort, jira_bridge, pick, report_courier, report_due};
 use crate::{msg_error_anyhow, msg_info, msg_print, msg_success, msg_warning};
 use anyhow::{Result, bail};
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 use clap::Args;
-use dialoguer::{Confirm, theme::ColorfulTheme};
+use dialoguer::{Confirm, Input, theme::ColorfulTheme};
 use std::cell::LazyCell;
 
 /// Arguments for the end command.
@@ -79,6 +80,9 @@ pub async fn cmd(args: EndArgs) -> Result<()> {
 
     let asks = !args.no_ask && is_interactive();
     settle_tasks(date, asks).await?;
+    if asks {
+        ask_time_spent(date)?;
+    }
     if matches!(closed, Closed::Ended(_)) {
         day_end::tell_those(&plugins, date);
     }
@@ -199,6 +203,38 @@ async fn settle_tasks(date: NaiveDate, asks: bool) -> Result<()> {
         msg_success!(Message::TaskUpdatedWithName(before.name.clone()));
         if let Some(key) = finished_issue_key(before, &after) {
             jira_bridge::offer_after_done(&key).await;
+        }
+    }
+    Ok(())
+}
+
+/// Asks how long the day's planned tasks took, where nobody has said.
+///
+/// Only of a task with an estimate: a plan without the fact tells nothing, and
+/// whoever does not estimate is asked nothing. Enter leaves it unsaid.
+fn ask_time_spent(date: NaiveDate) -> Result<()> {
+    let mut tasks = Tasks::new()?;
+    for mut task in tasks.fetch(TaskFilter::Date(date))? {
+        let (Some(estimate), None) = (task.estimate, task.spent) else {
+            continue;
+        };
+        let question = Message::PromptTaskSpent {
+            name: task.name.clone(),
+            estimate: effort::said(estimate),
+        };
+        let answer = Input::<String>::with_theme(&ColorfulTheme::default())
+            .with_prompt(question.to_string())
+            .allow_empty(true)
+            .validate_with(|said: &String| match said.trim() {
+                "" => Ok(()),
+                said => effort::spent(said).map(drop),
+            })
+            .interact_text();
+        // Left unanswered, it changes nothing: the day has ended either way.
+        let Ok(answer) = answer else { return Ok(()) };
+        if let Ok(spent) = effort::spent(&answer) {
+            task.spent = Some(spent);
+            tasks.update(&task)?;
         }
     }
     Ok(())

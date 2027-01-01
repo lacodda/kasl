@@ -39,6 +39,7 @@ pub mod plan;
 
 use crate::db::day_bounds::DayBounds;
 use crate::db::pauses::stamp;
+use crate::libs::effort;
 use anyhow::{Context, Result};
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
 use entries::Export;
@@ -195,11 +196,13 @@ fn write(tx: &Transaction, source: Source, file: &str, plan: &Plan) -> Result<()
     // A task is a chain of daily rows; the chain is named by its first row's id.
     for task in &plan.tasks {
         let mut chain: Option<i64> = None;
-        for at in &task.rows {
+        for day in &task.rows {
+            // Under half a minute is no time worth a column.
+            let spent = ((day.spent.num_seconds() + 30) / 60).clamp(0, i64::from(effort::MAX_SPENT));
             tx.execute(
-                "INSERT INTO tasks (task_id, timestamp, name, comment, completeness, excluded_from_search, issue_key)
-                 VALUES (?1, ?2, ?3, '', 100, 0, NULL)",
-                params![chain, at.format(MOMENT).to_string(), task.name],
+                "INSERT INTO tasks (task_id, timestamp, name, comment, completeness, excluded_from_search, issue_key, spent_minutes)
+                 VALUES (?1, ?2, ?3, '', 100, 0, NULL, NULLIF(?4, 0))",
+                params![chain, day.at.format(MOMENT).to_string(), task.name, spent],
             )?;
             let id = tx.last_insert_rowid();
             if chain.is_none() {

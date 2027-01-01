@@ -23,6 +23,7 @@
 //! let (filtered_intervals, filter_info) = filter_short_intervals(&intervals, 30);
 //! ```
 
+use crate::libs::effort::DayWent;
 use crate::libs::pause::Pause;
 use crate::{
     db::{day_bounds::DayBounds, workdays::Workday},
@@ -545,6 +546,18 @@ impl DayReport {
             away: day.away,
             note,
         })
+    }
+
+    /// What its work went on, where somebody said how long a task took.
+    pub fn went(&self) -> Result<Option<DayWent>> {
+        let chains: Vec<i32> = self
+            .tasks
+            .iter()
+            .filter(|task| task.spent.is_some())
+            .filter_map(crate::libs::task::Task::chain)
+            .collect();
+        let before = crate::db::tasks::Tasks::new()?.spent_before(&chains, self.date)?;
+        Ok(DayWent::of(&self.tasks, &self.away, self.work, &before))
     }
 
     /// `7h 40m worked, 82% productive, 5 tasks (3 done)`: the day in one line.

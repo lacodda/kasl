@@ -12,6 +12,7 @@ use crate::commands::task::{self, Changes, Entry};
 use crate::commands::{end, pause};
 use crate::db::{day_notes::DayNotes, tasks::Tasks};
 use crate::libs::by_hand::{self, Taken, this_second};
+use crate::libs::effort::{MAX_ESTIMATE, MAX_SPENT};
 use crate::libs::jira_bridge::MoveOptions;
 use crate::libs::toast_apply::{self, Applied};
 use crate::libs::{
@@ -38,8 +39,9 @@ pub(super) const INSTRUCTIONS: &str = " These write, and each does what the pers
 /// The tools, in the order of a day.
 pub(super) fn tools() -> Vec<Tool> {
     let completeness = |description: &str| json!({ "type": "integer", "minimum": 0, "maximum": 100, "description": description });
+    let minutes = |most: u32, description: &str| json!({ "type": "integer", "minimum": 0, "maximum": most, "description": description });
     vec![
-        Tool::adds("add_task", "Writes a task down today, as `kasl task add` does. To go on with a task of an earlier day give its id as `continues`: the name, the comment, the tags and the issue go over, and that day keeps the progress it had. A task of this name that today has already is not added twice. Answers with the task, as `tasks` gives it.")
+        Tool::adds("add_task", "Writes a task down today, as `kasl task add` does. To go on with a task of an earlier day give its id as `continues`: the name, the comment, the tags, the estimate and the issue go over, and that day keeps the progress it had. A task of this name that today has already is not added twice. Answers with the task, as `tasks` gives it.")
             .title("Add a task")
             .takes(json!({
                 "name": text_arg("What the task is called; needed unless `continues` is given"),
@@ -47,6 +49,8 @@ pub(super) fn tools() -> Vec<Tool> {
                 "comment": text_arg("A comment to it"),
                 "tags": names_arg("Its tags; ones there are not yet are made"),
                 "continues": { "type": "integer", "description": "The id of a task of an earlier day that this one goes on with" },
+                "estimate_minutes": minutes(MAX_ESTIMATE, "How long the person expects the whole task to take"),
+                "spent_minutes": minutes(MAX_SPENT, "How long it took today, when the person said so"),
             }), &["completeness"]),
         Tool::changes("update_task", "Changes a task, as `kasl task edit` does: only what is given changes. A task written on an earlier day tells how far it was that day; to go on with it today call `add_task` with `continues` instead. Bringing a task to 100 leaves the issue it came from as it is. Answers with the task, as `tasks` gives it.")
             .title("Change a task")
@@ -56,6 +60,8 @@ pub(super) fn tools() -> Vec<Tool> {
                 "name": text_arg("A new name"),
                 "comment": text_arg("A new comment, in place of the one it has; an empty text takes it away"),
                 "tags": names_arg("All of its tags, in place of the ones it has; an empty list takes them away"),
+                "estimate_minutes": minutes(MAX_ESTIMATE, "How long the person expects the whole task to take; 0 takes it away"),
+                "spent_minutes": minutes(MAX_SPENT, "How long it took on the day it was written, all told and not in addition; 0 takes it away"),
             }), &["id"]),
         Tool::changes("start_pause", "Starts a pause now, as `kasl pause` does. The pause lasts until the person is back at the keyboard, or until `end_pause`; with `hold` only until `end_pause`. A reason the config counts as work - a meeting - makes it time away that is work all the same. Called while a pause is on, it says anew why that one is on. Needs a day that has begun and is not over. Answers with today's pauses, as `pauses` gives them; the one going on is counted up to this moment.")
             .title("Start a pause")
@@ -162,6 +168,8 @@ fn add_task(call: &Call<'_>) -> Result<Answer> {
         completeness: percent(call).unwrap_or_default(),
         tags: tags(call),
         continues,
+        estimate: length(call, "estimate_minutes"),
+        spent: length(call, "spent_minutes"),
     })?;
     answer(format!("Added '{}'.", task.name), &json::Tasks::of(&[task]))
 }
@@ -177,9 +185,11 @@ fn update_task(call: &Call<'_>) -> Result<Answer> {
         comment: given("comment"),
         completeness: percent(call),
         tags: tags(call),
+        estimate: length(call, "estimate_minutes"),
+        spent: length(call, "spent_minutes"),
     };
     if changes == Changes::default() {
-        bail!("say what changes: `completeness`, `name`, `comment` or `tags`");
+        bail!("say what changes: `completeness`, `name`, `comment`, `tags`, `estimate_minutes` or `spent_minutes`");
     }
     let (before, after) = task::change(id, &changes)?;
     let mut done = format!("Changed '{}'.", after.name);
@@ -248,6 +258,10 @@ fn tags(call: &Call<'_>) -> Option<Vec<String>> {
 
 fn percent(call: &Call<'_>) -> Option<i32> {
     call.integer("completeness").and_then(|percent| i32::try_from(percent).ok())
+}
+
+fn length(call: &Call<'_>, key: &str) -> Option<u32> {
+    call.integer(key).and_then(|minutes| u32::try_from(minutes).ok())
 }
 
 fn id(call: &Call<'_>, key: &str) -> Result<Option<i32>> {

@@ -765,6 +765,13 @@ impl MigrationManager {
             tx.execute(crate::db::day_bounds::SCHEMA_DAY_BOUNDS, [])?;
             Ok(())
         });
+
+        // How long a task was expected to take and how long a day of it took,
+        // as somebody said; of the tasks there are, nobody has.
+        self.add_migration(32, "task_times", |tx| {
+            add_column(tx, "tasks", "estimate_minutes", "INTEGER")?;
+            add_column(tx, "tasks", "spent_minutes", "INTEGER")
+        });
     }
 
     /// Registers a single migration in the migration system.
@@ -1051,6 +1058,18 @@ pub fn needs_migration(conn: &Connection) -> Result<bool> {
     let manager = MigrationManager::new();
     let current = manager.get_current_version(conn)?;
     Ok(current < latest_version())
+}
+
+/// Adds a column where it is not there yet: a migration run again, over a
+/// schema rolled back in number only, finds its own.
+fn add_column(tx: &Transaction, table: &str, column: &str, definition: &str) -> Result<()> {
+    let is_there: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)", [table, column], |row| {
+        row.get(0)
+    })?;
+    if !is_there {
+        tx.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"), [])?;
+    }
+    Ok(())
 }
 
 /// What a kasl says of a database with a schema it does not know: how to get

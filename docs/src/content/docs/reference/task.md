@@ -24,7 +24,9 @@ kasl task add [OPTIONS]
 - `--comment <COMMENT>`: Task comment or description.
 - `-c, --completeness <COMPLETENESS>`: Completion percentage (0-100).
 - `--tags <TAGS>`: Comma-separated tags to assign. Tags are created automatically if they do not exist yet.
-- `--continues <ID>`: Go on with a task of an earlier day. Its name, comment, tags and issue come along, the other options win over them, and the earlier day keeps the progress it had. On a terminal you are asked how far it is now; elsewhere `--completeness` is required. A task written today is refused: it is edited, not continued.
+- `--continues <ID>`: Go on with a task of an earlier day. Its name, comment, tags, estimate and issue come along, the other options win over them, and the earlier day keeps the progress it had. On a terminal you are asked how far it is now; elsewhere `--completeness` is required. A task written today is refused: it is edited, not continued.
+- `--estimate <TIME>`: How long the whole task should take. See [Plan and fact](#plan-and-fact).
+- `--spent <TIME>`: How long it took today.
 - `-t, --template <TEMPLATE>`: Create from a named template.
 - `-l, --from-template`: Pick a template interactively.
 
@@ -68,8 +70,10 @@ kasl task edit [ID] [OPTIONS]
 - `--comment <COMMENT>`: A new comment; an empty one (`--comment ""`) takes it away.
 - `-c, --completeness <COMPLETENESS>`: How far it is now (0-100).
 - `--tags <TAGS>`: Comma-separated tags in place of the ones it has; an empty list takes them away.
+- `--estimate <TIME>`: How long the whole task should take; `0` takes it away.
+- `--spent <TIME>`: How long it took on the day it was written, all told; `0` takes it away.
 
-With any of the options the edit is done as said, with nothing asked, so it works from a script; what is not named stays as it is. Without them each field is asked about in turn, with its present value as the answer: name, comment and completeness, never the tags.
+With any of the options the edit is done as said, with nothing asked, so it works from a script; what is not named stays as it is. Without them each field is asked about in turn, with its present value as the answer: name, comment and completeness, never the tags or the times.
 
 An id there is no task for is an error, exit code 1.
 
@@ -101,6 +105,40 @@ kasl task find
 - Selected incomplete tasks prompt for an updated completeness percentage before insert.
 - An unfinished task whose Jira issue was resolved is marked `resolved in Jira`, ticked in advance, and proposed at 100%: the lasting form of the offer a sync makes once. See [Closing the loop](/reference/inbox/#closing-the-loop).
 - Carrying any other task taken from Jira to 100% asks what to do with its issue, as `task edit` does.
+
+## Plan and fact
+
+The watcher sees hours and not what they were for. Say how long a task should
+take and how long it took, and [`report`](/reference/report/#where-the-day-went)
+shows what the day went on:
+
+```console
+$ kasl task add --name "Calibrate the dish" -c 0 --estimate 4h
+$ kasl task edit 12 -c 60 --spent 2h30m
++---+----+---------+--------------------+------+------+--------+
+| # | ID | TASK ID | NAME               | DONE | PLAN | SPENT  |
++---+----+---------+--------------------+------+------+--------+
+| 1 | 12 | 12      | Calibrate the dish | 60%  | 4h   | 2h 30m |
++---+----+---------+--------------------+------+------+--------+
+```
+
+- **The estimate is of the whole task.** It goes along when the task is carried
+  into another day, whether by `--continues`, `task find` or the inbox, and can
+  be said anew there.
+- **The time spent is of one day.** `--spent` is what that day took all told:
+  said again it replaces what was said, and a task carried on starts its new day
+  with none. Its days are added up in the report.
+- **A time is written** `2h`, `45m`, `1h30m`, `1.5h` or `1:30`. A number alone is
+  refused, since 90 may be either, and so is `1d`, which is as long as your day
+  is.
+
+Nobody has to remember the second half: [`kasl end`](/reference/end/) asks how
+long the day's estimated tasks took. What you do not say stays unsaid. kasl does
+not share the hours out among the tasks by a guess.
+
+Neither time is sent to the [team server](/reference/server/) or to SiServer. A
+[plugin](/reference/plugin/) that is handed the day gets its tasks as `--json`
+prints them, these two included.
 
 ## Examples
 
@@ -134,6 +172,10 @@ kasl task edit 1 --completeness 80 --comment "Two files left"
 
 # Go on today with a task of an earlier day
 kasl task add --continues 1 --completeness 90
+
+# Say how long it should take, and how long it took today
+kasl task add --name "Draw the chart" --completeness 0 --estimate 3h
+kasl task edit 4 --completeness 50 --spent 1h45m
 
 # Edit several tasks interactively
 kasl task edit
@@ -169,7 +211,7 @@ Running `kasl task list` after adding one task:
 +---+----+---------+---------------+------+
 ```
 
-The `TASK ID`, `COMMENT` and `TAGS` columns only appear when at least one listed task actually has that data - an all-local, comment-less, tag-less list renders as just `#`, `ID`, `NAME`, `DONE`.
+The `TASK ID`, `COMMENT`, `PLAN`, `SPENT` and `TAGS` columns only appear when at least one listed task actually has that data - an all-local, comment-less, tag-less list renders as just `#`, `ID`, `NAME`, `DONE`.
 
 With `--plain` the same rows are tab-separated under a header row, and no
 name is cut to the terminal's width:
@@ -201,7 +243,9 @@ shape for a task:
       "comment": "backfill pending",
       "completeness": 60,
       "tags": ["backend", "db"],
-      "issue_key": null
+      "issue_key": null,
+      "estimate_seconds": 14400,
+      "spent_seconds": null
     }
   ]
 }
@@ -215,6 +259,8 @@ shape for a task:
 | `completeness` | 0-100; a task with none recorded counts as done, as the table shows it. |
 | `tags` | Tag names. |
 | `issue_key` | The inbox issue the task was [taken](/reference/inbox/#take---start-working-on-an-issue) from, whichever source listed it; `null` for a task of your own. |
+| `estimate_seconds` | How long the whole task should take, as somebody said; `null` when nobody did. |
+| `spent_seconds` | How long it took on this row's day, as somebody said; `null` when nobody did. |
 
 ## Related commands
 

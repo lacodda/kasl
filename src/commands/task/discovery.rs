@@ -358,6 +358,8 @@ pub(super) async fn handle_task_discovery(date: NaiveDate) -> Result<()> {
                     .interact_text()
                     .unwrap(),
             );
+            // What it took the day before is that day's.
+            task.spent = None;
         }
 
         let _ = Tasks::new()?.insert(&task);

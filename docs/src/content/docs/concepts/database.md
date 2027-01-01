@@ -70,12 +70,15 @@ CREATE TABLE tasks (
     comment TEXT,
     completeness INTEGER NOT NULL ON CONFLICT REPLACE DEFAULT 100,
     excluded_from_search BOOLEAN NOT NULL ON CONFLICT REPLACE DEFAULT FALSE,
-    issue_key TEXT
+    issue_key TEXT,
+    estimate_minutes INTEGER,
+    spent_minutes INTEGER
 );
 ```
 
 - `task_id` groups a task with its own history across days - it points at the id of the first task in the chain, so `task find` can offer yesterday's unfinished work and see today's progress as the same item. A task that continues nothing is its own chain (`task_id = id`); the column default of 0 is never left on a row. It is not an external reference.
 - `issue_key` is the inbox issue the task was taken from, set by `kasl inbox take`; the issue's row in `inbox` says which source it came from. The `UPDATE` behind `kasl task edit` does not list this column, so renaming a task cannot detach it from its issue.
+- `estimate_minutes` is how long the whole task should take, and `spent_minutes` how long it took on the day of this row, as somebody [said](/reference/task/#plan-and-fact); both are empty when nobody did. A new row of a chain takes the estimate of the row before it.
 - A removed task leaves this table: `kasl task remove` moves the row to [`trash`](#trash), where `kasl undo` finds it. There is no "deleted" mark to filter on.
 
 #### `tags`
@@ -344,6 +347,19 @@ CREATE TABLE day_notes (
 );
 ```
 
+#### `day_bounds`
+Where a [day ends](/concepts/configuration/#where-a-day-ends), by the date it holds from:
+```sql
+CREATE TABLE day_bounds (
+    date TEXT NOT NULL,
+    begins TEXT NOT NULL,
+    only_this INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (date, only_this)
+);
+```
+
+- `begins` is the time of day that `date` begins at, and every later date until another row says otherwise; with `only_this` set, that date alone, pushed on because the evening before it was still being worked. With no rows a day runs from midnight to midnight, as every day recorded before the boundary was there is read.
+
 #### `held_toasts`
 What the inbox had to say in the [quiet hours](/concepts/configuration/#quiet-hours), one row per issue until they end:
 ```sql
@@ -427,6 +443,8 @@ Schema history, in order:
 28. `day_notes`
 29. `server_days` - `server_days`, and `asked` on `server_outbox`
 30. `report_outbox`
+31. `day_bounds`
+32. `task_times` - `estimate_minutes` and `spent_minutes` on `tasks`
 
 Each migration runs inside a transaction; a failure rolls back that migration.
 

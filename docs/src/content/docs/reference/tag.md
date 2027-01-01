@@ -79,13 +79,18 @@ Removing a tag unassigns it from every task that carries it; the tasks themselve
 
 ## Assigning tags to tasks
 
-Tags are assigned only when a task is created, via `kasl task add --tags`:
+Tags are given to a task as it is created, with `kasl task add --tags`:
 
 ```bash
 kasl task add --name "Fix login bug" --tags "urgent,bug"
 ```
 
-There is no way to add or remove tags on an existing task - `kasl task edit` only changes name, comment, and completeness.
+An existing task gets others with `kasl task edit`. The list stands in place of the tags it has, and an empty one takes them away:
+
+```bash
+kasl task edit 3 --tags "urgent,backend"
+kasl task edit 3 --tags ""
+```
 
 ## Filtering by tag
 
@@ -164,7 +169,9 @@ $ kasl tag remove urgent -y
       "comment": "backfill pending",
       "completeness": 60,
       "tags": ["backend", "db"],
-      "issue_key": null
+      "issue_key": null,
+      "estimate_seconds": 14400,
+      "spent_seconds": null
     }
   ]
 }

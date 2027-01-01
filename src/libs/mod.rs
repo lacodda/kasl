@@ -35,6 +35,7 @@ pub mod day_end;
 pub mod day_upload;
 pub mod demo;
 pub mod detached;
+pub mod effort;
 pub mod export;
 pub mod formatter;
 pub mod hotkey;

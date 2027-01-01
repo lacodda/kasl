@@ -64,6 +64,9 @@ pub enum Message {
     TasksNotFoundSad,
     #[display("Tasks:")]
     TasksHeader,
+    /// Over the lines of what the day's work went on.
+    #[display("Where the day went:")]
+    WhereTheDayWent,
     /// Over the table of the day's commits.
     #[display("Commits:")]
     CommitsHeader,
@@ -159,6 +162,9 @@ pub enum Message {
     TasksLeftOpen,
     #[display("Which of these are done? Space marks, Enter goes on")]
     PromptTasksDone,
+    /// How long a planned task took today, asked as the day ends.
+    #[display("How long did '{name}' take today? {estimate} planned; Enter leaves it unsaid")]
+    PromptTaskSpent { name: String, estimate: String },
     /// The question about open tasks could not be asked: why.
     #[display("The open tasks are left as they are: {_0}")]
     TasksLeftAsTheyAre(String),

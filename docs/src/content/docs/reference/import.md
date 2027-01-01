@@ -103,7 +103,8 @@ kasl import clockify.csv --date-order dmy
   day it has entries - the chain [`task`](/reference/task/) shows - done, at
   the time its first entry of the day began. An entry with no description is
   named by its tracker task, or else its project; one with none of them adds
-  its time to the day and no task.
+  its time to the day and no task. How long its entries of a day were together
+  is what the task [took that day](/reference/report/#where-the-day-went).
 - **Tags**: a task's project, and the tags of its entries. Tags kasl already
   has are reused by name; new ones are made without a colour.
 

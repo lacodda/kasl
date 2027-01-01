@@ -48,6 +48,10 @@ pub struct Task {
     pub tags: Vec<String>,
     /// The Jira issue the task was taken from.
     pub issue_key: Option<String>,
+    /// How long the whole task was expected to take; `null` when nobody said.
+    pub estimate_seconds: Option<i64>,
+    /// How long it took on this day; `null` when nobody said.
+    pub spent_seconds: Option<i64>,
 }
 
 impl From<&crate::libs::task::Task> for Task {
@@ -63,6 +67,8 @@ impl From<&crate::libs::task::Task> for Task {
             completeness: task.completeness.unwrap_or(100),
             tags: task.tags.iter().map(|tag| tag.name.clone()).collect(),
             issue_key: task.issue_key.clone(),
+            estimate_seconds: task.estimate.map(|minutes| i64::from(minutes) * 60),
+            spent_seconds: task.spent.map(|minutes| i64::from(minutes) * 60),
         }
     }
 }

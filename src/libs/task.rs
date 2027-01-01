@@ -65,6 +65,8 @@ use chrono::NaiveDate;
 ///     excluded_from_search: None,
 ///     tags: vec![],
 ///     issue_key: Some(jira_issue.key),
+///     estimate: None,
+///     spent: None,
 /// };
 /// # let _ = jira_task;
 /// ```
@@ -105,6 +107,13 @@ pub struct Task {
     /// inbox. The key also opens the task's name, but only this field survives
     /// a rename.
     pub issue_key: Option<String>,
+
+    /// How long the whole task was expected to take, in minutes. Goes along
+    /// when the task is carried into another day.
+    pub estimate: Option<u32>,
+
+    /// How long it took on the day of this row, in minutes, as somebody said.
+    pub spent: Option<u32>,
 }
 
 impl Task {
@@ -150,6 +159,8 @@ impl Task {
             excluded_from_search: None,
             tags: Vec::new(),
             issue_key: None,
+            estimate: None,
+            spent: None,
         }
     }
 
@@ -161,7 +172,7 @@ impl Task {
 
     /// Copies `name`, `comment` and `completeness` from `other`, keeping
     /// identity fields (`id`, `task_id`, `timestamp`, search flag, tags,
-    /// `issue_key`).
+    /// `issue_key`), the estimate and the time spent.
     ///
     /// ```rust,no_run
     /// # fn f() -> anyhow::Result<()> {

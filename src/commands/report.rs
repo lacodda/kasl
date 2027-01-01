@@ -203,6 +203,10 @@ fn display_daily_report(date: NaiveDate, json: bool) -> Result<()> {
 
     View::report(workday, &day.intervals, &day.work, &day.productivity.unwrap_or_default(), &day.tasks)?;
 
+    if let Some(went) = day.went()? {
+        View::day_went(&went, &day.tasks, &day.work);
+    }
+
     // For the eye only. The day's JSON document is what plugins are handed, and
     // a commit is not to leave the machine that way.
     let bounds = DayBounds::read()?;

@@ -56,7 +56,8 @@ One invented person's work on one invented product:
 - **Pauses** - lunch every day, a longer break most afternoons, and the short
   absences productivity is measured by.
 - **Tasks** - two pieces of work in hand at a time, each carried over its days
-  from a first quarter to done, with tags and comments; a code review twice a
+  from a first quarter to done, with tags and comments, a plan and the time each
+  day took; a code review twice a
   week, planning and a retrospective every other week.
 - **An inbox** - issues of a project called `ORBIT`: three that arrived today,
   one pinned, one whose status changed, one asleep, one dismissed, the ones in
@@ -65,28 +66,35 @@ One invented person's work on one invented product:
 
 ```console
 $ kasl demo report --last
-Report for November 24, 2026
+Report for December 31, 2026
 
 +--------------+-------+-------+----------+
 | ID           | START | END   | DURATION |
 +--------------+-------+-------+----------+
-| 1            | 09:29 | 12:36 | 03:07    |
-| 2            | 13:18 | 16:04 | 02:46    |
-| 3            | 16:27 | 17:54 | 01:27    |
+| 1            | 09:20 | 12:39 | 03:19    |
+| 2            | 13:28 | 18:23 | 04:54    |
 |              |       |       |          |
-| TOTAL        |       |       | 07:20    |
-| PRODUCTIVITY |       |       | 96.2%    |
+| TOTAL        |       |       | 08:14    |
+| PRODUCTIVITY |       |       | 96.4%    |
 +--------------+-------+-------+----------+
 
 Tasks:
 
-+---+----+---------+-------------------------------------+-------------------+------+--------------+
-| # | ID | TASK ID | NAME                                | COMMENT           | DONE | TAGS         |
-+---+----+---------+-------------------------------------+-------------------+------+--------------+
-| 1 | 90 | 90      | Code review                         |                   | 100% | review       |
-| 2 | 91 | 85      | ORBIT-449 Orbit refresh fails with… | keep the last go… | 100% | backend, bug |
-| 3 | 92 | 86      | ORBIT-452 Group stations by region  |                   | 100% | frontend     |
-+---+----+---------+-------------------------------------+-------------------+------+--------------+
++---+----+---------+----------------------------+---------------+------+------+--------+-----------+
+| # | ID | TASK ID | NAME                       | COMMENT       | DONE | PLAN | SPENT  | TAGS      |
++---+----+---------+----------------------------+---------------+------+------+--------+-----------+
+| 1 | 93 | 93      | Code review                |               | 100% |      | 45m    | review    |
+| 2 | 94 | 91      | Profile the predictor      | half the tim… | 100% | 5h   | 2h     | backend,… |
+| 3 | 95 | 92      | ORBIT-455 Signal strength… |               | 50%  | 10h  | 2h 55m | backend,… |
++---+----+---------+----------------------------+---------------+------+------+--------+-----------+
+
+Where the day went:
+
+  2h 55m  ORBIT-455 Signal strength history - 4h 55m of 10h planned
+  2h      Profile the predictor - 5h 15m of 5h planned, 15m over
+  45m     Code review
+  2h 34m  not said
+ℹ️ 8 in the inbox (3 new, 1 taken)
 ```
 
 The weeks are generated, not shipped: a day's hours depend on its date alone,

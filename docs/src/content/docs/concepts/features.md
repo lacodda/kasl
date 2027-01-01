@@ -119,6 +119,8 @@ kasl tag add "urgent" --color "red"
 
 Completeness is a 0-100 percentage: 0 means not started, 100 means done, anything between is in progress.
 
+Say how long a task should take, `--estimate 4h`, and how long it took, `--spent 2h30m`, and the [report](/reference/report/#where-the-day-went) shows what the day went on, which task ran over its plan, and how many hours nobody accounted for. See [Plan and fact](/reference/task/#plan-and-fact).
+
 ## Reporting
 
 ```bash

@@ -43,3 +43,4 @@ Technical decisions that shape kasl, in the order they were made. Format: Contex
 | [0037](0037-two-channels-and-a-database-from-the-future.md) | Two channels for updates, and a database from the future is left alone | accepted |
 | [0038](0038-a-day-ends-when-its-work-does.md) | A day ends at a boundary after midnight, and a look in the night is no work | accepted |
 | [0039](0039-commits-are-read-here-and-only-shown.md) | Commits are read from this disk, and only shown | accepted |
+| [0040](0040-the-time-a-task-took-is-said-not-guessed.md) | The time a task took is said, not guessed | accepted |

@@ -91,8 +91,8 @@ To take something back: a pause is removed by [`kasl pauses remove`](/reference/
 | `tasks` | At most one of `date`, `all`, `incomplete`, `tag` and `ids`; today's tasks when none is given |
 | `inbox` | The flags of [`inbox list`](/reference/inbox/), under the same names: `limit`, `all`, `snoozed`, `dismissed`, `since`, `new`, `changed`, `min_score`, `priority`, `status`, `type`, `project`, `sort`, `preset`. `status`, `type` and `project` take a list |
 | `issue` | `key`, as `KA-12`; `why` |
-| `add_task` | `completeness`, 0-100, and either `name` or `continues` - the id of an earlier day's task; `comment`, `tags` |
-| `update_task` | `id`, and what changes: `completeness`, `name`, `comment`, `tags`. An empty `comment` or an empty list of `tags` takes them away |
+| `add_task` | `completeness`, 0-100, and either `name` or `continues` - the id of an earlier day's task; `comment`, `tags`, `estimate_minutes`, `spent_minutes` |
+| `update_task` | `id`, and what changes: `completeness`, `name`, `comment`, `tags`, `estimate_minutes`, `spent_minutes`. An empty `comment`, an empty list of `tags` or a time of 0 takes it away |
 | `start_pause` | `reason`, `work` - count it as work, `hold` - last until `end_pause` even while you type; all optional |
 | `end_pause` | None |
 | `add_pause` | `minutes`; `start` as `HH:MM`, or it ended just now; `date`, `reason`, `work` |

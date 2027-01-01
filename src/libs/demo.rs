@@ -197,6 +197,11 @@ pub struct TaskRow {
     pub completeness: i32,
     pub issue_key: Option<String>,
     pub tags: &'static [&'static str],
+    /// How long the whole task should take, in minutes.
+    pub estimate: Option<u32>,
+    /// What it took of the day, in minutes; said as a day ends, so a day still
+    /// running has none.
+    pub spent: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -524,9 +529,18 @@ impl Demo {
         let mut chains: std::collections::HashMap<usize, i64> = std::collections::HashMap::new();
         for row in &self.tasks {
             tx.execute(
-                "INSERT INTO tasks (task_id, timestamp, name, comment, completeness, excluded_from_search, issue_key)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
-                params![chains.get(&row.chain), moment(&row.at), row.name, row.comment, row.completeness, row.issue_key],
+                "INSERT INTO tasks (task_id, timestamp, name, comment, completeness, excluded_from_search, issue_key, estimate_minutes, spent_minutes)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8)",
+                params![
+                    chains.get(&row.chain),
+                    moment(&row.at),
+                    row.name,
+                    row.comment,
+                    row.completeness,
+                    row.issue_key,
+                    row.estimate,
+                    row.spent
+                ],
             )?;
             let id = tx.last_insert_rowid();
             if let std::collections::hash_map::Entry::Vacant(first) = chains.entry(row.chain) {
@@ -719,9 +733,11 @@ fn schedule(days: &[Day], now: NaiveDateTime) -> (Vec<TaskRow>, Vec<(u32, NaiveD
             this
         };
 
+        let over = day.end.is_some();
+        let hour = over.then_some(60);
         match day.date.weekday() {
-            Weekday::Mon if day.date.iso_week().week() % 2 == 0 => rows.push(meeting(&mut next_chain, stamp(), "Sprint planning")),
-            Weekday::Fri if day.date.iso_week().week() % 2 == 1 => rows.push(meeting(&mut next_chain, stamp(), "Team retrospective")),
+            Weekday::Mon if day.date.iso_week().week() % 2 == 0 => rows.push(meeting(&mut next_chain, stamp(), "Sprint planning", hour)),
+            Weekday::Fri if day.date.iso_week().week() % 2 == 1 => rows.push(meeting(&mut next_chain, stamp(), "Team retrospective", hour)),
             Weekday::Tue | Weekday::Thu => rows.push(TaskRow {
                 chain: {
                     next_chain += 1;
@@ -733,6 +749,8 @@ fn schedule(days: &[Day], now: NaiveDateTime) -> (Vec<TaskRow>, Vec<(u32, NaiveD
                 completeness: 100,
                 issue_key: None,
                 tags: &["review"],
+                estimate: None,
+                spent: over.then_some(45),
             }),
             _ => {}
         }
@@ -751,6 +769,9 @@ fn schedule(days: &[Day], now: NaiveDateTime) -> (Vec<TaskRow>, Vec<(u32, NaiveD
                 completeness: (piece.done * 100 / piece.work.days) as i32,
                 issue_key: key,
                 tags: piece.work.tags,
+                estimate: Some(piece.work.days * 150),
+                // Uneven, and the same whenever the demo is built.
+                spent: over.then(|| [140, 195, 120, 175][(piece.chain + piece.done as usize) % 4]),
             });
         }
         // Today's work is in hand, however far it got: nothing is finished on a day still running.
@@ -773,7 +794,7 @@ fn schedule(days: &[Day], now: NaiveDateTime) -> (Vec<TaskRow>, Vec<(u32, NaiveD
     (rows, in_hand, finished)
 }
 
-fn meeting(next_chain: &mut usize, at: NaiveDateTime, name: &str) -> TaskRow {
+fn meeting(next_chain: &mut usize, at: NaiveDateTime, name: &str, spent: Option<u32>) -> TaskRow {
     *next_chain += 1;
     TaskRow {
         chain: *next_chain - 1,
@@ -783,6 +804,8 @@ fn meeting(next_chain: &mut usize, at: NaiveDateTime, name: &str) -> TaskRow {
         completeness: 100,
         issue_key: None,
         tags: &["meeting"],
+        estimate: None,
+        spent,
     }
 }
 

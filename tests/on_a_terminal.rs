@@ -161,8 +161,10 @@ fn ending_the_day_asks_which_open_tasks_are_done() {
     a_day_with(&[("Fix the login", 100), ("Draw the chart", 40), ("Order the parts", 10)]);
 
     let terminal = Terminal::run(dir.path(), &["end"]);
-    let screen = terminal.shows("Which of these are done?");
-    assert!(screen.contains("Draw the chart (40%)") && screen.contains("Order the parts (10%)"), "{screen}");
+    terminal.shows("Which of these are done?");
+    // The list is drawn a line at a time: whole once its last one is there.
+    let screen = terminal.shows("Order the parts (10%)");
+    assert!(screen.contains("Draw the chart (40%)"), "{screen}");
     assert!(!screen.contains("Fix the login"), "a finished task is not asked about:\n{screen}");
     assert!(
         Workdays::new().unwrap().fetch(Local::now().date_naive()).unwrap().unwrap().end.is_some(),
@@ -196,6 +198,33 @@ fn enter_on_the_question_about_tasks_changes_none() {
     // And whoever wants no questions gets none.
     let screen = Terminal::run(dir.path(), &["end", "--no-ask"]).ends();
     assert!(screen.contains("Still open") && !screen.contains("Which of these"), "{screen}");
+}
+
+#[test]
+#[serial]
+fn ending_the_day_asks_how_long_a_planned_task_took() {
+    let dir = sandbox();
+    a_day_with(&[("Fix the login", 100), ("Draw the chart", 100), ("Order the parts", 100)]);
+    let mut tasks = Tasks::new().unwrap();
+    for (mut task, minutes) in tasks.fetch(TaskFilter::All).unwrap().into_iter().zip([Some(120), None, Some(60)]) {
+        task.estimate = minutes;
+        tasks.update(&task).unwrap();
+    }
+
+    let terminal = Terminal::run(dir.path(), &["end"]);
+    terminal.shows("How long did 'Fix the login' take today? 2h planned");
+    // What cannot be read is asked again and not taken for something else.
+    terminal.press("90");
+    terminal.press(ENTER);
+    terminal.shows("has no unit");
+    terminal.press("90m");
+    terminal.press(ENTER);
+    terminal.shows("How long did 'Order the parts' take today? 1h planned");
+    terminal.press(ENTER);
+    let screen = terminal.ends();
+    assert!(!screen.contains("'Draw the chart' take"), "nobody planned it:\n{screen}");
+    let spent: Vec<Option<u32>> = tasks.fetch(TaskFilter::All).unwrap().iter().map(|task| task.spent).collect();
+    assert_eq!(spent, [Some(90), None, None], "{screen}");
 }
 
 /// Wednesday, August 12, 2026, from 09:00 to 18:00, with a quiet the watcher

@@ -22,6 +22,7 @@ use crate::msg_error_anyhow;
 use anyhow::Result;
 use chrono::{Days, Local, NaiveDate};
 use rusqlite::{Connection, Statement, ToSql, params};
+use std::collections::HashMap;
 use std::vec;
 
 const SCHEMA_TASKS: &str = "CREATE TABLE IF NOT EXISTS tasks (
@@ -34,8 +35,13 @@ const SCHEMA_TASKS: &str = "CREATE TABLE IF NOT EXISTS tasks (
     excluded_from_search BOOLEAN NOT NULL ON CONFLICT REPLACE DEFAULT FALSE
 );";
 
-const INSERT_TASK: &str = "INSERT INTO tasks (task_id, timestamp, name, comment, completeness, excluded_from_search, issue_key) VALUES
-    (?, datetime(CURRENT_TIMESTAMP, 'localtime'), ?, ?, ?, ?, ?) RETURNING id";
+// A day that goes on with a task has its estimate, whichever way it got there,
+// unless it says its own; 0 says there is none.
+const INSERT_TASK: &str =
+    "INSERT INTO tasks (task_id, timestamp, name, comment, completeness, excluded_from_search, issue_key, estimate_minutes, spent_minutes) VALUES
+    (?1, datetime(CURRENT_TIMESTAMP, 'localtime'), ?2, ?3, ?4, ?5, ?6,
+     NULLIF(COALESCE(?7, (SELECT estimate_minutes FROM tasks WHERE task_id = ?1 AND task_id <> 0 ORDER BY timestamp DESC, id DESC LIMIT 1)), 0),
+     NULLIF(?8, 0)) RETURNING id";
 const UPDATE_TASK_ID: &str = "UPDATE tasks SET task_id = ? WHERE id = ?";
 const SELECT_TASKS: &str = "SELECT * FROM tasks";
 // Between the day's bounds: a task written at one in the morning is the day before's.
@@ -63,7 +69,9 @@ const WHERE_ISSUE_KEY: &str = "WHERE issue_key = ?1";
 const WHERE_TAG: &str = "WHERE task_id IN (SELECT tt.task_id FROM task_tags tt JOIN tags t ON tt.tag_id = t.id WHERE t.name = ?1)";
 const WHERE_TAGS: &str = "WHERE task_id IN (SELECT tt.task_id FROM task_tags tt JOIN tags t ON tt.tag_id = t.id WHERE t.name IN";
 const SELECT_COUNT_BY_ID: &str = "SELECT COUNT(*) FROM tasks WHERE id = ?";
-const UPDATE_TASK: &str = "UPDATE tasks SET name = ?, comment = ?, completeness = ? WHERE id = ?";
+const UPDATE_TASK: &str =
+    "UPDATE tasks SET name = ?1, comment = ?2, completeness = ?3, estimate_minutes = NULLIF(?4, 0), spent_minutes = NULLIF(?5, 0) WHERE id = ?6";
+const SPENT_BEFORE: &str = "SELECT COALESCE(SUM(spent_minutes), 0) FROM tasks WHERE task_id = ?1 AND datetime(timestamp) < ?2";
 
 /// Task table access; remembers the last inserted id for chaining.
 #[derive(Debug)]
@@ -117,7 +125,9 @@ impl Tasks {
                 task.comment,
                 task.completeness,
                 task.excluded_from_search,
-                task.issue_key
+                task.issue_key,
+                task.estimate,
+                task.spent
             ],
             |row| row.get(0),
         )?;
@@ -213,6 +223,8 @@ impl Tasks {
                 // By name, not position: a migration that adds or drops a
                 // column would shift it.
                 issue_key: row.get("issue_key")?,
+                estimate: row.get("estimate_minutes")?,
+                spent: row.get("spent_minutes")?,
                 tags: vec![], // Tags will be populated in the next step
             })
         })?;
@@ -315,13 +327,26 @@ impl Tasks {
     pub fn update(&mut self, task: &Task) -> Result<()> {
         let id = task.id.ok_or_else(|| msg_error_anyhow!(Message::NoIdSet))?;
 
-        let affected = self.conn.execute(UPDATE_TASK, params![task.name, task.comment, task.completeness, id])?;
+        let affected = self
+            .conn
+            .execute(UPDATE_TASK, params![task.name, task.comment, task.completeness, task.estimate, task.spent, id])?;
 
         if affected == 0 {
             return Err(msg_error_anyhow!(Message::TaskUpdateFailed));
         }
 
         Ok(())
+    }
+
+    /// How many minutes each of these chains took on the days before `date`,
+    /// as far as somebody said.
+    pub fn spent_before(&self, chains: &[i32], date: NaiveDate) -> Result<HashMap<i32, u32>> {
+        let begins = stamp(DayBounds::read_in(&self.conn)?.begins(date));
+        let mut asked = self.conn.prepare(SPENT_BEFORE)?;
+        chains
+            .iter()
+            .map(|chain| Ok((*chain, asked.query_row(params![chain, begins], |row| row.get(0))?)))
+            .collect()
     }
 
     /// Fetches one task by id, tags included.

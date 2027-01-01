@@ -46,6 +46,30 @@ kasl report --month
 kasl report --send --show
 ```
 
+## Where the day went
+
+When you said how long a task took, with [`kasl task edit
+--spent`](/reference/task/#plan-and-fact) or as [`kasl end`](/reference/end/)
+asked, the report adds the day up under its tasks:
+
+```
+Where the day went:
+
+  3h      Calibrate the dish - 5h of 4h planned, 1h over
+  1h      meeting
+  30m     Answer the letters
+  3h 10m  not said
+```
+
+The longest comes first. A task with an estimate is held to it by all its days
+up to this one. Time away that [counts as work](/reference/pauses/) is in the
+list by its reason. What is left is the work nobody said anything of: kasl
+shows it as that and shares it out among no tasks. When the times come to more
+than was worked, the report says by how much.
+
+A day [imported](/reference/import/) from a time tracker has it from the
+tracker's own entries.
+
 ## Commits
 
 With [`git.repositories`](/concepts/configuration/#git) set, a table of your
@@ -342,7 +366,9 @@ every kasl document keeps are in
       "comment": "backfill pending",
       "completeness": 60,
       "tags": ["backend", "db"],
-      "issue_key": null
+      "issue_key": null,
+      "estimate_seconds": 14400,
+      "spent_seconds": null
     }
   ],
   "inbox": { "total": 3, "fresh": 1, "taken": 1 },

@@ -40,7 +40,8 @@ use crate::libs::anon;
 use crate::libs::calendar::Calendar;
 use crate::libs::commits::Commit;
 use crate::libs::copies::{Copy, Holds};
-use crate::libs::formatter::{format_duration, format_size, terminal_cols};
+use crate::libs::effort::{self, DayWent, What};
+use crate::libs::formatter::{format_duration, format_size, format_span, terminal_cols};
 use crate::libs::messages::Message;
 use crate::libs::output;
 use crate::libs::pause::Pause;
@@ -53,6 +54,11 @@ use chrono::{Duration, Local, NaiveDate, TimeDelta};
 use prettytable::{Cell, Row, Table, row};
 use std::collections::HashMap;
 use unicode_width::UnicodeWidthStr;
+
+/// Minutes as a cell has them, empty where nobody said.
+fn time_cell(minutes: Option<u32>) -> String {
+    minutes.map(effort::said).unwrap_or_default()
+}
 
 /// A utility struct for rendering application data to the console.
 ///
@@ -71,6 +77,8 @@ impl View {
         let show_task_id = tasks.iter().any(|t| t.task_id.is_some_and(|id| id != 0));
         let show_comment = tasks.iter().any(|t| !t.comment.trim().is_empty());
         let show_tags = tasks.iter().any(|t| !t.tags.is_empty());
+        let show_plan = tasks.iter().any(|t| t.estimate.is_some());
+        let show_spent = tasks.iter().any(|t| t.spent.is_some());
 
         let idx_width = tasks.len().to_string().width().max("#".width());
         let id_width = tasks.iter().map(|t| t.id.unwrap_or(0).to_string().width()).max().unwrap_or(1).max("ID".width());
@@ -99,6 +107,16 @@ impl View {
         }
 
         let mut fixed_content = idx_width + id_width + done_width;
+        // How long it should take and took: as wide as the longest said.
+        for (shown, title, of) in [
+            (show_plan, "PLAN", (|t| t.estimate) as fn(&Task) -> Option<u32>),
+            (show_spent, "SPENT", |t| t.spent),
+        ] {
+            if shown {
+                num_cols += 1;
+                fixed_content += tasks.iter().map(|t| time_cell(of(t)).width()).max().unwrap_or(0).max(title.width());
+            }
+        }
         if show_task_id {
             fixed_content += task_id_width;
         }
@@ -134,6 +152,12 @@ impl View {
             titles.push(Cell::new("COMMENT"));
         }
         titles.push(Cell::new("DONE"));
+        if show_plan {
+            titles.push(Cell::new("PLAN"));
+        }
+        if show_spent {
+            titles.push(Cell::new("SPENT"));
+        }
         if show_tags {
             titles.push(Cell::new("TAGS"));
         }
@@ -149,6 +173,12 @@ impl View {
                 cells.push(Cell::new(&output::fit(task.comment.trim(), comment_width)));
             }
             cells.push(Cell::new(&format!("{}%", task.completeness.unwrap_or(100))));
+            if show_plan {
+                cells.push(Cell::new(&time_cell(task.estimate)));
+            }
+            if show_spent {
+                cells.push(Cell::new(&time_cell(task.spent)));
+            }
             if show_tags {
                 let tags_str = task.tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
                 cells.push(Cell::new(&output::fit(&tags_str, tags_width)));
@@ -194,6 +224,37 @@ impl View {
         }
 
         Ok(())
+    }
+
+    /// Says what the day's work went on, under its table: the time, the thing,
+    /// and how a task stands against its plan.
+    pub fn day_went(went: &DayWent, tasks: &[Task], worked: &TimeDelta) {
+        let mut lines: Vec<(String, String, Option<String>)> = went
+            .parts
+            .iter()
+            .map(|part| {
+                let (what, standing) = match &part.what {
+                    What::Task { at, estimate, so_far } => (anon::task(&tasks[*at]).name.clone(), effort::standing(*estimate, *so_far, part.took)),
+                    What::Away(Some(reason)) => (anon::reason(reason).into_owned(), None),
+                    What::Away(None) => ("away, counted as work".to_string(), None),
+                };
+                (format_span(&part.took), what, standing)
+            })
+            .collect();
+        if went.unsaid.num_minutes() > 0 {
+            lines.push((format_span(&went.unsaid), "not said".to_string(), None));
+        }
+
+        msg_print!(Message::WhereTheDayWent, true);
+        let widest = lines.iter().map(|(took, ..)| took.width()).max().unwrap_or(0);
+        for (took, what, standing) in lines {
+            let standing = standing.map(|standing| format!(" - {standing}")).unwrap_or_default();
+            let room = terminal_cols().saturating_sub(widest + 4 + standing.width()).max(20);
+            msg_print!(format!("  {took:widest$}  {}{standing}", output::fit(&what, room)));
+        }
+        if went.over.num_minutes() > 0 {
+            msg_print!(format!("  That is {} more than the {} worked.", format_span(&went.over), format_span(worked)));
+        }
     }
 
     /// Displays the commits of a day, by repository.
@@ -393,8 +454,8 @@ impl View {
     pub fn import_days(plan: &crate::libs::import::plan::Plan, monitor: &crate::libs::config::MonitorConfig) -> Result<()> {
         // A task's row is at the beginning of an entry, and the day has it.
         let mut tasks_on: HashMap<NaiveDate, usize> = HashMap::new();
-        for at in plan.tasks.iter().flat_map(|task| &task.rows) {
-            if let Some(day) = plan.days.iter().rfind(|day| day.start <= *at) {
+        for row in plan.tasks.iter().flat_map(|task| &task.rows) {
+            if let Some(day) = plan.days.iter().rfind(|day| day.start <= row.at) {
                 *tasks_on.entry(day.date).or_default() += 1;
             }
         }

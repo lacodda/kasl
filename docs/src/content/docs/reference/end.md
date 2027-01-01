@@ -44,15 +44,19 @@ This week: 23h 35m worked. Norm 40h: 16h 25m to go, 7m ahead so far.
    task taken from the inbox is then asked about once more, as
    [`task edit`](/reference/task/) does: whether to close its issue too. Enter
    with nothing marked leaves everything as it is.
-4. **The plugins are told.** Every plugin that is set up and hears
+4. **The planned tasks are asked about.** How long each task of the day that has
+   an [estimate](/reference/task/#plan-and-fact) took today, unless you said so
+   already: `1h30m`, or Enter to leave it unsaid. With no estimates there is no
+   question.
+5. **The plugins are told.** Every plugin that is set up and hears
    `workday_end` is handed the day, as `kasl report --json` prints it, with the
    end and your answers in it. A plugin that fails is a warning, and the day
    stays ended.
-5. **The team server gets the day**, when this machine is connected to one and
+6. **The team server gets the day**, when this machine is connected to one and
    [finished days go by themselves](/reference/server/#kasl-server-days). That
    was agreed to when it was connected, so it is not asked about. A server that
    does not answer in five seconds is left, and the day goes later.
-6. **The report is offered**, when there is somewhere to send it - SiServer, or
+7. **The report is offered**, when there is somewhere to send it - SiServer, or
    a [plugin](/reference/plugin/) that hears `report_ready` - and no channel has
    taken the day yet. Enter alone sends nothing. `y` sends it the way
    [`report --send`](/reference/report/#sending) does. A day that cannot be sent

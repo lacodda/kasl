@@ -32,7 +32,7 @@ use crate::{
     db::tasks::Tasks,
     db::templates::Templates,
     libs::{
-        jira_bridge, json,
+        effort, jira_bridge, json,
         messages::Message,
         output::{self, Format},
         pick,
@@ -132,6 +132,14 @@ pub struct AddArgs {
     #[arg(long, value_name = "ID", conflicts_with_all = ["template", "from_template"])]
     continues: Option<i32>,
 
+    /// How long the whole task should take: 2h, 45m, 1h30m
+    #[arg(long, value_name = "TIME", value_parser = effort::estimate)]
+    estimate: Option<u32>,
+
+    /// How long it took today: 2h, 45m, 1h30m
+    #[arg(long, value_name = "TIME", value_parser = effort::spent)]
+    spent: Option<u32>,
+
     /// Create from a named template
     #[arg(long, short = 't')]
     template: Option<String>,
@@ -163,6 +171,14 @@ pub struct EditArgs {
     /// Comma-separated tags in place of the ones it has; an empty list takes them away
     #[arg(long, requires = "id")]
     tags: Option<String>,
+
+    /// How long the whole task should take: 2h, 45m, 1h30m; 0 takes it away
+    #[arg(long, value_name = "TIME", requires = "id", value_parser = effort::estimate)]
+    estimate: Option<u32>,
+
+    /// How long it took on its day, all told: 2h, 45m, 1h30m; 0 takes it away
+    #[arg(long, value_name = "TIME", requires = "id", value_parser = effort::spent)]
+    spent: Option<u32>,
 }
 
 impl EditArgs {
@@ -173,6 +189,8 @@ impl EditArgs {
             comment: self.comment.clone(),
             completeness: self.completeness,
             tags: self.tags.as_deref().map(listed),
+            estimate: self.estimate,
+            spent: self.spent,
         };
         (changes != Changes::default()).then_some(changes)
     }
@@ -331,12 +349,18 @@ pub(crate) struct Entry {
     pub tags: Option<Vec<String>>,
     /// The task of an earlier day that this one carries on.
     pub continues: Option<i32>,
+    /// In minutes; 0 is none. One that carries another on has that one's
+    /// unless told.
+    pub estimate: Option<u32>,
+    /// What it took of today, in minutes.
+    pub spent: Option<u32>,
 }
 
 /// Writes a task down today, for the command and for an assistant alike.
 ///
 /// One that carries another on joins its chain: the name, the comment, the
-/// tags and the issue go over, and the earlier day keeps what it had.
+/// tags, the estimate and the issue go over, and the earlier day keeps what it
+/// had.
 pub(crate) fn write_down(entry: Entry) -> Result<Task> {
     let mut tasks = Tasks::new()?;
     let before = match entry.continues {
@@ -352,6 +376,8 @@ pub(crate) fn write_down(entry: Entry) -> Result<Task> {
         task_id: before.as_ref().and_then(Task::chain),
         issue_key: before.as_ref().and_then(|before| before.issue_key.clone()),
         excluded_from_search: before.as_ref().and_then(|before| before.excluded_from_search),
+        estimate: entry.estimate.or(before.as_ref().and_then(|before| before.estimate)),
+        spent: entry.spent,
         ..Task::new(
             &kept(entry.name, |before| &before.name),
             &kept(entry.comment, |before| &before.comment),
@@ -389,6 +415,10 @@ pub(crate) struct Changes {
     pub completeness: Option<i32>,
     /// All of its tags, in place of the ones it has.
     pub tags: Option<Vec<String>>,
+    /// In minutes; 0 takes it away.
+    pub estimate: Option<u32>,
+    /// What it took of its day, in minutes; 0 takes it away.
+    pub spent: Option<u32>,
 }
 
 /// Changes a task, for the command and for an assistant alike. Gives back how
@@ -407,6 +437,8 @@ pub(crate) fn change(id: i32, changes: &Changes) -> Result<(Task, Task)> {
         after.comment = collapse_whitespace(comment);
     }
     after.completeness = changes.completeness.or(before.completeness);
+    after.estimate = changes.estimate.or(before.estimate);
+    after.spent = changes.spent.or(before.spent);
     tasks.update(&after)?;
     if let Some(tags) = &changes.tags {
         retag(id, tags)?;
@@ -520,6 +552,8 @@ async fn handle_task_creation(task_args: AddArgs) -> Result<()> {
         completeness,
         tags,
         continues: None,
+        estimate: task_args.estimate,
+        spent: task_args.spent,
     })?)
 }
 
@@ -554,6 +588,8 @@ async fn handle_carrying_on(id: i32, args: AddArgs) -> Result<()> {
         completeness,
         tags: args.tags.as_deref().map(listed),
         continues: Some(id),
+        estimate: args.estimate,
+        spent: args.spent,
     })?;
     written(&after)?;
     if let Some(key) = finished_issue_key(&before, &after) {
@@ -821,6 +857,9 @@ fn edit_task_interactive(task: &Task) -> Result<Task> {
         tags: vec![], // Tags are preserved separately
         // Renaming a task does not detach it from the issue it came from.
         issue_key: task.issue_key.clone(),
+        // Said with `--estimate` and `--spent`, and not asked about here.
+        estimate: task.estimate,
+        spent: task.spent,
     })
 }
 
@@ -878,7 +917,11 @@ async fn handle_create_from_template(template_name: String, args: AddArgs) -> Re
     };
 
     // Create and display the new task
-    let task = Task::new(&name, &comment, Some(completeness));
+    let task = Task {
+        estimate: args.estimate,
+        spent: args.spent,
+        ..Task::new(&name, &comment, Some(completeness))
+    };
     let new_task = Tasks::new()?.insert(&task)?.get()?;
     View::tasks(&new_task)?;
 

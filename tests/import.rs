@@ -108,6 +108,9 @@ fn an_export_becomes_days_the_reports_read_marked_as_imported() {
     let table = ok(dir.path(), &["report", "--date", &ymd(week_ago)]);
     assert!(table.contains("Imported from Toggl Track"), "{table}");
 
+    // What the day went on is known here: the entries say how long they were.
+    assert!(table.contains("5h 15m  Fix the login form") && table.contains("1h 55m  Code review"), "{table}");
+
     // Tags: the project and the entries' own.
     let fix = day["tasks"]
         .as_array()
@@ -120,6 +123,7 @@ fn an_export_becomes_days_the_reports_read_marked_as_imported() {
     for tag in ["Website", "frontend", "bug"] {
         assert!(tags.contains(&tag), "{tag} in {fix:#}");
     }
+    assert_eq!(fix["spent_seconds"], (90 + 225) * 60, "{fix:#}");
 
     // The month it falls in has it.
     let month = document(dir.path(), &["sum", "--month", &week_ago.format("%Y-%m").to_string(), "--json"]);
