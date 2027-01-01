@@ -42,20 +42,17 @@ use tracing::warn;
 /// reporting scenarios and organizational requirements.
 #[derive(Debug, Args)]
 pub struct ReportArgs {
-    /// Submit the generated daily report to configured API
+    /// Close the day and send its report
     ///
-    /// When specified, the report will be automatically submitted to the
-    /// configured reporting service (typically SiServer) after generation.
-    /// This enables integration with organizational time tracking systems.
+    /// It goes to SiServer, and to every plugin that hears `report_ready`.
+    /// With SiServer out of reach it waits here, and the watcher sends it
+    /// once it can.
     #[arg(long, help = "Submit daily report")]
     send: bool,
 
-    /// Generate report for the previous day instead of today
+    /// The previous day instead of today
     ///
-    /// Useful for:
-    /// - Submitting yesterday's report in the morning
-    /// - Reviewing completed work sessions
-    /// - Batch processing of historical reports
+    /// With `--send`, it sends yesterday this morning.
     #[arg(long, short, help = "Generate report for the last day")]
     last: bool,
 

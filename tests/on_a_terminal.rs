@@ -5,11 +5,14 @@
 //! press the keys a person would, and read the screen a person would see.
 
 use chrono::{Local, NaiveDate};
+use kasl::api::kasl_server::AGENT_TOKEN_SECRET;
 use kasl::db::pauses::Pauses;
 use kasl::db::tasks::Tasks;
 use kasl::db::workdays::Workdays;
+use kasl::libs::config::Config;
 use kasl::libs::data_storage::DataStorage;
 use kasl::libs::day_edit::{Row, Timeline};
+use kasl::libs::secret::Secret;
 use kasl::libs::task::{Task, TaskFilter};
 use portable_pty::{Child, CommandBuilder, PtySize, native_pty_system};
 use serial_test::serial;
@@ -358,4 +361,63 @@ async fn the_report_goes_only_on_a_yes() {
         .map(|request| request.url.path().to_string())
         .collect();
     assert!(posted.contains(&"/report-card/send-daily-report".to_string()), "{posted:?}\n{screen}");
+}
+
+/// Whether this machine has a keyring to put the token in: a runner may not.
+fn keyring_available() -> bool {
+    let probe = Secret::new(".keyring_probe_secret", "probe");
+    let usable = probe.store("probe").is_ok();
+    let _ = probe.delete();
+    if !usable {
+        println!("SKIP: no keyring on this machine");
+    }
+    usable
+}
+
+/// Days go out of this machine from here on, so it is said where it is agreed to.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn connecting_says_that_days_go_by_themselves_from_now_on() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let dir = sandbox();
+    if !keyring_available() {
+        return;
+    }
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/health"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "ok", "database": "ok", "version": "0.39.0"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/agent/whoami"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "user_name": "Ada",
+            "agent_name": "laptop",
+            "api_version": "v1",
+            "server_version": "0.39.0"
+        })))
+        .mount(&server)
+        .await;
+
+    let terminal = Terminal::run(dir.path(), &["server", "connect", "--url", &server.uri()]);
+    terminal.shows("token");
+    terminal.press("a-token-typed-by-hand");
+    terminal.press(ENTER);
+    let screen = terminal.ends();
+    let kept = Secret::new(AGENT_TOKEN_SECRET, "").try_get_cached();
+    let _ = Secret::new(AGENT_TOKEN_SECRET, "").delete();
+
+    assert!(screen.contains("Connected as Ada (agent 'laptop')"), "{screen}");
+    let flat = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("From today on, each day goes to") && flat.contains("`kasl server days disable` stops that."),
+        "{screen}"
+    );
+    assert!(!screen.contains("typed-by-hand"), "{screen}");
+    assert_eq!(kept.as_deref(), Some("a-token-typed-by-hand"));
+    let connection = Config::read().unwrap().kasl_server.unwrap();
+    assert_eq!(connection.send_days_from, Some(Local::now().date_naive()));
 }

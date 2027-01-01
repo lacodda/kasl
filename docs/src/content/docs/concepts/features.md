@@ -193,8 +193,6 @@ kasl inbox take ISSUE-123
 
 What a submission contains is readable before it is made: [`kasl report --send --show`](/reference/report/#what-gets-sent) prints the multipart form field by field and posts nothing. For the other channel, [`kasl server manifest`](/reference/server/#kasl-server-manifest) reads what the team server stores about you from the server itself.
 
-With SiServer out of reach, the VPN off for one, the report waits and [goes by itself](/reference/report/#when-siserver-cannot-be-reached) once it can be reached, and a toast says that it has.
-
 ## System Integration
 
 ### Autostart
@@ -264,6 +262,12 @@ Taking an inbox issue can start it in Jira, finishing its task offers to close o
 ## Copies Nobody Has To Remember
 
 The days are in one file, so kasl [copies it](/reference/backup/) once a day and before every upgrade of its schema, keeps the copies for up to half a year, thinner as they age, and puts them in a second folder too when you name one. [`kasl restore`](/reference/restore/) lists them and puts one back, and keeps what was there.
+
+## Nothing To Remember To Send
+
+`kasl report --send` with SiServer out of reach, the VPN off for one, leaves the report waiting: the watcher [sends it](/reference/report/#when-siserver-cannot-be-reached) once it can, as the day stands by then, and a toast says that it has gone. A report or a password SiServer refuses is not tried again behind your back. It waits for you.
+
+On a machine [connected to a team server](/reference/server/#kasl-server-days) finished days go by themselves too, from the day it was connected: `kasl end` sends the one it closes, the watcher the rest, and one corrected later goes again. `kasl server days disable` leaves it to you.
 
 ## Honest Numbers
 

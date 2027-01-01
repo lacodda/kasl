@@ -8,7 +8,7 @@
 //!
 //! ```bash
 //! kasl restore                     # what can be put back
-//! kasl restore latest              # the newest copy
+//! kasl restore latest              # the newest of the daily ones and your own
 //! kasl restore 20261231T150406Z    # the one of that moment
 //! kasl restore D:\Backups\kasl.db  # any kasl database
 //! kasl restore latest --check      # is it whole, and what is in it
@@ -30,7 +30,7 @@ use dialoguer::{Confirm, theme::ColorfulTheme};
 /// Arguments for the restore command.
 #[derive(Debug, Args)]
 pub struct RestoreArgs {
-    /// The copy: `latest`, its name in the list, or the path of a file; without it, the copies are listed
+    /// The copy: `latest` of the daily ones and your own, a name from the list, or the path of a file; without it, the copies are listed
     #[arg(value_name = "COPY")]
     copy: Option<String>,
 

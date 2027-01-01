@@ -97,6 +97,7 @@ Every line below is a section of [Features](https://kasl.lacodda.com/concepts/fe
 - **A word when it matters** - a toast for an overdue break, an hour away that was a meeting, a day left open, a report not sent, and the week on Friday (`kasl week`); quiet hours keep them all for later.
 - **A way back** - `kasl undo` restores what the last remove command deleted, for thirty days.
 - **Copies nobody has to remember** - the database is copied once a day and before every upgrade of its schema, to a second disk too if you name one; `kasl restore` puts one back.
+- **Nothing to remember to send** - a report sent with the VPN off goes once it is on, and finished days reach your team server by themselves.
 - **Honest numbers** - absences are recorded, never invented.
 - **Shown before it leaves the machine** - `--show` and `kasl server manifest` print what would be sent.
 - **Passwords in the OS keyring**, never in a key shipped inside the binary.

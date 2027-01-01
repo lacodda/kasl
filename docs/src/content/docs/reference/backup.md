@@ -98,7 +98,7 @@ $ kasl backup --list
 | 20270101T120905Z | 2027-01-01 12:09 |   37 | 2026-12-31 |    95 | 240 KB |                  |
 | 20261231T080410Z | 2026-12-31 08:04 |   36 | 2026-12-30 |    92 | 236 KB |                  |
 +------------------+------------------+------+------------+-------+--------+------------------+
-ℹ️ `kasl restore COPY` puts one back, `kasl restore latest` the newest; the database as it is now is kept with them.
+ℹ️ `kasl restore COPY` puts one back, `kasl restore latest` the newest that has no note; the database as it is now is kept with them.
 ```
 
 `NOTE` is empty for the day's copies and for those taken by hand. Otherwise it

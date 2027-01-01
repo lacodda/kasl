@@ -1016,7 +1016,7 @@ The watcher keeps trying; `kasl server status` shows how it goes."
     BackupsRemoved(usize),
     #[display("No copies yet: the watcher takes one a day, and `kasl backup` takes one now.")]
     BackupsNone,
-    #[display("`kasl restore COPY` puts one back, `kasl restore latest` the newest; the database as it is now is kept with them.")]
+    #[display("`kasl restore COPY` puts one back, `kasl restore latest` the newest that has no note; the database as it is now is kept with them.")]
     BackupHowToRestore,
     #[display("The database as it was is kept: {_0}")]
     BackupBeforeUpgrade(String), // the copy's path

@@ -52,24 +52,15 @@ pub struct ExportArgs {
 
     /// Custom output file path
     ///
-    /// When specified, the export will be saved to this exact location.
-    /// If not provided, a default filename will be generated based on:
-    /// - Current timestamp for uniqueness
-    /// - Selected data type for clarity
-    /// - Chosen format for proper file extension
-    ///
-    /// Example default: `kasl_export_20250115_143022.csv`
+    /// Without it the file is named after the moment and the format, as in
+    /// `kasl_export_20250115_143022.csv`.
     #[arg(short, long)]
     output: Option<PathBuf>,
 
     /// Target date for data export
     ///
-    /// Specifies which date's data to export. Accepts:
-    /// - `today`: Current date (default)
-    /// - `YYYY-MM-DD`: Specific date in ISO format
-    ///
-    /// For summary exports, this determines the month to summarize.
-    /// For daily reports and tasks, this specifies the exact date.
+    /// `today`, or a date as `YYYY-MM-DD`. A report and the tasks are those
+    /// of the day; a summary is of the month it falls in.
     #[arg(short, long, default_value = "today")]
     date: String,
 

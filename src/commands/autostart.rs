@@ -40,9 +40,8 @@ enum AutostartCommand {
     /// when the user logs in or the system boots. The implementation
     /// varies by platform:
     ///
-    /// **Windows**:
-    /// - Primary: Windows Task Scheduler (requires admin privileges)
-    /// - Fallback: Registry Run key (current user)
+    /// **Windows**: a task in Task Scheduler when run as administrator,
+    /// the current user's Run key otherwise
     ///
     /// **macOS**: a LaunchAgent plist in `~/Library/LaunchAgents`
     ///
