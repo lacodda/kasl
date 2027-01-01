@@ -385,7 +385,7 @@ once, wherever the departure was seen:
 ```
 
 The offer does not repeat on every poll. What lasts is
-[`kasl task find`](/reference/task/#find---find-incomplete-tasks-and-import-from-jira-and-plugins): an unfinished
+[`kasl task find`](/reference/task/#find---find-incomplete-tasks-and-import-from-git-jira-and-plugins): an unfinished
 task whose issue Jira resolved is marked `resolved in Jira`, ticked, and
 proposed at 100%.
 

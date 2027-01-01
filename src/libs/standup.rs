@@ -18,19 +18,23 @@
 //! Made from what kasl already holds: the hours are each day's [`DayWork`] -
 //! the figure `kasl report` shows - and the lines are the day's tasks. A
 //! week lists its days' hours and its tasks once each: a task carried from
-//! day to day is one chain, and the week says where the chain got to.
+//! day to day is one chain, and the week says where the chain got to. After
+//! them come the commits of the period, when `git.repositories` names where
+//! they are ([`commits`]): a day's by their subjects, a week's by their number.
 //!
 //! `--append` puts the summary into a markdown file - a daily note - between
 //! two comment markers ([`place`]), so running it again replaces what it
 //! wrote rather than adding a second copy.
 
-use crate::db::day_bounds;
+use crate::db::day_bounds::{self, DayBounds};
 use crate::db::day_notes::DayNotes;
 use crate::db::inbox::Inbox;
 use crate::db::tasks::Tasks;
 use crate::db::workdays::{Workday, Workdays};
 use crate::libs::anon;
+use crate::libs::commits::{self, Commit};
 use crate::libs::config::Config;
+use crate::libs::data_storage::from_home;
 use crate::libs::formatter::{date_range, format_span};
 use crate::libs::report::DayWork;
 use crate::libs::summary::week_bounds;
@@ -39,6 +43,12 @@ use anyhow::Result;
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
 use std::collections::HashMap;
 use std::path::PathBuf;
+
+/// The heading over the commits.
+const COMMITS: &str = "**Commits**";
+
+/// How many commits of one repository a day names.
+const MOST_COMMITS: usize = 10;
 
 /// What a standup sums up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,12 +121,17 @@ pub struct Standup {
     pub today: NaiveDate,
     /// Where each issue a task came from lives, by key, when the inbox knows it.
     pub links: HashMap<String, String>,
+    /// What was committed in the period, tasks made of a commit left out.
+    pub commits: Vec<Commit>,
+    /// The repositories that could not be read, a sentence each.
+    pub problems: Vec<String>,
 }
 
 impl Standup {
     /// Reads the period's days, their tasks, and the addresses of their issues.
     pub fn read(period: Period) -> Result<Standup> {
-        let monitor = Config::read()?.monitor.unwrap_or_default();
+        let config = Config::read()?;
+        let monitor = config.monitor.unwrap_or_default();
         let (from, to) = period.bounds();
         let mut workdays = Workdays::new()?;
         let mut tasks_db = Tasks::new()?;
@@ -156,17 +171,24 @@ impl Standup {
             }
         }
 
+        let bounds = DayBounds::read()?;
+        let found = commits::between(&config.git.unwrap_or_default(), bounds.begins(from), bounds.ends(to));
+        let names = days.iter().flat_map(|day| &day.tasks).map(|task| task.name.as_str());
+        let commits = found.without(names).into_iter().cloned().collect();
+
         Ok(Standup {
             period,
             days,
             today: day_bounds::today()?,
             links,
+            commits,
+            problems: found.problems,
         })
     }
 
-    /// Whether nothing was recorded in the period: no workday, no task.
+    /// Whether nothing was recorded in the period: no workday, no task, no commit.
     pub fn is_empty(&self) -> bool {
-        self.days.is_empty()
+        self.days.is_empty() && self.commits.is_empty()
     }
 
     /// The summary as markdown, without a trailing newline.
@@ -192,6 +214,8 @@ impl Standup {
                 .collect(),
             today: self.today,
             links: self.links.iter().map(|(key, url)| (mask.key(key), mask.url(url, key))).collect(),
+            commits: self.commits.iter().map(|commit| mask.commit(commit)).collect(),
+            problems: self.problems.clone(),
         }
     }
 
@@ -207,6 +231,7 @@ impl Standup {
         let Some(day) = self.days.first() else {
             out.push(String::new());
             out.push("Nothing recorded.".to_string());
+            self.push_commits(&mut out);
             return out.join("\n");
         };
 
@@ -222,6 +247,7 @@ impl Standup {
             out.push(String::new());
             out.push("No tasks recorded.".to_string());
         }
+        self.push_commits(&mut out);
         out.join("\n")
     }
 
@@ -260,7 +286,37 @@ impl Standup {
         let chains = latest_in_chains(self.days.iter().flat_map(|day| &day.tasks));
         let (done, open): (Vec<&Task>, Vec<&Task>) = chains.into_iter().partition(|task| task.is_done());
         self.push_tasks(&mut out, &done, &open);
+        self.push_commit_counts(&mut out);
         out.join("\n")
+    }
+
+    /// The commits of a day, by repository; of a busy one the last few.
+    fn push_commits(&self, out: &mut Vec<String>) {
+        for (index, commits) in self.by_repository().enumerate() {
+            if index == 0 {
+                out.extend([String::new(), COMMITS.to_string(), String::new()]);
+            }
+            let earlier = commits.len().saturating_sub(MOST_COMMITS);
+            let name = escape(&commits[0].repository);
+            if earlier > 0 {
+                out.push(format!("- {name}: {earlier} earlier {}", if earlier == 1 { "commit" } else { "commits" }));
+            }
+            out.extend(commits[earlier..].iter().map(|commit| format!("- {name}: {}", escape(&commit.subject))));
+        }
+    }
+
+    /// How much was committed where: a week of subjects is a log, not a summary.
+    fn push_commit_counts(&self, out: &mut Vec<String>) {
+        for (index, commits) in self.by_repository().enumerate() {
+            if index == 0 {
+                out.extend([String::new(), COMMITS.to_string(), String::new()]);
+            }
+            out.push(format!("- {}: {}", escape(&commits[0].repository), commits.len()));
+        }
+    }
+
+    fn by_repository(&self) -> impl Iterator<Item = &[Commit]> {
+        self.commits.chunk_by(|a, b| a.repository == b.repository)
     }
 
     /// `Worked 6h 40m, 09:12-17:48.`, or `so far, since 09:12` while the day runs.
@@ -392,21 +448,14 @@ pub fn place(note: &str, id: &str, markdown: &str) -> (String, Placed) {
 ///
 /// `{date}` is the day - a week's Monday - as `YYYY-MM-DD`, the name a daily
 /// note usually has; `{week}` is the ISO week, `2026-W46`. A leading `~` is
-/// the home directory, for the shells that pass it through unexpanded
-/// (PowerShell does, to a program).
+/// the home directory.
 pub fn note_path(template: &str, period: Period) -> PathBuf {
     let (from, _) = period.bounds();
     let week = from.iso_week();
     let filled = template
         .replace("{date}", &from.format("%Y-%m-%d").to_string())
         .replace("{week}", &format!("{}-W{:02}", week.year(), week.week()));
-    if let Some(rest) = filled.strip_prefix('~')
-        && (rest.is_empty() || rest.starts_with(['/', '\\']))
-        && let Some(home) = std::env::home_dir()
-    {
-        return home.join(rest.trim_start_matches(['/', '\\']));
-    }
-    PathBuf::from(filled)
+    from_home(&filled)
 }
 
 #[cfg(test)]
@@ -450,6 +499,8 @@ mod tests {
             days,
             today: date(12),
             links: HashMap::new(),
+            commits: Vec::new(),
+            problems: Vec::new(),
         }
     }
 

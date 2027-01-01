@@ -1,13 +1,15 @@
 //! `kasl task find`: gathers candidates from incomplete local tasks, the
-//! day's Jira resolutions and what plugins find in the day (the GitLab
-//! plugin's commits, say), deduplicates them, and walks the user through
+//! day's Jira resolutions, the day's commits in the repositories of this
+//! machine and what plugins find in the day (the GitLab plugin's commits, say), deduplicates them, and walks the user through
 //! importing (or permanently ignoring) them.
 
 use crate::{
     api::jira::Jira,
+    db::day_bounds::DayBounds,
     db::inbox::{Inbox, LeftReason},
     db::tasks::Tasks,
     libs::{
+        commits,
         config::Config,
         jira_bridge,
         messages::Message,
@@ -30,6 +32,8 @@ use std::time::Duration;
 enum TaskSource {
     /// Previously created but incomplete local tasks
     Incomplete,
+    /// A commit in one of `git.repositories`
+    Commit,
     /// What a plugin found in the day: the GitLab plugin's commits, say
     Plugin,
     /// Completed issues from Jira for the current day
@@ -41,7 +45,7 @@ enum TaskSource {
 struct DiscoveryItem {
     source: TaskSource,
     task: Task,
-    /// The plugin's short reference - a commit's SHA - when it gave one (display only)
+    /// A commit's repository and hash, or the plugin's short reference when it gave one (display only)
     reference: Option<String>,
     /// The plugin that found it, for [`TaskSource::Plugin`].
     plugin: Option<String>,
@@ -56,7 +60,8 @@ impl TaskSource {
         match self {
             TaskSource::Incomplete => 0,
             TaskSource::Jira => 1,
-            TaskSource::Plugin => 2,
+            TaskSource::Commit => 2,
+            TaskSource::Plugin => 3,
         }
     }
 }
@@ -72,14 +77,14 @@ fn format_discovery_item(item: &DiscoveryItem) -> String {
             format!("↻ {} — {}%{}", item.task.name, item.task.completeness.unwrap_or(0), resolved)
         }
         TaskSource::Jira => format!("◉ {}", item.task.name),
-        TaskSource::Plugin => match &item.reference {
+        TaskSource::Commit | TaskSource::Plugin => match &item.reference {
             Some(reference) => format!("● {} ({})", item.task.name, reference),
             None => format!("● {}", item.task.name),
         },
     }
 }
 
-/// Keeps one item per normalized name, preferring Incomplete > Jira > a plugin's.
+/// Keeps one item per normalized name, preferring Incomplete > Jira > a commit here > a plugin's.
 fn dedup_discovery_items(items: Vec<DiscoveryItem>) -> Vec<DiscoveryItem> {
     let mut best: HashMap<String, DiscoveryItem> = HashMap::new();
 
@@ -139,6 +144,10 @@ pub(super) async fn handle_task_discovery(date: NaiveDate) -> Result<()> {
 
     spinner.set_message(Message::TasksDiscoveryFetchingExternal.to_string());
 
+    let bounds = DayBounds::read()?;
+    let git = config.git.clone().unwrap_or_default();
+    let commits = commits::between(&git, bounds.begins(date), bounds.ends(date));
+
     let (findings, jira_result) = tokio::join!(ask_plugins(finders, day), async {
         match jira_config {
             Some(cfg) => {
@@ -151,6 +160,7 @@ pub(super) async fn handle_task_discovery(date: NaiveDate) -> Result<()> {
 
     spinner.finish_and_clear();
 
+    commits::say(&commits.problems);
     let mut found: Vec<(String, Finding)> = Vec::new();
     for (plugin, finding) in findings {
         match finding {
@@ -219,6 +229,19 @@ pub(super) async fn handle_task_discovery(date: NaiveDate) -> Result<()> {
         });
     }
 
+    for commit in commits.list {
+        if is_ignored_name(&commit.subject, &ignore_names) || today_names.contains(&normalize_task_name(&commit.subject)) {
+            continue;
+        }
+        candidates.push(DiscoveryItem {
+            source: TaskSource::Commit,
+            task: Task::new(&commit.subject, "", Some(100)),
+            reference: Some(format!("{} {}", commit.repository, commit.hash)),
+            plugin: None,
+            resolved_in_jira: None,
+        });
+    }
+
     for (plugin, finding) in found {
         for task in finding.tasks {
             if is_ignored_name(&task.name, &ignore_names) {
@@ -246,6 +269,7 @@ pub(super) async fn handle_task_discovery(date: NaiveDate) -> Result<()> {
 
     let incomplete_count = items.iter().filter(|i| i.source == TaskSource::Incomplete).count();
     let jira_count = items.iter().filter(|i| i.source == TaskSource::Jira).count();
+    let commit_count = items.iter().filter(|i| i.source == TaskSource::Commit).count();
     let mut plugin_counts: Vec<(String, usize)> = Vec::new();
     for name in items.iter().filter_map(|i| i.plugin.as_deref()) {
         match plugin_counts.iter_mut().find(|(plugin, _)| plugin == name) {
@@ -258,6 +282,7 @@ pub(super) async fn handle_task_discovery(date: NaiveDate) -> Result<()> {
         Message::TasksDiscoverySummary {
             incomplete: incomplete_count,
             jira: jira_count,
+            commits: commit_count,
             plugins: plugin_counts,
         },
         true

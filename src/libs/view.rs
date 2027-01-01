@@ -38,6 +38,7 @@ use crate::db::templates::TaskTemplate;
 use crate::db::workdays::Workday;
 use crate::libs::anon;
 use crate::libs::calendar::Calendar;
+use crate::libs::commits::Commit;
 use crate::libs::copies::{Copy, Holds};
 use crate::libs::formatter::{format_duration, format_size, terminal_cols};
 use crate::libs::messages::Message;
@@ -192,6 +193,21 @@ impl View {
             Self::tasks(tasks)?;
         }
 
+        Ok(())
+    }
+
+    /// Displays the commits of a day, by repository.
+    pub fn commits(commits: &[&Commit]) -> Result<()> {
+        msg_print!(Message::CommitsHeader, true);
+        let commits: Vec<_> = commits.iter().map(|commit| anon::commit(commit)).collect();
+        let widest = commits.iter().map(|commit| commit.repository.width()).max().unwrap_or(0);
+        let mut table = Table::new();
+        for commit in &commits {
+            // What the other two columns, their borders and padding leave.
+            let room = terminal_cols().saturating_sub(widest.max("REPOSITORY".len()) + "00:00".len() + 10).max(20);
+            table.add_row(row![commit.repository, commit.at.format("%H:%M"), output::fit(&commit.subject, room)]);
+        }
+        output::print_table(row!["REPOSITORY", "TIME", "COMMIT"], table);
         Ok(())
     }
 

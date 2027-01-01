@@ -8,7 +8,7 @@
 //!
 //! What is replaced is the text a person or their tracker wrote: a task's
 //! name and comment, a tag's and a template's name, an issue's key, summary,
-//! project and address, the name of an inbox rule, why a pause was taken and
+//! project and address, a commit and its repository, the name of an inbox rule, why a pause was taken and
 //! which program recorded it. What stays is what kasl
 //! counted and the vocabulary a tracker shares with every other (`High`,
 //! `In Progress`, `Bug`).
@@ -27,6 +27,7 @@
 use crate::db::inbox::InboxItem;
 use crate::db::tags::Tag;
 use crate::db::templates::TaskTemplate;
+use crate::libs::commits::Commit;
 use crate::libs::data_storage::DataStorage;
 use crate::libs::pause::Pause;
 use crate::libs::task::Task;
@@ -223,6 +224,16 @@ impl Mask {
         self.label("Note", note)
     }
 
+    /// A commit; the repository's name is a word of theirs as well.
+    pub fn commit(&self, commit: &Commit) -> Commit {
+        Commit {
+            repository: self.slug("repo", &commit.repository),
+            hash: self.number("commit", &commit.hash).to_string().chars().take(7).collect(),
+            subject: self.label("Commit", &commit.subject),
+            ..commit.clone()
+        }
+    }
+
     /// Why somebody was away. One word under any spelling, as the report adds
     /// them up: `Lunch` and `lunch` are one stand-in.
     pub fn reason(&self, reason: &str) -> String {
@@ -316,6 +327,14 @@ pub fn pause(pause: &Pause) -> Cow<'_, Pause> {
     match mask() {
         Some(mask) => Cow::Owned(mask.pause(pause)),
         None => Cow::Borrowed(pause),
+    }
+}
+
+/// A commit as this run prints it.
+pub fn commit(commit: &Commit) -> Cow<'_, Commit> {
+    match mask() {
+        Some(mask) => Cow::Owned(mask.commit(commit)),
+        None => Cow::Borrowed(commit),
     }
 }
 

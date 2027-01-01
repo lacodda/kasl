@@ -23,6 +23,7 @@ pub mod autostart;
 pub mod by_hand;
 pub mod calendar;
 pub mod clock;
+pub mod commits;
 pub mod config;
 pub mod copies;
 pub mod daemon;

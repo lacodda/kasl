@@ -23,6 +23,27 @@
       ],
       "type": "string"
     },
+    "GitConfig": {
+      "additionalProperties": false,
+      "description": "The git repositories on this machine the day's commits are read from.\n\nRead with the git installed here and only shown: no server, no report and\nno plugin is handed a commit.",
+      "properties": {
+        "authors": {
+          "description": "The addresses you commit under. Without any it is each repository's own\n`user.email`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "repositories": {
+          "description": "Folders: a repository each, or a folder with repositories right inside\nit. `kasl standup` and `kasl report` list your commits of the day, and\n`kasl task find` offers them as tasks.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "HotkeysConfig": {
       "additionalProperties": false,
       "description": "The keys kasl's watcher hears whatever program is in front.",
@@ -582,6 +603,10 @@
     "backup": {
       "$ref": "#/$defs/BackupConfig",
       "description": "The copies of the database kasl keeps."
+    },
+    "git": {
+      "$ref": "#/$defs/GitConfig",
+      "description": "The git repositories on this machine the day's commits are read from."
     },
     "hotkeys": {
       "$ref": "#/$defs/HotkeysConfig",

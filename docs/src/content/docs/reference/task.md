@@ -87,14 +87,15 @@ kasl task remove [OPTIONS] [ID]...
 
 A removed task is kept for 30 days: [`kasl undo`](/reference/undo/) puts back what the last remove command took away, tags included.
 
-### `find` - Find incomplete tasks and import from Jira and plugins
+### `find` - Find incomplete tasks and import from git, Jira and plugins
 
 ```bash
 kasl task find
 ```
 
 - Shows a spinner while gathering incomplete local tasks, Jira issues resolved on the day, and what plugins find in the day - for the GitLab plugin, the commits you pushed (first line of the commit message, short SHA beside it).
-- Presents a single consolidated MultiSelect (incomplete tasks first, then a separator, then Jira and plugin candidates). A plugin's candidates show as `● name (ref)`, and the summary line names each source, for example `Found: 2 incomplete, 1 jira, 3 gitlab`.
+- With [`git.repositories`](/concepts/configuration/#git) set, offers your commits of the day from the repositories on this machine, pushed or not: `● subject (repository hash)`.
+- Presents a single consolidated MultiSelect (incomplete tasks first, then a separator, then the candidates from Jira, git and plugins). A plugin's candidates show as `● name (ref)`, and the summary line names each source, for example `Found: 2 incomplete, 1 jira, 4 commits, 3 gitlab`.
 - Filters out tasks already logged today, near-duplicate names, and names from `task_discovery.ignore_names`.
 - After import selection, optionally add items to the persistent ignore list.
 - Selected incomplete tasks prompt for an updated completeness percentage before insert.
@@ -119,7 +120,7 @@ kasl task list --all
 # Display tasks with specific tag
 kasl task list --tag "urgent"
 
-# Find and import incomplete, Jira and plugin tasks
+# Find and import incomplete tasks, and ones from Jira, git and plugins
 kasl task find
 
 # Show specific tasks

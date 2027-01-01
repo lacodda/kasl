@@ -280,7 +280,7 @@ prompts, the debug log - and decides once, for all of them, per stream:
 A transcript for a bug report or a question is taken from your own records,
 and those name real work. `--anon` prints the same output with every word that
 is yours replaced: task names and comments, tag and template names, issue
-keys, summaries, projects and addresses, the names of inbox rules, why you took
+keys, summaries, projects and addresses, commits and their repositories, the names of inbox rules, why you took
 a pause and which program recorded it, the day's note. Hours, percentages, ids, dates and
 statuses are as they were.
 

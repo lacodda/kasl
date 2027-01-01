@@ -157,6 +157,27 @@ What [`kasl task find`](/reference/task/) leaves out.
 | --- | --- | --- |
 | `ignore_names` | `["Merge remote-tracking branch", "Merge branch ", "update webui"]` | Task and commit names, or their beginnings, that discovery skips. Matched without regard to case; `kasl task find` can add to it |
 
+## Git
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `repositories` | none | Folders on this machine: a repository each, or a folder with repositories right inside it. [`standup`](/reference/standup/#commits) and [`report`](/reference/report/#commits) show your commits of the day, and [`task find`](/reference/task/) offers them as tasks |
+| `authors` | each repository's own `user.email` | The addresses you commit under, when there are several |
+
+```json title="config.json"
+{
+  "git": {
+    "repositories": ["~/code", "~/work/orbit"],
+    "authors": ["ada@example.com", "ada@users.noreply.example.com"]
+  }
+}
+```
+
+The repositories are read with the git installed here, as they stand on the
+disk: nothing is fetched and nothing is written into them. The commits are
+shown and go nowhere - no server, no report that is sent and no plugin gets
+them.
+
 ## SiServer
 
 The corporate reporting API: `kasl report --send` and the company's rest days.

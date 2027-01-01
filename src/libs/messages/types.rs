@@ -64,12 +64,16 @@ pub enum Message {
     TasksNotFoundSad,
     #[display("Tasks:")]
     TasksHeader,
+    /// Over the table of the day's commits.
+    #[display("Commits:")]
+    CommitsHeader,
     /// Summary line before unified discovery MultiSelect; the plugins'
     /// counts by plugin name, in the order they were found.
-    #[display("Found: {}", discovery_summary(*incomplete, *jira, plugins))]
+    #[display("Found: {}", discovery_summary(*incomplete, *jira, *commits, plugins))]
     TasksDiscoverySummary {
         incomplete: usize,
         jira: usize,
+        commits: usize,
         plugins: Vec<(String, usize)>,
     },
     /// Non-selectable separator between incomplete and other items
@@ -386,6 +390,9 @@ pub enum Message {
         if *replaced { "in" } else { "to" }
     )]
     StandupPlaced { period: String, path: String, replaced: bool },
+    /// A repository of `git.repositories` gave no commits because of a fault.
+    #[display("Commits were not read: {_0}")]
+    CommitsNotRead(String),
     /// `kasl standup --append` names a file in a folder that does not exist.
     #[display("There is no folder {_0}; kasl creates the note, not the folders it lives in.")]
     StandupNoFolder(String),
@@ -1350,8 +1357,8 @@ fn counted(counts: &[(u64, &str)]) -> Vec<String> {
 }
 
 /// `2 incomplete, 1 jira, 3 gitlab` - only the sources that found something.
-fn discovery_summary(incomplete: usize, jira: usize, plugins: &[(String, usize)]) -> String {
-    let mut counts = vec![(incomplete as u64, "incomplete"), (jira as u64, "jira")];
+fn discovery_summary(incomplete: usize, jira: usize, commits: usize, plugins: &[(String, usize)]) -> String {
+    let mut counts = vec![(incomplete as u64, "incomplete"), (jira as u64, "jira"), (commits as u64, "commits")];
     counts.extend(plugins.iter().map(|(plugin, count)| (*count as u64, plugin.as_str())));
     counted(&counts).join(", ")
 }

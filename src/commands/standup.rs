@@ -11,12 +11,13 @@
 //! ```
 //!
 //! The hours are the ones `kasl report` counts and the lines are the
-//! period's tasks. `--append` writes the summary into a markdown file between
+//! period's tasks, and after them the commits made in it. `--append` writes the summary into a markdown file between
 //! two comment markers, so a second run replaces the first one's block.
 
 use crate::{
     db::day_bounds,
     libs::{
+        commits,
         formatter::parse_date,
         messages::Message,
         standup::{self, Period, Placed, Standup},
@@ -63,6 +64,7 @@ impl StandupArgs {
 pub fn cmd(args: StandupArgs) -> Result<()> {
     let period = period(&args)?;
     let summary = Standup::read(period)?;
+    commits::say(&summary.problems);
     if summary.is_empty() {
         msg_info!(Message::StandupNothingRecorded(period.label()));
         return Ok(());

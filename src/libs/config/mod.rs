@@ -300,6 +300,10 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<BackupConfig>,
 
+    /// The git repositories on this machine the day's commits are read from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<GitConfig>,
+
     /// Which releases kasl updates itself to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updates: Option<UpdatesConfig>,
@@ -517,6 +521,25 @@ pub struct BackupConfig {
     /// client syncs. It has to exist; the copies hold everything kasl records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+}
+
+/// The git repositories on this machine the day's commits are read from.
+///
+/// Read with the git installed here and only shown: no server, no report and
+/// no plugin is handed a commit.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct GitConfig {
+    /// Folders: a repository each, or a folder with repositories right inside
+    /// it. `kasl standup` and `kasl report` list your commits of the day, and
+    /// `kasl task find` offers them as tasks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<String>,
+
+    /// The addresses you commit under. Without any it is each repository's own
+    /// `user.email`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
 }
 
 /// Which releases kasl updates itself to.

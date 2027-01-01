@@ -57,6 +57,25 @@ Worked 7h 37m, 09:12-18:04.
   [inbox](/reference/inbox/) knows its address: the key at the start of the
   name becomes the link.
 
+### Commits
+
+With [`git.repositories`](/concepts/configuration/#git) set, your commits of
+the day follow the tasks, by repository:
+
+```text
+**Commits**
+
+- orbit: Read the dish's angle from the encoder
+- orbit: Keep the last good angle when the encoder is silent
+- tutor: Ask for the past tense in the third lesson
+```
+
+They are the ones on your local branches, by the date you wrote them - pushed or
+not, merges left out. A commit that is a task of the day already, through
+[`task find`](/reference/task/), is not told twice. Of more than ten in one
+repository the last ten are named, and a week says only how many there were in
+each.
+
 Names and comments are escaped, so a `*` or an `_` in a task name stays a
 character instead of turning the rest of the line italic.
 
@@ -120,7 +139,7 @@ kasl standup --week --append ~/vault/Weekly/{week}.md
   one summary, the latest. A day's block and a week's block can share a note.
 - **The note's line endings are kept**: a note written with CRLF stays CRLF.
 
-A day with nothing recorded - no workday, no task - writes nothing and says so,
+A day with nothing recorded - no workday, no task, no commit - writes nothing and says so,
 and is not a failure: a scheduled run on a holiday leaves the note alone.
 
 ## Examples

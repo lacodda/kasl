@@ -257,6 +257,14 @@ Taking an inbox issue can start it in Jira, finishing its task offers to close o
 
 [`kasl status`](/reference/status/) prints one line for a shell prompt or a status bar - `6h 40m | paused 12m | inbox 9 (3 new)`, or `watch off` when nothing is recording. [`kasl standup`](/reference/standup/) sums up the day or the week as markdown, for the standup or written into your daily note with `--append`. See [The day in your prompt](/guides/prompt-line/).
 
+## Your Commits, Read Here
+
+Name the folders your repositories are in, and the day shows what you committed: every branch, pushed or not, whatever host it goes to. [`standup`](/reference/standup/#commits) and [`report`](/reference/report/#commits) list them, and [`task find`](/reference/task/) turns the ones you pick into tasks. Git reads them from this disk, with no account and no token, and they [go nowhere](/concepts/configuration/#git).
+
+```bash
+kasl config set git.repositories '["~/code"]'
+```
+
 ## A Way Back
 
 `kasl undo` puts back the task, pause, tag or template the last remove command deleted - tags and all - for thirty days.

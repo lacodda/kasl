@@ -8,14 +8,14 @@
 use crate::{
     api::si::{Posted, Si, SiConfig, daily_report_fields},
     db::{
-        day_bounds,
+        day_bounds::{self, DayBounds},
         report_deliveries::{SI, plugin_channel},
         report_outbox::{Report, ReportOutbox},
         tasks::Tasks,
         workdays::Workdays,
     },
     libs::{
-        anon,
+        anon, commits,
         config::Config,
         daemon, day_courier,
         day_end::{self, Closed},
@@ -202,6 +202,16 @@ fn display_daily_report(date: NaiveDate, json: bool) -> Result<()> {
     };
 
     View::report(workday, &day.intervals, &day.work, &day.productivity.unwrap_or_default(), &day.tasks)?;
+
+    // For the eye only. The day's JSON document is what plugins are handed, and
+    // a commit is not to leave the machine that way.
+    let bounds = DayBounds::read()?;
+    let found = commits::between(&Config::read()?.git.unwrap_or_default(), bounds.begins(date), bounds.ends(date));
+    let commits = found.without(day.tasks.iter().map(|task| task.name.as_str()));
+    if !commits.is_empty() {
+        View::commits(&commits)?;
+    }
+    commits::say(&found.problems);
 
     if let Some(note) = &day.note {
         msg_print!(format!("Note: {}", anon::note(note)));

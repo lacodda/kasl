@@ -46,6 +46,25 @@ kasl report --month
 kasl report --send --show
 ```
 
+## Commits
+
+With [`git.repositories`](/concepts/configuration/#git) set, a table of your
+commits of the day follows the tasks: the repository, the time and the subject,
+pushed or not. A commit that is a task of the day already is left out.
+
+```
++------------+-------+-----------------------------------------------------+
+| REPOSITORY | TIME  | COMMIT                                              |
++------------+-------+-----------------------------------------------------+
+| orbit      | 11:20 | Read the dish's angle from the encoder              |
+| orbit      | 15:42 | Keep the last good angle when the encoder is silent |
++------------+-------+-----------------------------------------------------+
+```
+
+It is for you alone: neither `--send` nor `--json` has the commits, so they
+reach no server and no plugin. To report one, make it a task with
+[`task find`](/reference/task/).
+
 ## Short interval filtering
 
 Work intervals shorter than the configured `min_work_interval` are left out of the table - at display time only, so nothing in the database changes - and the same filtering applies whether the report is shown locally or sent with `--send`. When intervals are filtered, the report says how many and their total duration.

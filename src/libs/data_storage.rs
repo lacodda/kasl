@@ -21,6 +21,19 @@ use std::{fs, str};
 // Include compile-time application metadata
 include!(concat!(env!("OUT_DIR"), "/app_metadata.rs"));
 
+/// `path` with a leading `~` read as the home directory, for the shells that
+/// pass it through unexpanded (PowerShell does, to a program) and for the
+/// configuration file, which no shell reads.
+pub fn from_home(path: &str) -> PathBuf {
+    if let Some(rest) = path.strip_prefix('~')
+        && (rest.is_empty() || rest.starts_with(['/', '\\']))
+        && let Some(home) = std::env::home_dir()
+    {
+        return home.join(rest.trim_start_matches(['/', '\\']));
+    }
+    PathBuf::from(path)
+}
+
 /// The application data directory, resolved once at construction.
 #[derive(Deserialize, Clone)]
 pub struct DataStorage {
