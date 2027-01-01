@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.32.0] - 2027-01-01
+
+### Bug Fixes
+- Say what ending an ended day changed
+
+### Documentation
+- Name what the day went on, and the commits read here
+
+### Features
+- Answer by the kasl installed since the session started
+- Say an edit whole, and go on with an earlier day's task
+- Write a task, a pause and the end of a day
+- Connect with nobody at the terminal
+- Follow an alpha channel when asked to
+- End a day after midnight, where its work does
+- Show the day's commits from the repositories here
+- Plan a task and say what the day went on
+
+### Testing
+- Keep a test away from the record of whoever runs it
+- Give the interval example the bounds of its day
+
 ## [1.31.0] - 2027-01-01
 
 ### Bug Fixes
