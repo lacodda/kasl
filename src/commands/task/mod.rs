@@ -16,7 +16,8 @@
 //! kasl task show 42                   # Specific tasks by id
 //!
 //! # Edit and remove
-//! kasl task edit 42                   # Edit one task
+//! kasl task edit 42                   # Edit one task, field by field
+//! kasl task edit 42 -c 80             # Or say what changes
 //! kasl task edit                      # Pick several interactively
 //! kasl task remove 1 2 3
 //! kasl task remove --today
@@ -41,7 +42,7 @@ use crate::{
     },
     msg_error, msg_error_anyhow, msg_info, msg_print, msg_success,
 };
-use anyhow::Result;
+use anyhow::{Result, bail};
 use chrono::Local;
 use clap::{Args, Subcommand};
 use dialoguer::{Confirm, Input, theme::ColorfulTheme};
@@ -97,11 +98,7 @@ enum TaskCommand {
 
     /// Edit a task
     #[command(about = "Edit a task by id, or several interactively")]
-    Edit {
-        /// Task id to edit; omit to pick several interactively
-        #[arg(value_name = "ID")]
-        id: Option<i32>,
-    },
+    Edit(EditArgs),
 
     /// Remove tasks
     #[command(about = "Remove tasks by id, or all of today's")]
@@ -124,12 +121,16 @@ pub struct AddArgs {
     comment: Option<String>,
 
     /// Completion percentage (0-100)
-    #[arg(short, long)]
+    #[arg(short, long, value_parser = clap::value_parser!(i32).range(0..=100))]
     completeness: Option<i32>,
 
     /// Comma-separated tags to assign
     #[arg(long)]
     tags: Option<String>,
+
+    /// Carry on a task of an earlier day: today's goes on where it was left
+    #[arg(long, value_name = "ID", conflicts_with_all = ["template", "from_template"])]
+    continues: Option<i32>,
 
     /// Create from a named template
     #[arg(long, short = 't')]
@@ -138,6 +139,43 @@ pub struct AddArgs {
     /// Pick a template interactively
     #[arg(long, short = 'l')]
     from_template: bool,
+}
+
+/// Arguments for editing a task.
+#[derive(Debug, Args)]
+pub struct EditArgs {
+    /// Task id to edit; omit to pick several interactively
+    #[arg(value_name = "ID")]
+    id: Option<i32>,
+
+    /// A new name; nothing is asked when any of these is given
+    #[arg(short, long, requires = "id")]
+    name: Option<String>,
+
+    /// A new comment; an empty one takes it away
+    #[arg(long, requires = "id")]
+    comment: Option<String>,
+
+    /// How far it is now, 0-100
+    #[arg(short, long, requires = "id", value_parser = clap::value_parser!(i32).range(0..=100))]
+    completeness: Option<i32>,
+
+    /// Comma-separated tags in place of the ones it has; an empty list takes them away
+    #[arg(long, requires = "id")]
+    tags: Option<String>,
+}
+
+impl EditArgs {
+    /// What was said on the command line, when anything was.
+    fn stated(&self) -> Option<Changes> {
+        let changes = Changes {
+            name: self.name.clone(),
+            comment: self.comment.clone(),
+            completeness: self.completeness,
+            tags: self.tags.as_deref().map(listed),
+        };
+        (changes != Changes::default()).then_some(changes)
+    }
 }
 
 /// Arguments for listing tasks.
@@ -205,9 +243,10 @@ pub async fn cmd(task_args: TaskArgs) -> Result<()> {
             };
             show_tasks(ids, format.json)
         }
-        Some(TaskCommand::Edit { id }) => match id {
-            Some(id) => handle_edit_by_id(id).await,
-            None => handle_edit_interactive().await,
+        Some(TaskCommand::Edit(args)) => match (args.id, args.stated()) {
+            (Some(id), Some(changes)) => handle_stated_edit(id, &changes).await,
+            (Some(id), None) => handle_edit_by_id(id).await,
+            (None, _) => handle_edit_interactive().await,
         },
         Some(TaskCommand::Remove(args)) => {
             if args.today {
@@ -283,8 +322,138 @@ fn looks_like_issue_key(name: &str) -> bool {
     !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_alphanumeric()) && !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
 }
 
+/// A task as it is to be written down.
+#[derive(Debug, Default)]
+pub(crate) struct Entry {
+    /// Its name; one that carries another task on has that one's unless told.
+    pub name: Option<String>,
+    pub comment: Option<String>,
+    /// 0 to 100.
+    pub completeness: i32,
+    pub tags: Option<Vec<String>>,
+    /// The task of an earlier day that this one carries on.
+    pub continues: Option<i32>,
+}
+
+/// Writes a task down today, for the command and for an assistant alike.
+///
+/// One that carries another on joins its chain: the name, the comment, the
+/// tags and the issue go over, and the earlier day keeps what it had.
+pub(crate) fn write_down(entry: Entry) -> Result<Task> {
+    let mut tasks = Tasks::new()?;
+    let before = match entry.continues {
+        Some(id) => Some(to_carry_on(&mut tasks, id)?),
+        None => None,
+    };
+    let kept = |said: Option<String>, was: fn(&Task) -> &String| match (said, &before) {
+        (Some(said), _) => collapse_whitespace(&said),
+        (None, Some(before)) => was(before).clone(),
+        (None, None) => String::new(),
+    };
+    let task = Task {
+        task_id: before.as_ref().and_then(Task::chain),
+        issue_key: before.as_ref().and_then(|before| before.issue_key.clone()),
+        excluded_from_search: before.as_ref().and_then(|before| before.excluded_from_search),
+        ..Task::new(
+            &kept(entry.name, |before| &before.name),
+            &kept(entry.comment, |before| &before.comment),
+            Some(entry.completeness),
+        )
+    };
+    if task.name.is_empty() {
+        bail!("a task needs a name");
+    }
+    let id = tasks.insert(&task)?.id()?;
+    let tags = entry
+        .tags
+        .or_else(|| before.map(|before| before.tags.into_iter().map(|tag| tag.name).collect()))
+        .unwrap_or_default();
+    tag(id, &tags)?;
+    found(&mut tasks, id)
+}
+
+/// The task of an earlier day with this id. Today's own is not carried on but
+/// edited: a second row for it would count it twice.
+fn to_carry_on(tasks: &mut Tasks, id: i32) -> Result<Task> {
+    let task = found(tasks, id)?;
+    let today = Local::now().date_naive().to_string();
+    if task.timestamp.as_deref().is_some_and(|at| at.starts_with(&today)) {
+        bail!("task {id} is today's already; `kasl task edit {id}` changes it");
+    }
+    Ok(task)
+}
+
+/// What is different about a task; a field left out stays as it is.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Changes {
+    pub name: Option<String>,
+    pub comment: Option<String>,
+    /// 0 to 100.
+    pub completeness: Option<i32>,
+    /// All of its tags, in place of the ones it has.
+    pub tags: Option<Vec<String>>,
+}
+
+/// Changes a task, for the command and for an assistant alike. Gives back how
+/// it was and how it is.
+pub(crate) fn change(id: i32, changes: &Changes) -> Result<(Task, Task)> {
+    let mut tasks = Tasks::new()?;
+    let before = found(&mut tasks, id)?;
+    let mut after = before.clone();
+    if let Some(name) = &changes.name {
+        after.name = collapse_whitespace(name);
+        if after.name.is_empty() {
+            bail!("a task needs a name");
+        }
+    }
+    if let Some(comment) = &changes.comment {
+        after.comment = collapse_whitespace(comment);
+    }
+    after.completeness = changes.completeness.or(before.completeness);
+    tasks.update(&after)?;
+    if let Some(tags) = &changes.tags {
+        retag(id, tags)?;
+    }
+    Ok((before, found(&mut tasks, id)?))
+}
+
+fn found(tasks: &mut Tasks, id: i32) -> Result<Task> {
+    tasks.get_by_id(id)?.ok_or_else(|| msg_error_anyhow!(Message::TaskNotFoundWithId(id)))
+}
+
+/// The names in a comma-separated list.
+fn listed(tags: &str) -> Vec<String> {
+    tags.split(',').map(str::trim).filter(|tag| !tag.is_empty()).map(str::to_string).collect()
+}
+
+fn tag(id: i32, tags: &[String]) -> Result<()> {
+    if tags.is_empty() { Ok(()) } else { retag(id, tags) }
+}
+
+/// Gives a task these tags and no others, making the ones there are not yet.
+fn retag(id: i32, tags: &[String]) -> Result<()> {
+    let mut known = crate::db::tags::Tags::new()?;
+    let ids = known.get_or_create_tags(tags)?;
+    known.set_task_tags(id, &ids)
+}
+
+/// An edit said whole on the command line: nothing is asked, and it works
+/// where there is nobody to answer.
+async fn handle_stated_edit(id: i32, changes: &Changes) -> Result<()> {
+    let (before, after) = change(id, changes)?;
+    View::tasks(std::slice::from_ref(&after))?;
+    msg_success!(Message::TaskUpdatedWithName(after.name.clone()));
+    if let Some(key) = finished_issue_key(&before, &after) {
+        jira_bridge::offer_after_done(&key).await;
+    }
+    Ok(())
+}
+
 /// Handles manual task creation with interactive prompts.
 async fn handle_task_creation(task_args: AddArgs) -> Result<()> {
+    if let Some(id) = task_args.continues {
+        return handle_carrying_on(id, task_args).await;
+    }
     // Anything not supplied on the command line is asked for, so a missing name
     // means prompting - which must not happen with no one at the terminal.
     if task_args.name.is_none() {
@@ -347,23 +516,52 @@ async fn handle_task_creation(task_args: AddArgs) -> Result<()> {
     };
 
     // Create and insert the task
-    let task = Task::new(&name, &comment, Some(completeness));
-    let new_task = Tasks::new()?.insert(&task)?.get()?;
-    View::tasks(&new_task)?;
+    let tags = task_args.tags.as_deref().map(listed);
+    written(&write_down(Entry {
+        name: Some(name),
+        comment: Some(comment),
+        completeness,
+        tags,
+        continues: None,
+    })?)
+}
 
-    // Handle tag assignment if provided
-    if let Some(tags_str) = task_args.tags {
-        let tag_names: Vec<String> = tags_str.split(',').map(|s| s.trim().to_string()).collect();
-
-        let mut tags_db = crate::db::tags::Tags::new()?;
-        let tag_ids = tags_db.get_or_create_tags(&tag_names)?;
-
-        if let Some(task_id) = new_task[0].id {
-            tags_db.set_task_tags(task_id, &tag_ids)?;
-            msg_info!(Message::TagsAddedToTask(tag_names.join(", ")));
-        }
+/// Shows a task just written down.
+fn written(task: &Task) -> Result<()> {
+    View::tasks(std::slice::from_ref(task))?;
+    if !task.tags.is_empty() {
+        let names: Vec<&str> = task.tags.iter().map(|tag| tag.name.as_str()).collect();
+        msg_info!(Message::TagsAddedToTask(names.join(", ")));
     }
+    Ok(())
+}
 
+/// Carries a task of an earlier day into today. How far it is now is the one
+/// thing worth asking about.
+async fn handle_carrying_on(id: i32, args: AddArgs) -> Result<()> {
+    let before = to_carry_on(&mut Tasks::new()?, id)?;
+    let completeness = match args.completeness {
+        Some(completeness) => completeness,
+        None => {
+            ensure_interactive("how far the task is now is required; pass --completeness outside an interactive terminal")?;
+            msg_print!(Message::SelectingTask(before.name.clone()));
+            Input::with_theme(&ColorfulTheme::default())
+                .with_prompt(Message::PromptTaskCompleteness.to_string())
+                .default((before.completeness.unwrap_or(0) + 1).min(100))
+                .interact_text()?
+        }
+    };
+    let after = write_down(Entry {
+        name: args.name,
+        comment: args.comment,
+        completeness,
+        tags: args.tags.as_deref().map(listed),
+        continues: Some(id),
+    })?;
+    written(&after)?;
+    if let Some(key) = finished_issue_key(&before, &after) {
+        jira_bridge::offer_after_done(&key).await;
+    }
     Ok(())
 }
 
@@ -483,13 +681,7 @@ async fn handle_edit_by_id(id: i32) -> Result<()> {
     let mut tasks_db = Tasks::new()?;
 
     // Fetch the task to edit
-    let task = match tasks_db.get_by_id(id)? {
-        Some(task) => task,
-        None => {
-            msg_error!(Message::TaskNotFoundWithId(id));
-            return Ok(());
-        }
-    };
+    let task = found(&mut tasks_db, id)?;
 
     // Show current task state
     msg_print!(Message::CurrentTaskState, true);

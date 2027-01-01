@@ -151,7 +151,7 @@ pub enum Message {
     #[display("{day} was ended already: {span}.")]
     DayWasEnded { day: String, span: String },
     /// Heads the list of the day's tasks that are not finished.
-    #[display("Still open; `kasl task edit ID` finishes one:")]
+    #[display("Still open; `kasl task edit ID -c 100` finishes one:")]
     TasksLeftOpen,
     #[display("Which of these are done? Space marks, Enter goes on")]
     PromptTasksDone,

@@ -103,7 +103,7 @@ pub fn task_label(task: &Task) -> String {
 
 /// Asks which of `tasks` are done. Enter with none marked, and Esc, are both "none".
 pub fn done_tasks(tasks: &[Task], prompt: &str) -> Result<Vec<Task>> {
-    ensure_interactive("which tasks are done is asked on a terminal; `kasl task edit ID` says it for one")?;
+    ensure_interactive("which tasks are done is asked on a terminal; `kasl task edit ID -c 100` says it for one")?;
     let labels: Vec<String> = tasks.iter().map(task_label).collect();
     let chosen = MultiSelect::with_theme(&ColorfulTheme::default())
         .with_prompt(prompt)

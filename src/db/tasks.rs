@@ -137,8 +137,13 @@ impl Tasks {
     /// # }
     /// ```
     pub fn get(&mut self) -> Result<Vec<Task>> {
-        let id = self.id.ok_or_else(|| msg_error_anyhow!(Message::NoIdSet))?;
+        let id = self.id()?;
         self.fetch(TaskFilter::ByIds(vec![id]))
+    }
+
+    /// The id of the most recently inserted task.
+    pub fn id(&self) -> Result<i32> {
+        self.id.ok_or_else(|| msg_error_anyhow!(Message::NoIdSet))
     }
 
     /// Runs the query for the given filter and attaches each task's tags.

@@ -23,7 +23,8 @@ kasl task add [OPTIONS]
 - `-n, --name <NAME>`: Task name. Required for non-interactive creation.
 - `--comment <COMMENT>`: Task comment or description.
 - `-c, --completeness <COMPLETENESS>`: Completion percentage (0-100).
-- `--tags <TAGS>`: Comma-separated tags to assign. Tags are created automatically if they do not exist yet. This is the only place tags are set - `task edit` never touches them.
+- `--tags <TAGS>`: Comma-separated tags to assign. Tags are created automatically if they do not exist yet.
+- `--continues <ID>`: Go on with a task of an earlier day. Its name, comment, tags and issue come along, the other options win over them, and the earlier day keeps the progress it had. On a terminal you are asked how far it is now; elsewhere `--completeness` is required. A task written today is refused: it is edited, not continued.
 - `-t, --template <TEMPLATE>`: Create from a named template.
 - `-l, --from-template`: Pick a template interactively.
 
@@ -59,12 +60,18 @@ Of several ids, the ones that exist are shown. When none of them does, the comma
 ### `edit` - Edit a task by id, or several interactively
 
 ```bash
-kasl task edit [ID]
+kasl task edit [ID] [OPTIONS]
 ```
 
 - `[ID]`: Task id to edit; omit to pick several interactively.
+- `-n, --name <NAME>`: A new name.
+- `--comment <COMMENT>`: A new comment; an empty one (`--comment ""`) takes it away.
+- `-c, --completeness <COMPLETENESS>`: How far it is now (0-100).
+- `--tags <TAGS>`: Comma-separated tags in place of the ones it has; an empty list takes them away.
 
-Editing only ever touches name, comment and completeness - tags are left as they are; assign them with `task add --tags` instead.
+With any of the options the edit is done as said, with nothing asked, so it works from a script; what is not named stays as it is. Without them each field is asked about in turn, with its present value as the answer: name, comment and completeness, never the tags.
+
+An id there is no task for is an error, exit code 1.
 
 An edit that takes a task [taken from the inbox](/reference/inbox/#take---start-working-on-an-issue) to 100% asks what to do with its issue in Jira - leave it (the default), close it, or comment on it. See [Closing the loop](/reference/inbox/#closing-the-loop).
 
@@ -118,8 +125,14 @@ kasl task find
 # Show specific tasks
 kasl task show 1
 
-# Edit a specific task
+# Edit a specific task, field by field
 kasl task edit 1
+
+# Say what changes, with nothing asked
+kasl task edit 1 --completeness 80 --comment "Two files left"
+
+# Go on today with a task of an earlier day
+kasl task add --continues 1 --completeness 90
 
 # Edit several tasks interactively
 kasl task edit

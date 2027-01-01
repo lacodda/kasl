@@ -19,14 +19,20 @@ mod tests {
         cmd
     }
 
-    /// Puts one issue in the inbox of `dir`, so commands that answer an empty
-    /// inbox early reach the path under test instead.
-    fn seed_one_issue(dir: &Path) {
+    /// Has this process use `dir` as its data directory, for what a test
+    /// writes by itself.
+    fn work_in(dir: &Path) {
         // SAFETY: these tests are #[serial]
         unsafe {
             std::env::set_var("HOME", dir);
             std::env::set_var("LOCALAPPDATA", dir);
         }
+    }
+
+    /// Puts one issue in the inbox of `dir`, so commands that answer an empty
+    /// inbox early reach the path under test instead.
+    fn seed_one_issue(dir: &Path) {
+        work_in(dir);
         kasl::db::inbox::Inbox::new()
             .unwrap()
             .upsert_batch(&[kasl::db::inbox::InboxUpsert {
@@ -191,6 +197,83 @@ mod tests {
             "the raw dialoguer error leaked through:
 {stderr}"
         );
+    }
+
+    /// Every task, as `--json` prints them.
+    fn tasks(dir: &std::path::Path) -> serde_json::Value {
+        let out = kasl_cmd(dir).args(["task", "list", "--all", "--json"]).output().unwrap();
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    #[serial]
+    #[test]
+    fn task_edit_that_says_what_changes_needs_no_terminal() {
+        let dir = TempDir::new().unwrap();
+        let add = ["task", "add", "--name", "Read the log", "--comment", "both files", "-c", "30", "--tags", "ops"];
+        assert!(kasl_cmd(dir.path()).args(add).output().unwrap().status.success());
+
+        let out = kasl_cmd(dir.path()).args(["task", "edit", "1", "-c", "80"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let task = &tasks(dir.path())["tasks"][0];
+        assert_eq!(
+            (&task["name"], &task["comment"], &task["tags"][0]),
+            (&"Read the log".into(), &"both files".into(), &"ops".into())
+        );
+        assert_eq!(task["completeness"], 80);
+
+        let out = kasl_cmd(dir.path())
+            .args(["task", "edit", "1", "--comment", "", "--tags", "", "--name", " Read  the logs "])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let task = &tasks(dir.path())["tasks"][0];
+        assert_eq!((&task["name"], &task["comment"]), (&"Read the logs".into(), &"".into()));
+        assert_eq!((&task["completeness"], task["tags"].as_array().unwrap().len()), (&80.into(), 0));
+
+        // Nothing said is a question, and there is nobody to ask; a task that
+        // is not there is a failure.
+        for args in [
+            &["task", "edit", "1"][..],
+            &["task", "edit", "9", "-c", "10"],
+            &["task", "edit", "1", "-c", "101"],
+        ] {
+            let out = kasl_cmd(dir.path()).args(args).output().unwrap();
+            assert!(!out.status.success(), "{args:?} should be refused");
+        }
+    }
+
+    #[serial]
+    #[test]
+    fn a_task_of_an_earlier_day_goes_on_today() {
+        let dir = TempDir::new().unwrap();
+        let add = ["task", "add", "--name", "Read the log", "-c", "30", "--tags", "ops"];
+        assert!(kasl_cmd(dir.path()).args(add).output().unwrap().status.success());
+        // Written today it is edited: a second row would count it twice.
+        let out = kasl_cmd(dir.path()).args(["task", "add", "--continues", "1", "-c", "60"]).output().unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("task edit 1"));
+
+        work_in(dir.path());
+        kasl::db::db::Db::new()
+            .unwrap()
+            .conn
+            .execute("UPDATE tasks SET timestamp = '2026-10-19 10:00:00'", [])
+            .unwrap();
+        // How far it is now is the one thing nobody else can say.
+        let out = kasl_cmd(dir.path()).args(["task", "add", "--continues", "1"]).output().unwrap();
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--completeness"));
+        let out = kasl_cmd(dir.path()).args(["task", "add", "--continues", "1", "-c", "60"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+        let tasks = tasks(dir.path());
+        let rows: Vec<_> = tasks["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| (task["chain_id"].clone(), task["completeness"].clone()))
+            .collect();
+        assert_eq!(rows, [(1.into(), 30.into()), (1.into(), 60.into())], "{tasks}");
+        assert_eq!(tasks["tasks"][1]["tags"][0], "ops");
     }
 
     #[serial]

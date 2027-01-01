@@ -72,7 +72,7 @@ $ kasl end < /dev/null
 ✅ Workday ended: 09:10 - 17:37.
 7h 28m worked, 93% productive, 2 tasks (0 done).
 This week: 23h 35m worked. Norm 40h: 16h 25m to go, 7m ahead so far.
-ℹ️ Still open; `kasl task edit ID` finishes one:
+ℹ️ Still open; `kasl task edit ID -c 100` finishes one:
   [91] Profile the predictor (50%)
   [92] ORBIT-455 Signal strength history (25%)
 ℹ️ The report has not been sent; `kasl report --send` sends it.

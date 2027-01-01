@@ -227,6 +227,12 @@ impl Task {
         self.comment = other.comment.clone();
         self.completeness = other.completeness;
     }
+
+    /// The chain it belongs to: the first task of it, which for one that
+    /// continues nothing is the task itself.
+    pub fn chain(&self) -> Option<i32> {
+        self.task_id.filter(|chain| *chain != 0).or(self.id)
+    }
 }
 
 /// Filtering criteria for task queries.
