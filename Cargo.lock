@@ -2001,6 +2001,7 @@ dependencies = [
  "indicatif",
  "jsonschema",
  "keyring",
+ "lacodda-mcp",
  "lacodda-tear",
  "lacodda-toast",
  "nix 0.32.0",
@@ -2052,6 +2053,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b62474079ee378452204a211fd13a2ba8fe769f6e57505bdf6265cc60aa951a2"
 dependencies = [
  "log",
+]
+
+[[package]]
+name = "lacodda-mcp"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4eaa7aef1d851c086a3d0b167bb2a9ff414673bd5fd4b29fb2e541f2f827f694"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

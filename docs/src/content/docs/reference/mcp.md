@@ -60,7 +60,7 @@ What does not go through it: credentials. The agent token and the passwords stay
 | `week` | `date` - any day of the week; this week when left out |
 | `month` | `month` - `YYYY-MM`; this month when left out |
 | `tasks` | At most one of `date`, `all`, `incomplete`, `tag` and `ids`; today's tasks when none is given |
-| `inbox` | The flags of [`inbox list`](/reference/inbox/), under the same names: `limit`, `all`, `snoozed`, `dismissed`, `since`, `new`, `changed`, `min_score`, `priority`, `status`, `type`, `project`, `sort`. `status`, `type` and `project` take a list |
+| `inbox` | The flags of [`inbox list`](/reference/inbox/), under the same names: `limit`, `all`, `snoozed`, `dismissed`, `since`, `new`, `changed`, `min_score`, `priority`, `status`, `type`, `project`, `sort`, `preset`. `status`, `type` and `project` take a list |
 | `issue` | `key`, as `KA-12`; `why` |
 
 Arguments are read strictly. One a tool does not take, or a value of the wrong kind, is refused with its name rather than ignored: a misspelt `dat` dropped on the floor would answer about today while the assistant believed it had asked about Monday. Two task selectors at once are refused for the same reason - one of them would have to lose without a word.
@@ -77,6 +77,10 @@ A day reads the same in all three: the `work_seconds` a week or a month gives a 
 
 `inbox` and `issue` read the table the watcher keeps in sync and never ask Jira, so they answer at once, as fresh as the last sync. Four tools reach a server: `server_status` asks the team server, `doctor` asks Jira, SiServer and the team server whether they still take what is stored, and `week` and `month` ask the company calendar for rest days when the reporting API is configured. Each tool says which it is (`openWorldHint` in its annotations), and every tool is marked read-only (`readOnlyHint`).
 
+### After an upgrade
+
+A server runs for as long as the assistant's session does, and kasl may be upgraded meanwhile. From then on every call is answered by the kasl that is installed: the running server starts it for the one call and passes its answer on, so the database is always read by the version that wrote it. The list of tools is the one the session began with; a new tool shows up when the session is started again.
+
 ## Errors
 
 A tool that fails answers with its reason, marked `isError`, so the assistant reads what went wrong and can act on it:
@@ -85,7 +89,7 @@ A tool that fails answers with its reason, marked `isError`, so the assistant re
 Issue 'KA-99' not found in inbox.
 ```
 
-Asking by name for something that is not there - an issue, tasks by id - is such a failure, as it is on the command line. Only a malformed request is a JSON-RPC error. Either way the server keeps going: one failed call does not end a session, a line that is not JSON is reported on stderr and skipped, and a client that hangs up ends the session quietly.
+Asking by name for something that is not there - an issue, tasks by id - is such a failure, as it is on the command line. Only a malformed request is a JSON-RPC error. Either way the server keeps going: one failed call does not end a session, a line that is not JSON is answered with a parse error, and a client that hangs up ends the session quietly.
 
 Anything the server writes on stdout is a protocol message, so nothing else goes there: what kasl would otherwise print - the migrations of a first run, a warning - goes to stderr. If a client reports the server as broken, stderr is where the reason is.
 

@@ -1,10 +1,9 @@
 //! kasl's records, served to a coding assistant over MCP - reading only.
 //!
-//! `kasl mcp` speaks the transport MCP defines for a local server, the way
-//! the line's other tools serve theirs: JSON-RPC 2.0, one message per line,
-//! requests on stdin and responses on stdout. Nothing else may reach stdout -
-//! a stray line is a protocol error to the client - so the run prints the way
-//! a `--json` run does, every message on stderr.
+//! The protocol is the line's own crate, `lacodda-mcp`: it holds a call to the
+//! schema its tool was listed with, answers a tool that fails with its reason,
+//! and keeps stdout for the protocol whatever a library prints. The run prints
+//! the way a `--json` run does, every message on stderr.
 //!
 //! Every tool answers with the document the matching `--json` command prints,
 //! built by the same function ([`DayReport::read`], [`Summary`], the inbox's
@@ -16,129 +15,52 @@
 //! is not here in a disabled form either: a tool an assistant can see is a
 //! tool it will try.
 //!
-//! The protocol is spoken directly rather than through an SDK: the stdio half
-//! of MCP is a handful of methods. The loop is async because two of the reads
-//! reach a server - the connection's status, the company's calendar.
+//! An update under a server at work changes the program that answers, and not
+//! the server: see `successor`. ADR 0035.
 
-use crate::commands::{doctor, inbox, pauses::DayPauses, server};
+mod successor;
+
+use crate::commands::{doctor, inbox, pauses::DayPauses, server as team};
 use crate::db::{inbox::Include, tasks::Tasks};
-use crate::libs::{json, messages::Message, morning::Morning, output, report::DayReport, summary::Summary, task::TaskFilter, week::Week};
+use crate::libs::{json, messages::Message, morning::Morning, report::DayReport, summary::Summary, task::TaskFilter, week::Week};
 use crate::msg_error_anyhow;
 use anyhow::{Result, bail};
 use chrono::{Local, NaiveDate};
 use clap::ValueEnum;
-use serde_json::{Map, Value, json};
-use std::io::{IsTerminal, Write};
-use tokio::io::AsyncBufReadExt;
-
-/// The protocol version this server speaks, as rigger's does. A client that
-/// asks for another is answered with this one: the specification has the
-/// server name what it supports and the client decide whether it can live
-/// with it.
-const PROTOCOL_VERSION: &str = "2025-06-18";
-
-/// JSON-RPC error codes used here, from the specification.
-const METHOD_NOT_FOUND: i64 = -32601;
-const INVALID_PARAMS: i64 = -32602;
+use lacodda_mcp::{Answer, Call, Server, Tool};
+use serde_json::{Value, json};
+use std::rc::Rc;
+use successor::Program;
+use tokio::runtime::Handle;
+use tokio::task::block_in_place;
 
 /// Serves the records on stdin/stdout until the client closes the stream.
 pub async fn cmd() -> Result<()> {
-    // A person who typed `kasl mcp` sees nothing and waits; a line on stderr
-    // says why, and leaves the protocol's stream alone.
-    if std::io::stdin().is_terminal() {
-        eprintln!(
-            "kasl mcp serves kasl's records over MCP on stdin and stdout, for a coding assistant to start: \
-             `claude mcp add -s user kasl -- kasl mcp`. Ctrl+C ends it."
-        );
-    }
-
-    let mut stdin = tokio::io::BufReader::new(tokio::io::stdin());
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        if stdin.read_until(b'\n', &mut line).await? == 0 {
-            return Ok(());
-        }
-        // A line that is not JSON - or not even text - has no id to answer
-        // against, so there is nobody to answer; saying so on stderr is all a
-        // server can do without corrupting the stream, and the session goes on.
-        let request: Value = match std::str::from_utf8(&line).map_err(|err| err.to_string()).and_then(|text| {
-            let text = text.trim();
-            if text.is_empty() {
-                return Ok(Value::Null);
-            }
-            serde_json::from_str(text).map_err(|err| err.to_string())
-        }) {
-            Ok(Value::Null) => continue,
-            Ok(value) => value,
-            Err(err) => {
-                eprintln!("kasl mcp: ignoring a line that is not JSON: {err}");
-                continue;
-            }
-        };
-        let Some(response) = handle(&request).await else {
-            // A notification: the specification forbids a response.
-            continue;
-        };
-        if !send(&response)? {
-            return Ok(());
-        }
-    }
+    block_in_place(|| server(Program::running()).serve(&mut ()))?;
+    Ok(())
 }
 
-/// Writes one response line; `false` when the client has gone away, which
-/// ends the session quietly rather than as a failure.
-fn send(response: &Value) -> Result<bool> {
-    let mut stdout = std::io::stdout().lock();
-    match writeln!(stdout, "{response}").and_then(|()| stdout.flush()) {
-        Ok(()) => Ok(true),
-        Err(error) if output::is_a_closed_pipe_error(&error) => Ok(false),
-        Err(error) => Err(error.into()),
-    }
+/// The whole server. It has no state: every call reads the record afresh, as
+/// every command does.
+///
+/// `program` is the file this server was started from: what is asked once
+/// another program lies there is that one's to answer.
+fn server(program: Option<Program>) -> Server<()> {
+    let program = program.map(Rc::new);
+    Server::new("kasl", env!("CARGO_PKG_VERSION"))
+        .instructions(INSTRUCTIONS)
+        .hint("an assistant starts this, not a person: `claude mcp add -s user kasl -- kasl mcp`; Ctrl+C ends it")
+        .tools_async(tools(), async move |_, call| match program.as_deref().filter(|program| program.is_replaced()) {
+            Some(newer) => newer.call(call.name(), call.arguments()),
+            // The whole chain of causes: the last of them is usually the reason.
+            None => run_tool(call).await.map_err(|err| format!("{err:#}")),
+        })
+        // Two of the reads reach a server - the connection's status, the
+        // company's calendar - and the runtime is the program's own.
+        .block_on(|tool| block_in_place(|| Handle::current().block_on(tool)))
 }
 
-/// Answers one message, or `None` when it is a notification.
-async fn handle(request: &Value) -> Option<Value> {
-    // Notifications carry no id and expect nothing back.
-    let id = request.get("id").cloned()?;
-    let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
-    let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-
-    let result = match method {
-        "initialize" => Ok(initialize()),
-        "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools() })),
-        "tools/call" => call_tool(&params).await,
-        other => Err(Failure {
-            code: METHOD_NOT_FOUND,
-            message: format!("kasl does not serve `{other}`"),
-        }),
-    };
-
-    Some(match result {
-        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-        Err(failure) => json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "error": { "code": failure.code, "message": failure.message },
-        }),
-    })
-}
-
-/// A protocol-level failure: the request itself was malformed. A tool that
-/// runs and fails is not one of these - it answers with its reason, so the
-/// assistant reads what went wrong instead of the client swallowing it.
-struct Failure {
-    code: i64,
-    message: String,
-}
-
-fn initialize() -> Value {
-    json!({
-        "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": { "tools": {} },
-        "serverInfo": { "name": "kasl", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": "The work record kasl keeps on this machine, read-only: workdays and the \
+const INSTRUCTIONS: &str = "The work record kasl keeps on this machine, read-only: workdays and the \
     intervals between their pauses, tasks, the Jira inbox, the connection to the team's kasl-server. \
     `day` is where a day stands - today unless you give a `date` - with its intervals, work time, \
     productivity, tasks and the inbox at a glance; `week` and `month` total days the same way; `pauses` \
@@ -149,43 +71,7 @@ fn initialize() -> Value {
     `server_queue` lists the days still owed to it. `doctor` says whether this machine's kasl is in working order - the watcher, the database, the config, the connections - and what to run where it is not. Every tool answers with the JSON document the \
     matching `kasl ... --json` command prints: moments are local time YYYY-MM-DDTHH:MM:SS, \
     durations whole seconds in fields ending in _seconds, percentages 0-100. Nothing here changes \
-    the record; the kasl command line does that.",
-    })
-}
-
-/// Whether a tool reaches past this machine to answer.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reach {
-    /// Reads the local database only.
-    Local,
-    /// Asks a server too: the team's kasl-server, the company calendar.
-    Network,
-}
-
-/// One entry of the tool list, with the shape of its arguments.
-///
-/// Every tool is read-only and says so: `readOnlyHint` is what lets a client
-/// treat a call as safe to make without asking. `openWorldHint` is true only
-/// for the tools that reach a server, so a client can tell a call that stays
-/// on the machine from one that does not.
-fn tool(name: &str, title: &str, description: &str, properties: Value, required: &[&str], reach: Reach) -> Value {
-    json!({
-        "name": name,
-        "title": title,
-        "description": description,
-        "inputSchema": {
-            "type": "object",
-            "properties": properties,
-            "required": required,
-            "additionalProperties": false,
-        },
-        "annotations": {
-            "title": title,
-            "readOnlyHint": true,
-            "openWorldHint": reach == Reach::Network,
-        },
-    })
-}
+    the record; the kasl command line does that.";
 
 fn date_arg(description: &str) -> Value {
     json!({ "type": "string", "format": "date", "description": description })
@@ -195,80 +81,50 @@ fn flag_arg(description: &str) -> Value {
     json!({ "type": "boolean", "description": description })
 }
 
+/// A list of names; a single name is taken as a list of one.
 fn names_arg(description: &str) -> Value {
-    json!({ "type": "array", "items": { "type": "string" }, "description": description })
+    json!({ "type": ["array", "string"], "items": { "type": "string" }, "description": description })
 }
 
 /// The tools, in the order a session reaches for them: the day, then totals,
 /// then the work in hand, then the connection.
-fn tools() -> Vec<Value> {
+fn tools() -> Vec<Tool> {
     let sorts: Vec<String> = inbox::SortKey::value_variants()
         .iter()
         .filter_map(|key| key.to_possible_value().map(|value| value.get_name().to_string()))
         .collect();
     vec![
-        tool(
-            "day",
-            "One day",
-            "One day as `kasl report --json` prints it: when the workday began and ended (null for a day nothing was recorded on), the work intervals between pauses with short ones left out, their sum as work_seconds, productivity and whether it is below the configured minimum, the time away that has a reason and whether it was work (`away`), the day's tasks, what the person wrote of the day (`note`), the inbox counts, and imported_from - the tracker the day was brought in from by `kasl import`, or null.",
-            json!({ "date": date_arg("The day, YYYY-MM-DD; today when omitted") }),
-            &[],
-            Reach::Local,
-        ),
-        tool(
-            "morning",
-            "Where to start today",
-            "The start of a day as `kasl morning --json` prints it: today's kind and hours; the last day worked (`last_day`, the document `day` gives, with ended_at, whether it was closed and whether its report is still owed); the tasks under 100% (`open_tasks`, the latest touched first); what the inbox did since that day ended - new, back from a snooze, changed, left; and this week so far. The question to ask first when somebody starts work.",
-            json!({}),
-            &[],
-            Reach::Local,
-        ),
-        tool(
-            "pauses",
-            "A day's pauses",
-            "The pauses of one day as `kasl pauses list --json` prints them: each with its start, end, length, the reason given for it, whether it was recorded by hand and whether it was work all the same - a meeting - and the total taken off the day. Pauses shorter than min_minutes are left out unless kept by hand.",
-            json!({
+        Tool::reads("day", "One day as `kasl report --json` prints it: when the workday began and ended (null for a day nothing was recorded on), the work intervals between pauses with short ones left out, their sum as work_seconds, productivity and whether it is below the configured minimum, the time away that has a reason and whether it was work (`away`), the day's tasks, what the person wrote of the day (`note`), the inbox counts, and imported_from - the tracker the day was brought in from by `kasl import`, or null.")
+            .title("One day")
+            .takes(json!({ "date": date_arg("The day, YYYY-MM-DD; today when omitted") }), &[]),
+        Tool::reads("morning", "The start of a day as `kasl morning --json` prints it: today's kind and hours; the last day worked (`last_day`, the document `day` gives, with ended_at, whether it was closed and whether its report is still owed); the tasks under 100% (`open_tasks`, the latest touched first); what the inbox did since that day ended - new, back from a snooze, changed, left; and this week so far. The question to ask first when somebody starts work.")
+            .title("Where to start today"),
+        Tool::reads("pauses", "The pauses of one day as `kasl pauses list --json` prints them: each with its start, end, length, the reason given for it, whether it was recorded by hand and whether it was work all the same - a meeting - and the total taken off the day. Pauses shorter than min_minutes are left out unless kept by hand.")
+            .title("A day's pauses")
+            .takes(json!({
                 "date": date_arg("The day, YYYY-MM-DD; today when omitted"),
                 "min_minutes": { "type": "integer", "minimum": 0, "description": "The shortest pause to list, in minutes; the configured minimum when omitted" },
-            }),
-            &[],
-            Reach::Local,
-        ),
-        tool(
-            "week",
-            "One week",
-            "A week, Monday to Sunday, as `kasl week --json` prints it: each recorded day's work time - the same work_seconds `day` gives it - its productivity, its longest stretch without a break, its tasks and its kind - a vacation, an illness, a holiday - company rest days counted as full days; what the week asks for and how far the days that are over are from it (`norm_seconds`, `balance_seconds`); the total, the average per day and the average productivity; the time worked without rest days, the week's tasks and how many are done, and every stretch of more than three hours without a break. Asks the company calendar for rest days when the reporting API is configured.",
-            json!({ "date": date_arg("Any day of the week, YYYY-MM-DD; this week when omitted") }),
-            &[],
-            Reach::Network,
-        ),
-        tool(
-            "month",
-            "One month",
-            "A month as `kasl sum --json` prints it: each day's work time, productivity and kind - a vacation, an illness, a holiday - company rest days counted as full days, the total, the norm the month asks for and the balance, the average per day and the average productivity. Asks the company calendar for rest days when the reporting API is configured.",
-            json!({ "month": { "type": "string", "description": "The month, YYYY-MM; this month when omitted" } }),
-            &[],
-            Reach::Network,
-        ),
-        tool(
-            "tasks",
-            "Tasks",
-            "Tasks as `kasl task list --json` prints them: id, the chain a task continues across days, when it was written, name, comment, completeness 0-100, tags, the Jira issue it came from. Give at most one of date, all, incomplete, tag and ids; today's tasks when none is given. Asking by ids for tasks that are not there is an error.",
-            json!({
+            }), &[]),
+        Tool::reads("week", "A week, Monday to Sunday, as `kasl week --json` prints it: each recorded day's work time - the same work_seconds `day` gives it - its productivity, its longest stretch without a break, its tasks and its kind - a vacation, an illness, a holiday - company rest days counted as full days; what the week asks for and how far the days that are over are from it (`norm_seconds`, `balance_seconds`); the total, the average per day and the average productivity; the time worked without rest days, the week's tasks and how many are done, and every stretch of more than three hours without a break. Asks the company calendar for rest days when the reporting API is configured.")
+            .title("One week")
+            .takes(json!({ "date": date_arg("Any day of the week, YYYY-MM-DD; this week when omitted") }), &[])
+            .reaches_out(),
+        Tool::reads("month", "A month as `kasl sum --json` prints it: each day's work time, productivity and kind - a vacation, an illness, a holiday - company rest days counted as full days, the total, the norm the month asks for and the balance, the average per day and the average productivity. Asks the company calendar for rest days when the reporting API is configured.")
+            .title("One month")
+            .takes(json!({ "month": { "type": "string", "description": "The month, YYYY-MM; this month when omitted" } }), &[])
+            .reaches_out(),
+        Tool::reads("tasks", "Tasks as `kasl task list --json` prints them: id, the chain a task continues across days, when it was written, name, comment, completeness 0-100, tags, the Jira issue it came from. Give at most one of date, all, incomplete, tag and ids; today's tasks when none is given. Asking by ids for tasks that are not there is an error.")
+            .title("Tasks")
+            .takes(json!({
                 "date": date_arg("Tasks written on this day, YYYY-MM-DD"),
                 "all": flag_arg("Every task, from every day"),
                 "incomplete": flag_arg("Tasks below 100% done, from every day"),
                 "tag": { "type": "string", "description": "Tasks carrying this tag" },
                 "ids": { "type": "array", "items": { "type": "integer" }, "description": "Tasks with these ids" },
-            }),
-            &[],
-            Reach::Local,
-        ),
-        tool(
-            "inbox",
-            "The Jira inbox",
-            "The Jira issues assigned to this person, as `kasl inbox list --json` prints them from the local table - never asking Jira, so the answer is as fresh as the watcher's last sync. Pinned issues lead, then by score and priority unless `sort` says otherwise; snoozed, dismissed and gone issues are left out unless asked for. `total` is the size of the inbox before the cuts.",
-            json!({
+            }), &[]),
+        Tool::reads("inbox", "The Jira issues assigned to this person, as `kasl inbox list --json` prints them from the local table - never asking Jira, so the answer is as fresh as the watcher's last sync. Pinned issues lead, then by score and priority unless `sort` says otherwise; snoozed, dismissed and gone issues are left out unless asked for. `total` is the size of the inbox before the cuts.")
+            .title("The Jira inbox")
+            .takes(json!({
                 "limit": { "type": "integer", "minimum": 1, "description": "Only the first N issues after the cuts and the order" },
                 "all": flag_arg("Include issues gone from Jira (closed or reassigned)"),
                 "snoozed": flag_arg("Include issues still asleep"),
@@ -283,198 +139,68 @@ fn tools() -> Vec<Value> {
                 "project": names_arg("Only issues of any of these projects: the prefix of the key"),
                 "sort": { "type": "string", "enum": sorts, "description": "The order; pinned issues lead whatever it is" },
                 "preset": { "type": "string", "description": "A named cut from the config's inbox.presets; the other arguments given win over its fields" },
-            }),
-            &[],
-            Reach::Local,
-        ),
-        tool(
-            "issue",
-            "One inbox issue",
-            "One issue of the inbox in full, as `kasl inbox show --json` prints it: summary, status, priority, score, type, project, link, pin and dismissal with the rule behind them, when it was first and last seen, taken, snoozed until, gone and why. With `why`, where its place in the list comes from. An issue the inbox does not hold is an error.",
-            json!({
+            }), &[]),
+        Tool::reads("issue", "One issue of the inbox in full, as `kasl inbox show --json` prints it: summary, status, priority, score, type, project, link, pin and dismissal with the rule behind them, when it was first and last seen, taken, snoozed until, gone and why. With `why`, where its place in the list comes from. An issue the inbox does not hold is an error.")
+            .title("One inbox issue")
+            .takes(json!({
                 "key": { "type": "string", "description": "The issue key, as KA-12" },
                 "why": flag_arg("Also say where the issue's place in the list comes from"),
-            }),
-            &["key"],
-            Reach::Local,
-        ),
-        tool(
-            "server_status",
-            "Team server connection",
-            "Whether this machine's connection to the team's kasl-server works, as `kasl server status --json` prints it: the address, whether the agent token is in the OS keyring, whether the server answers, its version, whose token it is, how much it keeps of a day (`privacy_level`), the first check that failed, and how the pulse is going. Asks the server; all null but `connected` when no server is connected.",
-            json!({}),
-            &[],
-            Reach::Network,
-        ),
-        tool(
-            "server_queue",
-            "Days owed to the team server",
-            "The days still waiting to reach the team's kasl-server, as `kasl server queue --json` prints them: each with when it was queued, how many times it was tried, and the last error. Read on this machine without asking the server; an empty list means nothing is owed.",
-            json!({}),
-            &[],
-            Reach::Local,
-        ),
-        tool(
-            "doctor",
-            "Whether kasl is in working order",
-            "Whether this machine's kasl works, as `kasl doctor --json` prints it: a checklist of the watcher (running, started at login, its last crash in its own words), the database (opens, schema, integrity), the config, the connections (Jira and SiServer still sign in with what is stored, the team server answers, takes the token and agrees on the time, days waiting to go up, the pulse) and the plugins. Each check has a state - ok, info, warning, problem - and, where something needs doing, the command to run. Asks the configured services; prompts for nothing.",
-            json!({}),
-            &[],
-            Reach::Network,
-        ),
+            }), &["key"]),
+        Tool::reads("server_status", "Whether this machine's connection to the team's kasl-server works, as `kasl server status --json` prints it: the address, whether the agent token is in the OS keyring, whether the server answers, its version, whose token it is, how much it keeps of a day (`privacy_level`), the first check that failed, and how the pulse is going. Asks the server; all null but `connected` when no server is connected.")
+            .title("Team server connection")
+            .reaches_out(),
+        Tool::reads("server_queue", "The days still waiting to reach the team's kasl-server, as `kasl server queue --json` prints them: each with when it was queued, how many times it was tried, and the last error. Read on this machine without asking the server; an empty list means nothing is owed.")
+            .title("Days owed to the team server"),
+        Tool::reads("doctor", "Whether this machine's kasl works, as `kasl doctor --json` prints it: a checklist of the watcher (running, started at login, its last crash in its own words), the database (opens, schema, integrity), the config, the connections (Jira and SiServer still sign in with what is stored, the team server answers, takes the token and agrees on the time, days waiting to go up, the pulse) and the plugins. Each check has a state - ok, info, warning, problem - and, where something needs doing, the command to run. Asks the configured services; prompts for nothing.")
+            .title("Whether kasl is in working order")
+            .reaches_out(),
     ]
 }
 
-/// Runs a call and wraps what it returns in a tool result.
-async fn call_tool(params: &Value) -> Result<Value, Failure> {
-    let name = params.get("name").and_then(Value::as_str).ok_or_else(|| Failure {
-        code: INVALID_PARAMS,
-        message: "a tool call needs a `name`".into(),
-    })?;
-    let args = match params.get("arguments") {
-        None | Some(Value::Null) => Map::new(),
-        Some(Value::Object(args)) => args.clone(),
-        Some(_) => {
-            return Err(Failure {
-                code: INVALID_PARAMS,
-                message: "a tool call's `arguments` is an object".into(),
-            });
-        }
-    };
-
-    // Anything the tool itself can go wrong with is a failed tool result
-    // rather than a protocol error: the assistant is the one who can act on
-    // "no issue KA-9", and a JSON-RPC error is reported to the client instead
-    // of to the model.
-    Ok(match isolated(run_tool(name.to_string(), args)).await {
-        Ok(document) => json!({
-            "content": [{ "type": "text", "text": document.to_string() }],
-            "structuredContent": document,
-        }),
-        Err(err) => json!({
-            "content": [{ "type": "text", "text": format!("{err:#}") }],
-            "isError": true,
-        }),
-    })
-}
-
-/// Runs a read on its own task, so that a defect in it - a panic - fails that
-/// one call instead of ending the session for every call after it.
-async fn isolated<F>(read: F) -> Result<Value>
-where
-    F: Future<Output = Result<Value>> + Send + 'static,
-{
-    match tokio::spawn(read).await {
-        Ok(outcome) => outcome,
-        Err(join) if join.is_panic() => {
-            let panic = join.into_panic();
-            let reason = panic
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| panic.downcast_ref::<&str>().copied())
-                .unwrap_or("no reason given");
-            bail!("kasl failed while reading this, which is a defect in kasl rather than in the request: {reason}")
-        }
-        Err(join) => bail!("the read was cancelled: {join}"),
-    }
-}
-
 /// Answers one tool by name.
-async fn run_tool(name: String, args: Map<String, Value>) -> Result<Value> {
-    let args = Arguments { tool: &name, map: &args };
-    let document = match name.as_str() {
-        "day" => {
-            args.only(&["date"])?;
-            to_value(DayReport::read(args.date("date")?.unwrap_or_else(today))?.to_json())?
-        }
+async fn run_tool(call: &Call<'_>) -> Result<Answer> {
+    Ok(match call.name() {
+        "day" => Answer::document(DayReport::read(date(call, "date")?.unwrap_or_else(today))?.to_json()),
         "pauses" => {
-            args.only(&["date", "min_minutes"])?;
-            let date = args.date("date")?.unwrap_or_else(today);
-            to_value(DayPauses::read(date, args.whole("min_minutes")?)?.to_json())?
+            let day = date(call, "date")?.unwrap_or_else(today);
+            Answer::document(DayPauses::read(day, call.count("min_minutes").map(|minutes| minutes as u64))?.to_json())
         }
-        "morning" => {
-            args.only(&[])?;
-            to_value(Morning::read(Local::now().naive_local()).await?.to_json())?
-        }
-        "week" => {
-            args.only(&["date"])?;
-            to_value(Week::read(args.date("date")?.unwrap_or_else(today)).await?.to_json())?
-        }
-        "month" => {
-            args.only(&["month"])?;
-            to_value(Summary::month(args.month("month")?.unwrap_or_else(today)).await?.to_month_json())?
-        }
-        "tasks" => {
-            args.only(&["date", "all", "incomplete", "tag", "ids"])?;
-            to_value(tasks(&args)?)?
-        }
+        "morning" => Answer::document(Morning::read(Local::now().naive_local()).await?.to_json()),
+        "week" => Answer::document(Week::read(date(call, "date")?.unwrap_or_else(today)).await?.to_json()),
+        "month" => Answer::document(Summary::month(month(call, "month")?.unwrap_or_else(today)).await?.to_month_json()),
+        "tasks" => Answer::document(tasks(call)?),
         "inbox" => {
-            args.only(&[
-                "limit",
-                "all",
-                "snoozed",
-                "dismissed",
-                "since",
-                "new",
-                "changed",
-                "min_score",
-                "priority",
-                "status",
-                "type",
-                "project",
-                "sort",
-                "preset",
-            ])?;
             let include = Include {
-                gone: args.flag("all")?,
-                snoozed: args.flag("snoozed")?,
-                dismissed: args.flag("dismissed")?,
+                gone: call.flag("all"),
+                snoozed: call.flag("snoozed"),
+                dismissed: call.flag("dismissed"),
             };
-            let limit = args.whole("limit")?.map(|n| n as usize);
-            to_value(inbox::list_document(limit, include, &inbox_filter(&args)?)?)?
+            Answer::document(inbox::list_document(call.count("limit"), include, &inbox_filter(call)?)?)
         }
         "issue" => {
-            args.only(&["key", "why"])?;
-            let Some(key) = args.text("key")? else {
+            let Some(key) = call.text("key") else {
                 bail!("`issue` needs a `key`, as KA-12; `inbox` lists them");
             };
-            to_value(inbox::issue_document(&key, args.flag("why")?)?)?
+            Answer::document(inbox::issue_document(key, call.flag("why"))?)
         }
-        "server_status" => {
-            args.only(&[])?;
-            to_value(server::status_document().await?)?
-        }
-        "server_queue" => {
-            args.only(&[])?;
-            to_value(server::queue_document()?)?
-        }
-        "doctor" => {
-            args.only(&[])?;
-            to_value(doctor::document().await?)?
-        }
-        other => {
-            let known: Vec<String> = tools().iter().filter_map(|t| t["name"].as_str().map(str::to_string)).collect();
-            bail!("kasl serves no tool named `{other}`; it serves {}", known.join(", "))
-        }
-    };
-    Ok(document)
+        "server_status" => Answer::document(team::status_document().await?),
+        "server_queue" => Answer::document(team::queue_document()?),
+        "doctor" => Answer::document(doctor::document().await?),
+        other => bail!("`{other}` is listed and not served, which is a defect in kasl"),
+    }?)
 }
 
 fn today() -> NaiveDate {
     Local::now().date_naive()
 }
 
-fn to_value(document: impl serde::Serialize) -> Result<Value> {
-    Ok(serde_json::to_value(document)?)
-}
-
 /// The tasks one call asks for: by ids, by tag, every incomplete one, all, or one day's.
-fn tasks(args: &Arguments) -> Result<json::Tasks> {
-    let date = args.date("date")?;
-    let all = args.flag("all")?;
-    let incomplete = args.flag("incomplete")?;
-    let tag = args.text("tag")?;
-    let ids = args.ids("ids")?;
+fn tasks(call: &Call<'_>) -> Result<json::Tasks> {
+    let date = date(call, "date")?;
+    let all = call.flag("all");
+    let incomplete = call.flag("incomplete");
+    let tag = call.text("tag");
+    let ids = ids(call, "ids")?;
 
     // Two selectors would have to be ranked, and whichever lost would be
     // ignored without a word: an answer to a question nobody asked.
@@ -488,7 +214,7 @@ fn tasks(args: &Arguments) -> Result<json::Tasks> {
 
     let filter = match (ids, tag) {
         (Some(ids), _) => TaskFilter::ByIds(ids),
-        (None, Some(tag)) => TaskFilter::ByTag(tag),
+        (None, Some(tag)) => TaskFilter::ByTag(tag.to_string()),
         (None, None) if all => TaskFilter::All,
         (None, None) if incomplete => TaskFilter::Incomplete,
         (None, None) => TaskFilter::Date(date.unwrap_or_else(today)),
@@ -508,215 +234,102 @@ fn tasks(args: &Arguments) -> Result<json::Tasks> {
 }
 
 /// The inbox cuts one call asks for, in the words `kasl inbox list` takes.
-fn inbox_filter(args: &Arguments) -> Result<inbox::FilterArgs> {
-    let since = args.text("since")?;
-    let new = args.flag("new")?;
+fn inbox_filter(call: &Call<'_>) -> Result<inbox::FilterArgs> {
+    let text = |key: &str| call.text(key).map(str::to_string);
+    let names = |key: &str| call.texts(key).into_iter().map(str::to_string).collect();
+    let (since, new) = (text("since"), call.flag("new"));
     if since.is_some() && new {
         bail!("`new` is the last day's `since`; give one of them");
     }
-    let sort = match args.text("sort")? {
-        Some(name) => Some(inbox::SortKey::from_str(&name, true).map_err(|_| {
-            let known: Vec<String> = inbox::SortKey::value_variants()
-                .iter()
-                .filter_map(|key| key.to_possible_value().map(|value| value.get_name().to_string()))
-                .collect();
-            anyhow::anyhow!("`sort` is one of {}; got '{name}'", known.join(", "))
-        })?),
-        None => None,
-    };
     inbox::FilterArgs {
         since,
         new,
-        changed: args.text("changed")?,
-        min_score: args.number("min_score")?,
-        priority: args.text("priority")?,
-        status: args.names("status")?,
-        issue_type: args.names("type")?,
-        project: args.names("project")?,
-        sort,
-        preset: args.text("preset")?,
+        changed: text("changed"),
+        min_score: call.number("min_score"),
+        priority: text("priority"),
+        status: names("status"),
+        issue_type: names("type"),
+        project: names("project"),
+        // One of the words the schema lists, or the call would not be here.
+        sort: call.text("sort").and_then(|name| inbox::SortKey::from_str(name, true).ok()),
+        preset: text("preset"),
     }
     .with_preset()
 }
 
-/// A call's arguments, read strictly.
-///
-/// A value of the wrong kind, or an argument the tool does not take, is
-/// refused by name rather than ignored: a misspelt `dat` dropped on the floor
-/// would answer about today while the model believes it asked about Monday.
-struct Arguments<'a> {
-    tool: &'a str,
-    map: &'a Map<String, Value>,
+/// Task ids, when they were asked for.
+fn ids(call: &Call<'_>, key: &str) -> Result<Option<Vec<i32>>> {
+    let Some(Value::Array(ids)) = call.arguments().get(key) else {
+        return Ok(None);
+    };
+    if ids.is_empty() {
+        bail!("`{key}` is empty; give the ids to read, or leave it out for today's tasks");
+    }
+    ids.iter()
+        .map(|id| {
+            id.as_i64()
+                .and_then(|id| i32::try_from(id).ok())
+                .ok_or_else(|| anyhow::anyhow!("`{key}` holds {id}, which is not a task id"))
+        })
+        .collect::<Result<Vec<i32>>>()
+        .map(Some)
 }
 
-impl Arguments<'_> {
-    /// Refuses any argument but these.
-    fn only(&self, known: &[&str]) -> Result<()> {
-        let unknown: Vec<&str> = self.map.keys().map(String::as_str).filter(|key| !known.contains(key)).collect();
-        if unknown.is_empty() {
-            return Ok(());
-        }
-        let takes = match known {
-            [] => "takes no arguments".to_string(),
-            known => format!("takes {}", known.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")),
-        };
-        bail!(
-            "`{}` {takes}; it does not know {}",
-            self.tool,
-            unknown.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")
-        )
+fn date(call: &Call<'_>, key: &str) -> Result<Option<NaiveDate>> {
+    let Some(text) = call.text(key) else {
+        return Ok(None);
+    };
+    match NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+        Ok(date) => Ok(Some(date)),
+        Err(_) => bail!("`{key}` is a date, YYYY-MM-DD as 2026-10-21; got '{text}'"),
     }
+}
 
-    /// The value, unless absent or null.
-    fn get(&self, key: &str) -> Option<&Value> {
-        self.map.get(key).filter(|value| !value.is_null())
+/// A month, `YYYY-MM`, as its first day.
+fn month(call: &Call<'_>, key: &str) -> Result<Option<NaiveDate>> {
+    let Some(text) = call.text(key) else {
+        return Ok(None);
+    };
+    match first_of(text) {
+        Some(first) => Ok(Some(first)),
+        None => bail!("`{key}` is a month, YYYY-MM as 2026-10; got '{text}'"),
     }
+}
 
-    fn text(&self, key: &str) -> Result<Option<String>> {
-        match self.get(key) {
-            None => Ok(None),
-            Some(Value::String(text)) if text.trim().is_empty() => Ok(None),
-            Some(Value::String(text)) => Ok(Some(text.trim().to_string())),
-            Some(other) => bail!("`{key}` is a string; got {other}"),
-        }
-    }
-
-    fn flag(&self, key: &str) -> Result<bool> {
-        match self.get(key) {
-            None => Ok(false),
-            Some(Value::Bool(flag)) => Ok(*flag),
-            Some(other) => bail!("`{key}` is true or false; got {other}"),
-        }
-    }
-
-    fn whole(&self, key: &str) -> Result<Option<u64>> {
-        match self.get(key) {
-            None => Ok(None),
-            Some(value) => match value.as_u64() {
-                Some(n) => Ok(Some(n)),
-                None => bail!("`{key}` is a whole number, 0 or more; got {value}"),
-            },
-        }
-    }
-
-    fn number(&self, key: &str) -> Result<Option<f64>> {
-        match self.get(key) {
-            None => Ok(None),
-            Some(value) => match value.as_f64() {
-                Some(n) => Ok(Some(n)),
-                None => bail!("`{key}` is a number; got {value}"),
-            },
-        }
-    }
-
-    /// A list of names; a single name is taken as a list of one.
-    fn names(&self, key: &str) -> Result<Vec<String>> {
-        match self.get(key) {
-            None => Ok(Vec::new()),
-            Some(Value::String(name)) => Ok(vec![name.trim().to_string()]),
-            Some(Value::Array(names)) => names
-                .iter()
-                .map(|name| match name {
-                    Value::String(name) => Ok(name.trim().to_string()),
-                    other => bail!("`{key}` is a list of strings; it holds {other}"),
-                })
-                .collect(),
-            Some(other) => bail!("`{key}` is a list of strings; got {other}"),
-        }
-    }
-
-    fn ids(&self, key: &str) -> Result<Option<Vec<i32>>> {
-        let Some(value) = self.get(key) else {
-            return Ok(None);
-        };
-        let Value::Array(ids) = value else {
-            bail!("`{key}` is a list of task ids; got {value}");
-        };
-        if ids.is_empty() {
-            bail!("`{key}` is empty; give the ids to read, or leave it out for today's tasks");
-        }
-        ids.iter()
-            .map(|id| {
-                id.as_i64()
-                    .and_then(|id| i32::try_from(id).ok())
-                    .ok_or_else(|| anyhow::anyhow!("`{key}` holds {id}, which is not a task id"))
-            })
-            .collect::<Result<Vec<i32>>>()
-            .map(Some)
-    }
-
-    fn date(&self, key: &str) -> Result<Option<NaiveDate>> {
-        let Some(text) = self.text(key)? else {
-            return Ok(None);
-        };
-        match NaiveDate::parse_from_str(&text, "%Y-%m-%d") {
-            Ok(date) => Ok(Some(date)),
-            Err(_) => bail!("`{key}` is a date, YYYY-MM-DD as 2026-10-21; got '{text}'"),
-        }
-    }
-
-    /// A month, `YYYY-MM`, as its first day.
-    fn month(&self, key: &str) -> Result<Option<NaiveDate>> {
-        let Some(text) = self.text(key)? else {
-            return Ok(None);
-        };
-        match NaiveDate::parse_from_str(&format!("{text}-01"), "%Y-%m-%d") {
-            Ok(first) => Ok(Some(first)),
-            Err(_) => bail!("`{key}` is a month, YYYY-MM as 2026-10; got '{text}'"),
-        }
-    }
+fn first_of(month: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d").ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn tool_named(name: &str) -> Value {
-        tools()
-            .into_iter()
-            .find(|t| t["name"] == name)
-            .unwrap_or_else(|| panic!("no tool named {name}"))
+    /// What the server answers to one request.
+    fn answer(method: &str, params: Value) -> Value {
+        // The tools are awaited on the runtime they find themselves in, as
+        // the program's own is there when it serves.
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _inside = runtime.enter();
+        let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        server(None).session().answer(&mut (), &request).expect("a request is answered")
     }
 
-    fn args(value: Value) -> Map<String, Value> {
-        value.as_object().cloned().unwrap()
+    fn listed() -> Vec<Value> {
+        answer("tools/list", json!({}))["result"]["tools"].as_array().unwrap().clone()
     }
 
-    #[test]
-    fn the_stage_serves_every_reading_the_plan_promised() {
-        let names: Vec<String> = tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-        for promised in [
-            "day",
-            "week",
-            "month",
-            "pauses",
-            "tasks",
-            "inbox",
-            "issue",
-            "server_status",
-            "server_queue",
-            "doctor",
-        ] {
-            assert!(names.contains(&promised.to_string()), "{promised} is missing from {names:?}");
-        }
+    /// Why a call was refused, in the words the model reads.
+    fn refusal(tool: &str, arguments: Value) -> String {
+        let response = answer("tools/call", json!({ "name": tool, "arguments": arguments }));
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        response["result"]["content"][0]["text"].as_str().unwrap().to_string()
     }
 
     #[test]
-    fn every_tool_declares_the_shape_of_its_arguments() {
-        // A tool whose schema is wrong is called wrong, and the model has no
-        // way to find out why: the schema is the only documentation it gets.
-        for tool in tools() {
-            let schema = &tool["inputSchema"];
-            assert_eq!(schema["type"], "object", "{}", tool["name"]);
-            assert_eq!(schema["additionalProperties"], false, "{}", tool["name"]);
-            for name in schema["required"].as_array().expect("required") {
-                let name = name.as_str().unwrap();
-                assert!(
-                    schema["properties"].get(name).is_some(),
-                    "{} requires `{name}` without describing it",
-                    tool["name"]
-                );
-            }
+    fn the_tools_are_declared_without_fault() {
+        let faults = server(None).faults();
+        assert!(faults.is_empty(), "{faults:#?}");
+        for tool in listed() {
             assert!(
                 tool["description"].as_str().is_some_and(|d| d.len() > 60),
                 "{} needs a description a model can act on",
@@ -727,14 +340,14 @@ mod tests {
 
     #[test]
     fn every_tool_says_it_only_reads() {
-        for tool in tools() {
+        for tool in listed() {
             assert_eq!(tool["annotations"]["readOnlyHint"], true, "{}", tool["name"]);
         }
     }
 
     #[test]
     fn only_the_tools_that_ask_a_server_say_they_reach_past_the_machine() {
-        for tool in tools() {
+        for tool in listed() {
             let name = tool["name"].as_str().unwrap();
             let reaches = matches!(name, "week" | "month" | "server_status" | "doctor");
             assert_eq!(tool["annotations"]["openWorldHint"], reaches, "{name}");
@@ -743,97 +356,49 @@ mod tests {
 
     #[test]
     fn the_inbox_sorts_by_the_words_the_command_takes() {
-        let sorts = &tool_named("inbox")["inputSchema"]["properties"]["sort"]["enum"];
-        assert_eq!(sorts, &json!(["score", "priority", "new", "changed"]));
+        let tools = listed();
+        let inbox = tools.iter().find(|tool| tool["name"] == "inbox").unwrap();
+        assert_eq!(
+            inbox["inputSchema"]["properties"]["sort"]["enum"],
+            json!(["score", "priority", "new", "changed"])
+        );
     }
 
+    /// Ignored, `dat` would answer about today while the model believes it
+    /// asked about another day.
     #[test]
-    fn initialize_names_the_protocol_the_build_and_the_tools_capability() {
-        let init = initialize();
-        assert_eq!(init["protocolVersion"], PROTOCOL_VERSION);
-        assert_eq!(init["serverInfo"]["name"], "kasl");
-        assert_eq!(init["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
-        // Without the tools capability a client never asks for the tools.
-        assert!(init["capabilities"]["tools"].is_object());
-    }
-
-    #[tokio::test]
-    async fn a_notification_is_not_answered() {
-        // The specification forbids a response to a message without an id;
-        // answering one breaks clients that count messages.
-        assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await.is_none());
-    }
-
-    #[tokio::test]
-    async fn an_unknown_method_is_a_protocol_error_not_a_crash() {
-        let response = handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "resources/list" })).await.unwrap();
-        assert_eq!(response["error"]["code"], METHOD_NOT_FOUND);
-        assert!(response["result"].is_null());
-    }
-
-    #[tokio::test]
-    async fn a_call_without_a_name_is_a_protocol_error() {
-        let response = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {} }))
-            .await
-            .unwrap();
-        assert_eq!(response["error"]["code"], INVALID_PARAMS);
-    }
-
-    #[tokio::test]
-    async fn an_unknown_tool_answers_the_model_with_the_tools_there_are() {
-        let call = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "add_task", "arguments": {} } });
-        let response = handle(&call).await.unwrap();
-        assert!(response["error"].is_null(), "{response}");
-        assert_eq!(response["result"]["isError"], true);
-        let text = response["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("no tool named `add_task`") && text.contains("day"), "{text}");
-    }
-
-    #[tokio::test]
-    async fn a_misspelt_argument_is_refused_rather_than_ignored() {
-        // Ignored, `dat` would answer about today while the model believes it
-        // asked about another day.
-        let err = run_tool("day".into(), args(json!({ "dat": "2026-10-19" }))).await.unwrap_err().to_string();
+    fn a_misspelt_argument_is_refused_rather_than_ignored() {
+        let err = refusal("day", json!({ "dat": "2026-10-19" }));
         assert!(err.contains("`day` takes `date`") && err.contains("`dat`"), "{err}");
-        let err = run_tool("server_queue".into(), args(json!({ "verbose": true }))).await.unwrap_err().to_string();
+        let err = refusal("server_queue", json!({ "verbose": true }));
         assert!(err.contains("takes no arguments"), "{err}");
     }
 
-    #[tokio::test]
-    async fn a_value_of_the_wrong_kind_is_named() {
-        let err = run_tool("day".into(), args(json!({ "date": "19.10.2026" }))).await.unwrap_err().to_string();
-        assert!(err.contains("YYYY-MM-DD"), "{err}");
-        let err = run_tool("month".into(), args(json!({ "month": "October" }))).await.unwrap_err().to_string();
-        assert!(err.contains("YYYY-MM"), "{err}");
-        let err = run_tool("inbox".into(), args(json!({ "all": "yes" }))).await.unwrap_err().to_string();
-        assert!(err.contains("true or false"), "{err}");
-        let err = run_tool("inbox".into(), args(json!({ "sort": "newest" }))).await.unwrap_err().to_string();
-        assert!(err.contains("score, priority, new, changed"), "{err}");
-        let err = run_tool("tasks".into(), args(json!({ "ids": [1, "two"] }))).await.unwrap_err().to_string();
-        assert!(err.contains("not a task id"), "{err}");
+    #[test]
+    fn a_value_of_the_wrong_kind_is_named() {
+        for (tool, arguments, says) in [
+            ("day", json!({ "date": "19.10.2026" }), "YYYY-MM-DD"),
+            ("month", json!({ "month": "October" }), "YYYY-MM"),
+            ("inbox", json!({ "all": "yes" }), "true or false"),
+            ("inbox", json!({ "sort": "newest" }), "score, priority, new, changed"),
+            ("tasks", json!({ "ids": [1, "two"] }), "a whole number"),
+            ("tasks", json!({ "ids": [5_000_000_000_i64] }), "not a task id"),
+            ("tasks", json!({ "ids": [] }), "is empty"),
+            ("issue", json!({ "key": " " }), "as KA-12"),
+        ] {
+            let err = refusal(tool, arguments);
+            assert!(err.contains(says), "{tool}: {err}");
+        }
     }
 
-    #[tokio::test]
-    async fn two_task_selectors_are_refused_rather_than_ranked() {
-        let err = run_tool("tasks".into(), args(json!({ "all": true, "tag": "cli" })))
-            .await
-            .unwrap_err()
-            .to_string();
+    #[test]
+    fn two_task_selectors_are_refused_rather_than_ranked() {
+        let err = refusal("tasks", json!({ "all": true, "tag": "cli" }));
         assert!(err.contains("give one of"), "{err}");
-    }
-
-    #[tokio::test]
-    async fn a_panic_in_a_read_fails_that_call_and_not_the_session() {
-        let err = isolated(async { panic!("a row nobody expected") }).await.unwrap_err().to_string();
-        assert!(err.contains("defect in kasl") && err.contains("a row nobody expected"), "{err}");
-        // The runtime is still there for the next call.
-        assert_eq!(isolated(async { Ok(json!({ "ok": true })) }).await.unwrap(), json!({ "ok": true }));
     }
 
     #[test]
     fn a_month_is_read_as_its_first_day() {
-        let map = args(json!({ "month": "2026-02" }));
-        let month = Arguments { tool: "month", map: &map }.month("month").unwrap();
-        assert_eq!(month, NaiveDate::from_ymd_opt(2026, 2, 1));
+        assert_eq!(first_of("2026-02").unwrap(), NaiveDate::from_ymd_opt(2026, 2, 1).unwrap());
     }
 }

@@ -38,3 +38,4 @@ Technical decisions that shape kasl, in the order they were made. Format: Contex
 | [0032](0032-copies-of-the-database.md) | The database is copied without being asked, and no upgrade goes without a copy | accepted |
 | [0033](0033-finished-days-go-by-themselves.md) | Finished days go to the team server by themselves, from the day it was connected | accepted |
 | [0034](0034-a-report-waits-for-siserver.md) | A report waits for SiServer, and a refusal ends the trying | accepted |
+| [0035](0035-the-mcp-server-answers-by-the-program-installed.md) | The MCP server speaks through the line's crate, and answers by the program installed | accepted |

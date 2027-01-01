@@ -30,7 +30,12 @@ fn sandbox() -> TempDir {
 
 /// The binary in the sandbox, with no debug setting inherited from whoever runs the tests.
 fn kasl(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_kasl"));
+    kasl_at(Path::new(env!("CARGO_BIN_EXE_kasl")), dir)
+}
+
+/// A copy of it in another place.
+fn kasl_at(program: &Path, dir: &Path) -> Command {
+    let mut command = Command::new(program);
     command.env("HOME", dir).env("LOCALAPPDATA", dir);
     for name in ["KASL_DEBUG", "RUST_LOG", "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE"] {
         command.env_remove(name);
@@ -58,7 +63,11 @@ struct Server {
 
 impl Server {
     fn start(dir: &Path) -> Server {
-        let mut child = kasl(dir)
+        Server::start_as(kasl(dir))
+    }
+
+    fn start_as(mut program: Command) -> Server {
+        let mut child = program
             .arg("mcp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -213,11 +222,15 @@ fn a_session_lists_the_tools_and_stdout_carries_nothing_but_answers() {
     assert_eq!(init["result"]["serverInfo"]["name"], "kasl");
     assert!(init["result"]["capabilities"]["tools"].is_object());
 
-    // Neither a notification nor a line that is not JSON gets an answer: the
-    // next line on stdout must be the answer to the ping that follows them.
+    // Neither a notification nor an empty line gets an answer: the next line
+    // on stdout must be the answer to what follows them.
     server.send_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
-    server.send_line("this is not JSON");
     server.send_line("");
+    server.send_line("this is not JSON");
+    let mut line = String::new();
+    server.stdout.read_line(&mut line).unwrap();
+    let refused: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!((&refused["error"]["code"], refused.get("id")), (&json!(-32700), None), "{refused}");
     assert_eq!(server.request(2, "ping", json!({}))["result"], json!({}));
 
     let tools = server.request(3, "tools/list", json!({}));
@@ -438,6 +451,43 @@ fn a_moment_with_a_fraction_of_a_second_is_read_not_a_crash() {
     let mut server = Server::start(dir.path());
     let served = server.call(1, "day", json!({ "date": day }));
     assert_eq!(served["workday"], printed["workday"]);
+    server.finish();
+}
+
+/// A server outlives the update of its program: what is asked afterwards is
+/// the new one's to answer, by the schema and the rules it was built with.
+#[test]
+#[serial]
+fn a_call_goes_to_the_program_installed_since_the_server_started() {
+    let dir = sandbox();
+    seed(dir.path());
+    let here = Path::new(env!("CARGO_BIN_EXE_kasl"));
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let installed = bin.join(here.file_name().unwrap());
+    std::fs::copy(here, &installed).unwrap();
+
+    let mut server = Server::start_as(kasl_at(&installed, dir.path()));
+    let before = server.call(1, "tasks", json!({ "all": true }));
+
+    // What lies in its place now is no program at all: the one that was there
+    // does not answer for it.
+    std::fs::rename(&installed, bin.join("before")).unwrap();
+    std::fs::write(&installed, "not a program").unwrap();
+    let said = server.call_error(2, "tasks", json!({ "all": true }));
+    assert!(said.contains("kasl was updated while this conversation was going on"), "{said}");
+
+    std::fs::remove_file(&installed).unwrap();
+    std::fs::copy(here, &installed).unwrap();
+    // On Windows a copy has the day of what it was copied from, and this is
+    // an update.
+    if cfg!(windows) {
+        let file = std::fs::File::options().write(true).open(&installed).unwrap();
+        file.set_modified(std::time::SystemTime::now()).unwrap();
+    }
+    assert_eq!(server.call(3, "tasks", json!({ "all": true })), before, "the document arrives whole");
+    let missing = server.call_error(4, "issue", json!({ "key": "KA-99" }));
+    assert!(missing.contains("KA-99") && !missing.contains("installed since"), "{missing}");
     server.finish();
 }
 
