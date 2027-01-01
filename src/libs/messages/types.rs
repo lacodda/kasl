@@ -516,8 +516,6 @@ pub enum Message {
     WatcherOffCrashed(String), // when, as a person reads it
     #[display("The watcher is not running, so nothing is being recorded - `kasl watch` starts it, `kasl autostart enable` starts it at every login.")]
     WatcherOff,
-    #[display("Daemon mode is not supported on this platform.")]
-    DaemonModeNotSupported,
 
     // === DOCTOR MESSAGES ===
     #[display("Looking at the watcher, the database, the config and the connections...")]
@@ -546,9 +544,6 @@ pub enum Message {
     DoctorNothingToFix,
     #[display("{}", doctor_fixed(*fixed, *skipped, *failed))]
     DoctorFixed { fixed: usize, skipped: usize, failed: usize },
-
-    #[display("Failed to get the path of the current executable")]
-    FailedToGetCurrentExecutable,
 
     // === UPDATE MESSAGES ===
     #[display("A new version of {app_name} is available: v{latest}\nUpgrade now by running: {command}")]

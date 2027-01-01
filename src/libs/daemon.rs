@@ -26,6 +26,7 @@
 
 use crate::libs::config::Config;
 use crate::libs::data_storage::DataStorage;
+use crate::libs::detached;
 use crate::libs::messages::Message;
 use crate::libs::monitor::Monitor;
 use crate::libs::watcher_record::{self, Crash};
@@ -33,7 +34,6 @@ use crate::{msg_bail_anyhow, msg_error_anyhow, msg_info, msg_print, msg_warning}
 use anyhow::{Result, anyhow};
 use std::future::Future;
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::time::Duration;
 use tracing::{debug, info, instrument, warn};
 
@@ -297,8 +297,8 @@ fn new_monitor() -> Result<Monitor> {
 
 /// Re-launches the current executable detached (`--daemon-run`), first
 /// stopping any daemon the PID file points at, and records the new PID.
-/// Detachment is `setsid` on Unix, `CREATE_NO_WINDOW` on Windows; a
-/// failed stop of the old daemon is a warning, not a blocker.
+/// What starting it apart takes is in [`detached`]; a failed stop of the old
+/// daemon is a warning, not a blocker.
 ///
 /// ```rust,no_run
 /// # fn main() -> anyhow::Result<()> {
@@ -333,65 +333,11 @@ pub fn spawn() -> Result<()> {
         std::thread::sleep(Duration::from_millis(1000));
     }
 
-    // Get the current executable path for spawning
-    let current_exe = std::env::current_exe().unwrap_or_else(|_| panic!("{}", Message::FailedToGetCurrentExecutable.to_string()));
-
-    // The daemon outlives this command, so it gets none of its stdio: an
-    // inherited stdout prints the monitor's chatter into whatever ran
-    // `watch`, and an inherited pipe keeps a caller that reads to the end
-    // (self-update, an installer, a script) waiting for as long as the
-    // daemon lives.
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-
-        // Spawn daemon process with session detachment
-        let mut command = std::process::Command::new(current_exe);
-        command.arg("--daemon-run").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        // SAFETY: setsid is async-signal-safe and touches no shared state,
-        // which is all pre_exec requires between fork and exec.
-        unsafe {
-            command.pre_exec(|| {
-                // Detach from the current session to become a daemon
-                // This ensures the process continues running after parent exits
-                nix::unistd::setsid()?;
-                Ok(())
-            });
-        }
-        let child = command.spawn()?;
-
-        report_spawned(child)?;
-    }
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-
-        // Windows-specific flags for background process creation
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-        stop_inheriting_stdio();
-
-        // Spawn daemon process without console window
-        let child = std::process::Command::new(current_exe)
-            .arg("--daemon-run")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()?;
-
-        report_spawned(child)?;
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    {
-        // Platform not supported for daemon mode
-        msg_bail_anyhow!(Message::DaemonModeNotSupported);
-    }
-
-    Ok(())
+    // The daemon outlives this command, so it gets nothing of it: an inherited
+    // pipe keeps a caller that reads to the end - self-update, an installer, a
+    // script - waiting for as long as the daemon lives.
+    let child = detached::start(&std::env::current_exe()?, "--daemon-run")?;
+    report_spawned(child)
 }
 
 /// How long `spawn` waits for its child to take the lock and say so.
@@ -404,7 +350,7 @@ const REGISTER_TIMEOUT: Duration = Duration::from_secs(5);
 /// lost the lock to a watcher this `spawn` did not know about - one started
 /// by another copy of kasl, or at the same moment - and saying "started"
 /// would name a process that is already gone.
-fn report_spawned(mut child: std::process::Child) -> Result<()> {
+fn report_spawned(mut child: detached::Detached) -> Result<()> {
     let pid = child.id();
     let deadline = std::time::Instant::now() + REGISTER_TIMEOUT;
     while std::time::Instant::now() < deadline {
@@ -412,7 +358,7 @@ fn report_spawned(mut child: std::process::Child) -> Result<()> {
             msg_info!(Message::WatcherStarted(pid));
             return Ok(());
         }
-        if child.try_wait()?.is_some() {
+        if child.has_ended() {
             msg_info!(Message::WatcherAlreadyRunningPid(recorded_pid().unwrap_or_else(|| "?".to_string())));
             return Ok(());
         }
@@ -473,33 +419,6 @@ pub fn running_since() -> Option<chrono::NaiveDateTime> {
     let path = DataStorage::new().get_path(PID_FILE).ok()?;
     let written = std::fs::metadata(path).ok()?.modified().ok()?;
     Some(chrono::DateTime::<chrono::Local>::from(written).naive_local())
-}
-
-/// Keeps this process's standard handles out of the daemon it spawns.
-///
-/// `Stdio::null()` decides what the child calls its stdout, not which
-/// handles it carries: std spawns with handle inheritance on, and a pipe
-/// this process was given is inheritable, so the daemon would hold the
-/// caller's pipe open for its whole life and a caller reading to the end
-/// would never finish. Unix closes them on exec by itself. `watch` exits
-/// right after spawning, so its own handles lose nothing.
-#[cfg(windows)]
-fn stop_inheriting_stdio() {
-    use winapi::um::handleapi::{INVALID_HANDLE_VALUE, SetHandleInformation};
-    use winapi::um::processenv::GetStdHandle;
-    use winapi::um::winbase::{HANDLE_FLAG_INHERIT, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
-
-    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-        // SAFETY: GetStdHandle has no preconditions; SetHandleInformation is
-        // only called on a handle it returned, and fails harmlessly on one
-        // that is not inheritable to begin with.
-        unsafe {
-            let handle = GetStdHandle(which);
-            if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
-                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
-            }
-        }
-    }
 }
 
 /// Whether `pid` is a live kasl process - the only kind `stop` may kill.

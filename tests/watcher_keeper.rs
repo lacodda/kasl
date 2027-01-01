@@ -68,6 +68,53 @@ mod tests {
         Record::read()
     }
 
+    /// Makes a handle one that a child is given along with its own stdio,
+    /// without a word about it - as a pipe is by a shell, and as the pipe of an
+    /// installer's caller is by the installer.
+    #[cfg(windows)]
+    fn pass_on(writer: &std::io::PipeWriter) {
+        use std::os::windows::io::AsRawHandle;
+        use winapi::um::handleapi::SetHandleInformation;
+        use winapi::um::winbase::HANDLE_FLAG_INHERIT;
+        // SAFETY: the handle is open for as long as the writer is.
+        let done = unsafe { SetHandleInformation(writer.as_raw_handle().cast(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
+        assert_ne!(done, 0);
+    }
+
+    #[cfg(unix)]
+    fn pass_on(writer: &std::io::PipeWriter) {
+        use std::os::fd::AsRawFd;
+        // SAFETY: the descriptor is open for as long as the writer is.
+        let done = unsafe { nix::libc::fcntl(writer.as_raw_fd(), nix::libc::F_SETFD, 0) };
+        assert_eq!(done, 0);
+    }
+
+    /// Whoever reads the output of the command that started the watcher waits
+    /// for everyone who holds it to let go: a script, a CI step, an installer's
+    /// caller. The watcher runs until logout and must hold none of it.
+    #[test_context(KeeperContext)]
+    #[serial]
+    #[test]
+    fn a_watcher_holds_nothing_of_what_started_it(ctx: &mut KeeperContext) {
+        use std::io::Read;
+        let (mut reader, writer) = std::io::pipe().unwrap();
+        pass_on(&writer);
+        let status = kasl_cmd(&ctx.dir).arg("watch").status().expect("kasl watch runs");
+        assert!(status.success());
+        drop(writer);
+
+        let (ended, end) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = reader.read_to_end(&mut Vec::new());
+            let _ = ended.send(());
+        });
+        assert!(
+            end.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the output is still held by the watcher, and its reader waits"
+        );
+        assert!(kasl::libs::daemon::running_pid().is_some(), "the watcher had not ended by itself");
+    }
+
     #[test_context(KeeperContext)]
     #[serial]
     #[test]
