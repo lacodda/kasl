@@ -102,14 +102,19 @@ pub async fn cmd(args: EndArgs) -> Result<()> {
 /// plugins and the team server hear of it, and the report is not sent.
 pub(crate) async fn close_unasked(date: NaiveDate) -> Result<String> {
     let today = day_bounds::today()?;
+    let before = Workdays::new()?.fetch(date)?.and_then(|workday| workday.end);
     let closed = close(date, today)?;
     let day = DayReport::read(date)?;
     if matches!(closed, Closed::Ended(_)) {
         day_end::tell(date);
     }
     day_courier::after_an_end().await;
-    let line = ended_line(&day, today, closed).map(|line| line.to_string());
-    Ok([line, day.sentence()].into_iter().flatten().collect::<Vec<_>>().join(": "))
+    let said = [
+        ended_line(&day, today, closed).map(|line| line.to_string()),
+        end_moved(before, closed).map(|line| line.to_string()),
+        day.sentence().map(|sentence| format!("{sentence}.")),
+    ];
+    Ok(said.into_iter().flatten().collect::<Vec<_>>().join(" "))
 }
 
 /// Writes the end of `date`, or says why there is none to write.
@@ -141,6 +146,14 @@ fn ended_line(day: &DayReport, today: NaiveDate, closed: Closed) -> Option<Messa
     })
 }
 
+/// Ending a day twice moves its end, which is worth saying once it shows.
+fn end_moved(before: Option<NaiveDateTime>, closed: Closed) -> Option<Message> {
+    match (before, closed) {
+        (Some(before), Closed::Ended(end)) if end - before >= Duration::minutes(1) => Some(Message::WorkdayEndMoved(before.format("%H:%M").to_string())),
+        _ => None,
+    }
+}
+
 /// Says when the day ended and what it came to.
 fn say_ended(date: NaiveDate, today: NaiveDate, closed: Closed, before: Option<NaiveDateTime>) -> Result<()> {
     let day = DayReport::read(date)?;
@@ -152,11 +165,8 @@ fn say_ended(date: NaiveDate, today: NaiveDate, closed: Closed, before: Option<N
     } else {
         msg_success!(line);
     }
-    // Ending a day twice moves its end, which is worth saying once it shows.
-    if let (Some(before), Closed::Ended(end)) = (before, closed)
-        && end - before >= Duration::minutes(1)
-    {
-        msg_info!(Message::WorkdayEndMoved(before.format("%H:%M").to_string()));
+    if let Some(line) = end_moved(before, closed) {
+        msg_info!(line);
     }
     msg_print!(format!("{sentence}."));
 

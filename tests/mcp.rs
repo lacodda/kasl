@@ -592,11 +592,22 @@ fn a_day_is_paused_noted_and_ended() {
     assert_eq!(day["note"], Value::Null);
 
     let (said, day) = done(server.call(10, "end_day", json!({})));
-    assert!(said.contains("worked"), "{said}");
+    assert!(
+        said.starts_with("Workday ended: ") && said.contains(". ") && said.ends_with("no tasks recorded."),
+        "{said}"
+    );
+    assert!(!said.contains("until now"), "it had not ended before: {said}");
     assert!(!day["workday"]["end"].is_null(), "{day}");
     assert_eq!(day, document(dir.path(), &["report", "--json"]));
     let over = server.call_error(11, "start_pause", json!({}));
     assert!(!over.is_empty());
+
+    // Ended again, the day gets longer: an assistant is told by how much.
+    let db = kasl::db::db::Db::new().unwrap();
+    db.conn.execute("UPDATE workdays SET end = datetime(end, '-90 minutes')", []).unwrap();
+    drop(db);
+    let (said, _) = done(server.call(12, "end_day", json!({})));
+    assert!(said.contains("It had ended at "), "{said}");
     server.finish();
 }
 

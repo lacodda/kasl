@@ -232,11 +232,11 @@ enum Commands {
     #[command(about = "Say in one line what the day was like")]
     Note(note::NoteArgs),
 
-    /// Take a day off, or make it a working day again
+    /// Take a day off, or put a recorded day right
     ///
     /// A vacation, an illness or a day off: the watcher starts no workday on
     /// it, and the norm of the week and the month asks nothing of it.
-    #[command(about = "Take a day off: vacation, illness, or just a day")]
+    #[command(about = "Take a day off, or put a recorded day right")]
     Day(day::DayArgs),
 
     /// Show the year's holidays and days off, and read the holidays from a file

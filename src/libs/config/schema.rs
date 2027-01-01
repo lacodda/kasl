@@ -275,7 +275,7 @@ fn check_semantics(doc: &Value, problems: &mut Vec<Problem>) {
     {
         problems.push(Problem {
             key: "monitor.day_boundary".to_string(),
-            message: format!("days go on beginning when they did: {error}"),
+            message: format!("{error}; until it is one, days begin when they did"),
         });
     }
 
