@@ -246,7 +246,7 @@ mod tests {
             );
         }
         assert!(
-            read("src/libs/update.rs").contains("is_bundled_plugin(file_name)"),
+            read("src/libs/update.rs").contains("is_bundled_plugin(name)"),
             "self-update no longer replaces the bundled plugins beside the binary"
         );
         // The list kasl knows its box by is the list the archive is packed with.

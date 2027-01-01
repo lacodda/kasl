@@ -344,7 +344,7 @@ pub fn spawn() -> Result<()> {
     // The daemon outlives this command, so it gets nothing of it: an inherited
     // pipe keeps a caller that reads to the end - self-update, an installer, a
     // script - waiting for as long as the daemon lives.
-    let child = detached::start(&std::env::current_exe()?, "--daemon-run")?;
+    let child = detached::start(&crate::libs::install::program()?, "--daemon-run")?;
     report_spawned(child)
 }
 

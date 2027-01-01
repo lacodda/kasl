@@ -143,4 +143,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           body_path: release-notes.md
+          # An early build - v2.0.0-alpha.1 - is never the latest release: that
+          # one is what the installers and the stable channel take.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: packages/*

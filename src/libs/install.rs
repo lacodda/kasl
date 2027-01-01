@@ -92,6 +92,22 @@ pub fn update_command() -> String {
     Manager::running().map_or_else(|| format!("{PACKAGE} self-update"), Manager::update_command)
 }
 
+/// The command that brings `version` here.
+///
+/// The package managers carry stable releases only, so an early build in an
+/// installation of theirs is put beside it, asked for by its number.
+pub fn command_for(version: &semver::Version) -> String {
+    command_through(Manager::running(), version)
+}
+
+fn command_through(manager: Option<Manager>, version: &semver::Version) -> String {
+    match manager {
+        Some(_) if !version.pre.is_empty() => format!("cargo install kasl-cli --version {version}"),
+        Some(manager) => manager.update_command(),
+        None => format!("{PACKAGE} self-update"),
+    }
+}
+
 /// The directories the running kasl lives in: the one it was started from,
 /// then the one its file really is in, when a link stands between them.
 ///
@@ -130,6 +146,22 @@ pub fn stable_exe(exe: &Path) -> PathBuf {
         return exe.to_path_buf();
     };
     PathBuf::from(prefix).join("opt").join(PACKAGE).join("bin").join(file)
+}
+
+/// The program this process was started from, under the name it had then.
+///
+/// Linux answers `current_exe` with whatever the file is called now: once an
+/// update has moved it aside that is `kasl.bak`, and once it has been replaced
+/// `kasl (deleted)`. The watcher an update starts again, and the one its keeper
+/// starts after a crash, have to be the new program under the old name - so
+/// the name is asked for once, as the run begins ([`crate::run`]).
+pub fn program() -> std::io::Result<PathBuf> {
+    static PROGRAM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    if let Some(program) = PROGRAM.get() {
+        return Ok(program.clone());
+    }
+    let program = std::env::current_exe()?;
+    Ok(PROGRAM.get_or_init(|| program).clone())
 }
 
 /// The path kasl was started by, and the file it resolves to.
@@ -200,6 +232,16 @@ mod tests {
     /// The installers', npm's, cargo's and a hand-made install stay kasl's
     /// own to update - including one in a directory that merely mentions a
     /// manager, or another package of it.
+    #[test]
+    fn an_early_build_is_asked_for_by_its_number() {
+        let (early, stable) = (semver::Version::parse("2.0.0-alpha.3").unwrap(), semver::Version::parse("2.0.0").unwrap());
+        for manager in [Manager::Scoop, Manager::Homebrew, Manager::Winget] {
+            assert_eq!(command_through(Some(manager), &early), "cargo install kasl-cli --version 2.0.0-alpha.3");
+            assert_eq!(command_through(Some(manager), &stable), manager.update_command());
+        }
+        assert_eq!(command_through(None, &early), "kasl self-update");
+    }
+
     #[test]
     fn every_other_installation_is_left_to_self_update() {
         for exe in [

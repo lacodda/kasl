@@ -156,7 +156,7 @@ enum Commands {
     /// `update` stays as a deprecated alias until 2.0; it read as "update my
     /// data", which is what every other command does.
     #[command(name = "self-update", about = "Update kasl itself to the latest release", alias = "update")]
-    SelfUpdate,
+    SelfUpdate(update::SelfUpdateArgs),
 
     /// Generate and optionally submit work reports
     ///
@@ -487,7 +487,7 @@ impl Cli {
                 | Commands::Status(_)
                 | Commands::Doctor(_)
                 | Commands::Autostart(_)
-                | Commands::SelfUpdate
+                | Commands::SelfUpdate(_)
                 | Commands::Mcp(_)
                 | Commands::Completions { .. }
                 | Commands::ToastAction(_)
@@ -530,9 +530,9 @@ impl Cli {
             Commands::Import(args) => import::cmd(args),
             Commands::Template(args) => template::cmd(args),
             Commands::Tag(args) => tag::cmd(args).await,
-            Commands::SelfUpdate => {
+            Commands::SelfUpdate(args) => {
                 warn_if_deprecated_alias();
-                update::cmd().await
+                update::cmd(args).await
             }
             Commands::Watch(args) => watch::cmd(args).await,
             Commands::Pause(args) => pause::pause(args),
@@ -584,7 +584,7 @@ impl Commands {
             Commands::Watch(_) => Some("the watcher records real activity, and the demo's days are invented: run `kasl watch` without `demo`"),
             Commands::Autostart(_) => Some("autostart belongs to the machine, not to the demo: run `kasl autostart` without `demo`"),
             Commands::Server(_) => Some("the demo's days are invented and go to no team server: run `kasl server` without `demo`"),
-            Commands::SelfUpdate => Some("there is nothing of the demo's to update: run `kasl self-update` without `demo`"),
+            Commands::SelfUpdate(_) => Some("there is nothing of the demo's to update: run `kasl self-update` without `demo`"),
             Commands::ToastAction(_) => Some("the demo shows no toasts"),
             Commands::Backup(_) | Commands::Restore(_) => {
                 Some("the demo's days are invented and made anew each day: run `kasl backup` and `kasl restore` without `demo`")

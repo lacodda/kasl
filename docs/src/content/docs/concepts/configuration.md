@@ -311,6 +311,12 @@ is set here.
 kasl config set backup.folder "D:\Backups\kasl"
 ```
 
+## Updates
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `channel` | the one this kasl came from | Which releases [`kasl self-update`](/reference/self-update/#channels) and the daily notice go by: `stable`, or `alpha` for early builds of the next major version as well |
+
 ## kasl-server
 
 The team server this machine reports to: its `url`, a `ca_certificate` when

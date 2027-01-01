@@ -51,7 +51,7 @@ kasl provides a comprehensive set of commands for work activity tracking, task m
 
 - **[`server`](/reference/server/)** - Connect to a team kasl-server, send your days to it, tell it whether you are working right now if you choose to, and read what it stores about you
 - **[`autostart`](/reference/autostart/)** - Configure automatic startup
-- **[`self-update`](/reference/self-update/)** - Update application to latest version
+- **[`self-update`](/reference/self-update/)** - Update kasl to the newest release of its channel, stable or alpha
 - **[`completions`](/reference/completions/)** - Print a shell completion script
 - **[`plugin`](/reference/plugin/)** - List, set up and run plugins: programs named `kasl-plugin-*` that hear kasl's events and fill the inbox
 

@@ -103,6 +103,7 @@ jsonschema = { version = "0.68.0", default-features = false }
 # System and file operations
 tar = "0.4.46"         # TAR archive handling
 flate2 = "1.1.11"       # Compression
+semver = "1.0.28"       # Which release is the newer one
 rdev = "0.5.3"         # Input device monitoring
 parking_lot = "0.13.0" # Faster synchronization primitives
 encoding_rs = "0.8.44" # Text encoding conversion

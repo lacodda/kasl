@@ -2014,6 +2014,7 @@ dependencies = [
  "rusqlite",
  "rust_xlsxwriter",
  "schemars",
+ "semver",
  "serde",
  "serde_json",
  "serial_test",

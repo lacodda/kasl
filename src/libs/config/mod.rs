@@ -287,6 +287,10 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<BackupConfig>,
 
+    /// Which releases kasl updates itself to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<UpdatesConfig>,
+
     /// What each plugin has been told, by its name (`gitlab` for
     /// `kasl-plugin-gitlab`). A plugin is used because it is installed, not
     /// because it is listed here; this holds only its settings. Written by
@@ -500,6 +504,36 @@ pub struct BackupConfig {
     /// client syncs. It has to exist; the copies hold everything kasl records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+}
+
+/// Which releases kasl updates itself to.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct UpdatesConfig {
+    /// The channel `kasl self-update` and the daily notice follow. Without one
+    /// it is the channel the running kasl came from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<Channel>,
+}
+
+/// A line of kasl's releases.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum Channel {
+    /// Finished releases
+    #[default]
+    Stable,
+    /// Early builds of the next major version as well, whichever is newer
+    Alpha,
+}
+
+impl Channel {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Alpha => "alpha",
+        }
+    }
 }
 
 /// A user-configured Jira custom field for inbox sync / display.

@@ -2,12 +2,41 @@
 title: "self-update"
 ---
 
-The `self-update` command checks GitHub releases for a newer version of kasl and, if one exists, downloads it and replaces the running binary in place - keeping the previous one alongside it as `kasl.bak`.
+The `self-update` command looks for a newer release of kasl and, if there is one, downloads it and puts it in place of the running binary.
+
+```bash
+kasl self-update [--channel stable|alpha]
+```
+
+| Option | What it does |
+| --- | --- |
+| `-c`, `--channel stable\|alpha` | Follow another [channel](#channels) from now on, and update from it |
 
 :::note[Renamed in 1.2]
 This command used to be called `update`. The old name still works and does the
 same thing, printing a notice that points here; it will be removed in 2.0.
 :::
+
+## Channels
+
+The next major version is built beside the stable one, and its early builds - `X.0.0-alpha.1` and on - go out as they are ready. Nobody is moved to them: a machine hears of an early build only after it was asked to.
+
+```bash
+kasl self-update --channel alpha    # early builds as well, from now on
+kasl self-update --channel stable   # finished releases again
+```
+
+The choice is kept as [`updates.channel`](/concepts/configuration/#updates), and the plain `kasl self-update` and the daily notice follow it. On the alpha channel you get whichever is newer, so a fix to the stable version reaches you too, and so does the major version itself once it is out.
+
+Going back to `stable` installs its latest release, though its number is lower than that of the early build you have. If the early build brought the database to a newer schema, the older kasl does not touch it. It says so, and names the newest [copy](/reference/backup/) it can read:
+
+```
+❌ the database was written by a newer kasl: its schema is 31, and this kasl knows 30
+Update this one with: kasl self-update
+Or go back to the newest copy it can read, of 2027-01-01, and lose what was recorded since: kasl restore kasl-20270101T120905Z.v30.before-v31.db
+```
+
+npm and cargo install an early build when it is named by its number: `npm i -g kasl-cli@X.0.0-alpha.1`, `cargo install kasl-cli --version X.0.0-alpha.1`.
 
 ## Installed by a package manager
 
@@ -17,6 +46,8 @@ Scoop, Homebrew and winget keep a record of the version they installed. Replacin
 ℹ️ kasl was installed with Scoop, which keeps its own record of what is installed - replacing the file behind its back would leave that record wrong.
 Update it with: scoop update kasl
 ```
+
+They carry stable releases only. On the alpha channel `self-update` names the command that puts an early build beside theirs.
 
 The manager is read from where the running kasl lives - Scoop's `apps\kasl`, Homebrew's `Cellar/kasl`, winget's `WinGet\Packages` and `WinGet\Links` - so an installation of the installers, npm or cargo is updated as before.
 
@@ -42,23 +73,14 @@ as it is:
 ✅ Installed the plugins that ship with this version: kasl-plugin-gitlab
 ```
 
-## Usage
+## How it works
 
-```bash
-kasl self-update
-```
+1. **What is out.** The tag of the latest release is read from the `releases/latest` redirect on github.com - on the alpha channel, from `channels.json` on that same page. Not from `api.github.com`, which allows 60 anonymous requests per hour per IP and starves any machine behind a shared NAT.
+2. **The archive.** The one for this system and processor is downloaded and unpacked: kasl and the plugins that ship with it. Nothing else in it is written next to the executable.
+3. **The swap.** The running watcher is stopped, every program is renamed aside and the new one takes its name. Then the new kasl is started once, with `--version`.
+4. **The watcher** runs again, as the new kasl.
 
-The command takes no arguments.
-
-## How It Works
-
-1. **Version check**: reads the latest release tag from the `releases/latest` redirect - not the `api.github.com` endpoint, which is rate-limited to 60 anonymous requests per hour per IP and starves any machine behind a shared NAT.
-2. **Platform detection**: picks the release asset matching the current OS/architecture.
-3. **Download and extraction**: retrieves the archive and unpacks the programs from it - kasl and the plugins that ship with it. Nothing else in the archive is written next to the executable.
-4. **Replacement**: the current executable is renamed to `kasl.bak` and the new one takes its place.
-5. **Alias refresh**: the short `ka` alias is updated too, where it is installed.
-
-If the watcher is running, it is stopped before the swap and restarted afterward.
+A download cut short, or a build this machine cannot run, changes nothing: the programs that were moved aside get their names back, the watcher runs again, and the command says what went wrong and exits with 1. Until there is an archive to install the watcher is not stopped at all.
 
 ## Supported platforms
 
@@ -70,11 +92,11 @@ The release builds three targets, and `self-update` takes the archive of the one
 
 A kasl on any other target - an Intel Mac, Linux on arm64 - finds no archive of its own on the release page; it got there by `cargo install kasl-cli`, and that is what updates it.
 
-## The `.bak` backup
+## Going back to an older version
 
-There is exactly one backup, `kasl.bak`, sitting next to the binary. Each update overwrites it, so it always holds the version you were running immediately before the most recent update - never anything older. Restoring it is a manual copy over the current binary; nothing reverts automatically.
+The binary an update replaces is kept as `kasl.bak` until the next kasl command, which deletes it. An older version is installed by its number: the installers take it as `KASL_VERSION`, npm and cargo after the package's name.
 
-The database is a matter of its own: a newer kasl may bring it to a schema the previous one cannot read. kasl keeps a [copy of the database](/reference/backup/) before it does, so going back to an older version is that binary and the copy marked `before schema N` in `kasl backup --list`.
+The database is a matter of its own: a newer kasl may bring it to a schema an older one does not know, and an older one then leaves it alone. kasl keeps a [copy of the database](/reference/backup/) before it does, and the older kasl names the one to go back to.
 
 ## The `ka` alias
 

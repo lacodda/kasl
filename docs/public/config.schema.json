@@ -11,6 +11,18 @@
       },
       "type": "object"
     },
+    "Channel": {
+      "description": "A line of kasl's releases.",
+      "enum": [
+        "stable",
+        "alpha"
+      ],
+      "enumDescriptions": [
+        "Finished releases",
+        "Early builds of the next major version as well, whichever is newer"
+      ],
+      "type": "string"
+    },
     "HotkeysConfig": {
       "additionalProperties": false,
       "description": "The keys kasl's watcher hears whatever program is in front.",
@@ -540,6 +552,17 @@
         }
       },
       "type": "object"
+    },
+    "UpdatesConfig": {
+      "additionalProperties": false,
+      "description": "Which releases kasl updates itself to.",
+      "properties": {
+        "channel": {
+          "$ref": "#/$defs/Channel",
+          "description": "The channel `kasl self-update` and the daily notice follow. Without one\nit is the channel the running kasl came from."
+        }
+      },
+      "type": "object"
     }
   },
   "$id": "https://kasl.lacodda.com/config.schema.json",
@@ -601,6 +624,10 @@
     "task_discovery": {
       "$ref": "#/$defs/TaskDiscoveryConfig",
       "description": "Task discovery ignore list; built-in defaults apply when absent."
+    },
+    "updates": {
+      "$ref": "#/$defs/UpdatesConfig",
+      "description": "Which releases kasl updates itself to."
     }
   },
   "title": "kasl config",

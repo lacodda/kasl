@@ -156,9 +156,15 @@ jobs:
       # One README for all three pages: the package's own `prepack` script
       # copies the root file in. Keeping that in the package rather than here
       # means a manual `npm publish` produces the same tarball as CI does.
+      # An early build goes out under a tag of its own: `npm i kasl-cli` takes
+      # `latest`, which is the stable release.
       - if: steps.check.outputs.published == 'false'
-        run: npm publish
         working-directory: npm
+        run: |
+          case "$(node -p "require('./package.json').version")" in
+            *-*) npm publish --tag alpha ;;
+            *) npm publish ;;
+          esac
 
   # winget takes each version as a pull request to microsoft/winget-pkgs,
   # opened from the owner's account: WINGET_TOKEN is a classic token of that
@@ -180,7 +186,11 @@ jobs:
         env:
           TOKEN: ${{ secrets.WINGET_TOKEN }}
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
+          case "$TAG" in
+            *-*) echo "::notice::$TAG is an early build - winget carries stable releases only"; exit 0 ;;
+          esac
           if [ -z "$TOKEN" ]; then
             echo "::notice::WINGET_TOKEN is not set - this version goes to winget by hand"
             exit 0

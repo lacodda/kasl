@@ -42,6 +42,8 @@ enum Daemon {
 /// exit code 1.
 pub fn run() -> std::process::ExitCode {
     libs::output::quiet_on_a_closed_pipe();
+    // Before anything can rename the file this process runs from.
+    let _ = libs::install::program();
 
     // Clear the binary a previous update left behind; it is only deletable
     // once it is no longer the running image, which is now.

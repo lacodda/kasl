@@ -594,6 +594,15 @@ pub enum Message {
     UpdateCompleted { app_name: String, version: String },
     #[display("No update required. You are using the latest version!")]
     NoUpdateRequired,
+    #[display("No update required. You are using the latest version on the alpha channel!")]
+    NoUpdateRequiredOnAlpha,
+    #[display("kasl follows the {_0} channel on this machine from now on.")]
+    UpdateChannelChosen(&'static str),
+    /// An early build, in an installation a package manager owns.
+    #[display(
+        "kasl {version} is available. It comes with the release archives, and {manager} carries stable releases only.\nPut it beside this one with: {command}"
+    )]
+    UpdateEarlyBeside { version: String, manager: String, command: String },
     /// `self-update` put the plugins this version ships with beside it.
     #[display("Installed the plugins that ship with this version: {_0}")]
     UpdateBoxCompleted(String),

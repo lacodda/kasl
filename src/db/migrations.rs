@@ -804,6 +804,13 @@ impl MigrationManager {
         // Determine the current schema version
         let current_version = self.get_current_version(conn)?;
 
+        // Written by a newer kasl: what its tables mean, this one does not
+        // know, and a row written the old way could be read wrong for good.
+        let latest = self.migrations.last().map_or(0, |migration| migration.version);
+        if current_version > latest {
+            return Err(anyhow::anyhow!("{}", written_by_a_newer_kasl(current_version, latest)));
+        }
+
         // Find all migrations that haven't been applied yet
         let pending: Vec<&Migration> = self.migrations.iter().filter(|m| m.version > current_version).collect();
 
@@ -1036,6 +1043,24 @@ pub fn needs_migration(conn: &Connection) -> Result<bool> {
     let manager = MigrationManager::new();
     let current = manager.get_current_version(conn)?;
     Ok(current < latest_version())
+}
+
+/// What a kasl says of a database with a schema it does not know: how to get
+/// the kasl that does, and how to go back to what this one can read.
+fn written_by_a_newer_kasl(schema: u32, latest: u32) -> String {
+    let update = crate::libs::install::update_command();
+    let mut said = format!("the database was written by a newer kasl: its schema is {schema}, and this kasl knows {latest}\nUpdate this one with: {update}");
+    let readable = copies::list()
+        .ok()
+        .and_then(|copies| copies.into_iter().find(|copy| copy.schema <= latest && copy.why != copies::Why::Damaged));
+    if let Some(copy) = readable {
+        said.push_str(&format!(
+            "\nOr go back to the newest copy it can read, of {}, and lose what was recorded since: kasl restore {}",
+            copy.day(),
+            copy.name
+        ));
+    }
+    said
 }
 
 /// The schema version this build of kasl writes: its last migration.

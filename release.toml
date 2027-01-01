@@ -50,6 +50,8 @@ assets = [
     "kasl-{tag}-x86_64-pc-windows-msvc.zip",
     "kasl-{tag}-x86_64-unknown-linux-gnu.tar.gz",
     "kasl-{tag}-aarch64-apple-darwin.tar.gz",
+    # What each channel offers now: `self-update` reads it on the alpha one.
+    "channels.json",
 ]
 
 # kasl is installed from the release by tools/install.ps1 and tools/install.sh,

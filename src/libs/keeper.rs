@@ -202,7 +202,7 @@ fn note_crash(restarts: &mut Restarts, exit: String, words: &str) -> Next {
 
 /// Starts the watcher as this keeper's child.
 fn spawn_worker() -> Result<tokio::process::Child> {
-    let exe = std::env::current_exe()?;
+    let exe = crate::libs::install::program()?;
     let mut command = tokio::process::Command::new(exe);
     command
         .arg(WORKER_FLAG)

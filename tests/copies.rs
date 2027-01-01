@@ -267,6 +267,42 @@ mod tests {
         assert_eq!((&said["state"], &said["fix"]), (&json!("problem"), &json!("kasl restore latest")), "{said}");
     }
 
+    /// After a step back to an older kasl the database is from its future: it
+    /// is left alone, and the way out either way is said.
+    #[test_context(CopiesTestContext)]
+    #[serial]
+    #[test]
+    fn a_database_a_newer_kasl_wrote_is_not_touched(ctx: &mut CopiesTestContext) {
+        let dir = ctx.temp_dir.path().to_path_buf();
+        add_task("from before the upgrade");
+        let copy = copies::take(Why::Kept).unwrap().copy;
+        let next = latest_version() + 1;
+        Db::new()
+            .unwrap()
+            .conn
+            .execute("INSERT INTO migrations (version, name) VALUES (?1, 'of a newer kasl')", [next])
+            .unwrap();
+        let before = std::fs::read(database()).unwrap();
+
+        for args in [&["task", "list"][..], &["task", "add", "--name", "lost"], &["sum", "--json"]] {
+            let said = kasl(&dir, args);
+            assert_eq!(said.status.code(), Some(1), "{args:?}");
+            let why = String::from_utf8_lossy(&said.stderr).into_owned();
+            for part in ["written by a newer kasl", "kasl self-update", &format!("kasl restore {}", copy.name)] {
+                assert!(why.contains(part), "{args:?} does not say `{part}`: {why}");
+            }
+        }
+        assert_eq!(std::fs::read(database()).unwrap(), before, "the database was written to");
+
+        // The doctor still reads it, and the copy still goes back.
+        let doctor: Value = serde_json::from_slice(&kasl(&dir, &["doctor", "--json"]).stdout).unwrap();
+        let schema = doctor["checks"].as_array().unwrap().iter().find(|check| check["check"] == "schema").unwrap();
+        assert_eq!(schema["state"], "problem", "{schema}");
+        let restored = kasl(&dir, &["restore", &copy.name, "--yes"]);
+        assert!(restored.status.success(), "{}", String::from_utf8_lossy(&restored.stderr));
+        assert_eq!(task_names(), ["from before the upgrade"]);
+    }
+
     #[test]
     fn the_folder_of_the_copies_is_named_in_the_docs() {
         let page = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/src/content/docs/reference/backup.md")).unwrap();

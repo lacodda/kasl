@@ -15,16 +15,20 @@
 //! }
 //! ```
 
+use crate::libs::config::keys::{self, Key};
+use crate::libs::config::{Channel, Config};
 use crate::libs::data_storage::DataStorage;
 use crate::libs::messages::Message;
 use crate::{msg_bail_anyhow, msg_error_anyhow, msg_info};
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Duration, Utc};
 use flate2::read::GzDecoder;
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
+use semver::Version;
 use std::env;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use tar::Archive;
 
 // Include application metadata (name, version, owner) generated at build time.
@@ -35,6 +39,24 @@ const LAST_CHECK_FILE: &str = ".last_update_check";
 
 /// Minimum days between startup update checks.
 const DAILY_CHECK_INTERVAL: i64 = 1;
+
+/// Where the releases are, instead of their page on GitHub. Set by tests.
+pub const RELEASES_URL_VARIABLE: &str = "KASL_RELEASES_URL";
+
+/// The list of channels, below the page of the latest stable release: which
+/// version each of them offers now. One address for as long as there is a
+/// release, and a file rather than an API call.
+const CHANNELS: &str = "latest/download/channels.json";
+
+/// The setting the chosen channel is kept in.
+const CHANNEL_KEY: &str = "updates.channel";
+
+/// How long the daily notice waits for GitHub: a command somebody is waiting
+/// for stands behind it.
+const NOTICE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long a `self-update` somebody asked for waits for an answer.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Extension the replaced executable is kept under (`kasl.bak`).
 const BACKUP_EXTENSION: &str = "bak";
@@ -67,14 +89,29 @@ pub fn install_dir() -> Result<PathBuf> {
         .ok_or_else(|| anyhow::anyhow!("kasl's own executable has no directory: {}", exe.display()))
 }
 
-/// The update workflow: check the latest tag, download the platform asset,
-/// swap the binary keeping the old one as `.bak`.
+/// The channel this machine follows: the one chosen here, and where nobody
+/// chose, the one this very build came from.
+pub fn followed() -> Channel {
+    let chosen = Config::read().ok().and_then(|config| config.updates).and_then(|updates| updates.channel);
+    channel_of(chosen, APP_METADATA_VERSION)
+}
+
+fn channel_of(chosen: Option<Channel>, current: &str) -> Channel {
+    chosen.unwrap_or(if is_early(current) { Channel::Alpha } else { Channel::Stable })
+}
+
+/// Follows `channel` from now on.
+pub fn follow(channel: Channel) -> Result<()> {
+    keys::set(&Config::path()?, &Key::parse(CHANNEL_KEY)?, channel.word())?;
+    Ok(())
+}
+
+/// The update workflow: find the newest release of the followed channel,
+/// download the platform's archive, swap the binary in.
 #[derive(Debug)]
 pub struct Updater {
-    pub client: Client,
-
-    /// Repository owner, from build-time metadata.
-    pub owner: String,
+    /// Downloads the archives; asking what is out has a client of its own.
+    client: Client,
 
     /// Repository/app name, from build-time metadata.
     pub name: String,
@@ -82,26 +119,29 @@ pub struct Updater {
     /// Version of the running binary.
     pub version: String,
 
-    /// Newer version found by the check, if any.
-    pub latest_version: Option<String>,
+    /// The line of releases asked about.
+    pub channel: Channel,
 
-    /// Asset URL for this platform, set when a newer version is found.
-    pub download_url: Option<String>,
+    /// The version to go over to, if the check found one.
+    pub latest_version: Option<Version>,
 
-    /// URL of the repository's `releases/latest` page.
+    /// The repository's `releases` page.
     ///
-    /// The latest tag is read from this page's redirect `Location` header
-    /// instead of `api.github.com`: the API allows only 60 anonymous
-    /// requests per hour per IP, which starves every machine behind a
-    /// shared NAT (the same failure the installers hit).
-    releases_url: String,
+    /// The newest version is read from this page - the redirect of `latest`,
+    /// the list of channels below it - instead of `api.github.com`: the API
+    /// allows only 60 anonymous requests per hour per IP, which starves every
+    /// machine behind a shared NAT (the same failure the installers hit).
+    releases: String,
+
+    /// How long to wait for an answer about what is out.
+    patience: std::time::Duration,
 
     /// Path of the check-throttling timestamp file.
     last_check_file: PathBuf,
 }
 
 impl Updater {
-    /// Builds an updater from build-time metadata.
+    /// Builds an updater from build-time metadata, on the followed channel.
     ///
     /// ```rust,no_run
     /// # fn f() -> anyhow::Result<()> {
@@ -113,23 +153,17 @@ impl Updater {
     /// # }
     /// ```
     pub fn new() -> Result<Self> {
-        let owner = APP_METADATA_OWNER.to_owned();
-        let name = APP_METADATA_NAME.to_owned();
-
-        let last_check_file = DataStorage::new().get_path(LAST_CHECK_FILE)?;
-
-        // Release page whose redirect reveals the latest tag (no API quota)
-        let releases_url = format!("https://github.com/{}/{}/releases/latest", owner, name);
-
+        let releases = env::var(RELEASES_URL_VARIABLE).unwrap_or_else(|_| format!("https://github.com/{APP_METADATA_OWNER}/{APP_METADATA_NAME}/releases"));
         Ok(Self {
-            client: Client::new(),
-            owner,
-            name,
+            // No limit on the whole: an archive takes what the line gives.
+            client: Client::builder().connect_timeout(PATIENCE).read_timeout(PATIENCE).build()?,
+            name: APP_METADATA_NAME.to_owned(),
             version: APP_METADATA_VERSION.to_owned(),
+            channel: followed(),
             latest_version: None,
-            download_url: None,
-            last_check_file,
-            releases_url,
+            releases,
+            patience: PATIENCE,
+            last_check_file: DataStorage::new().get_path(LAST_CHECK_FILE)?,
         })
     }
 
@@ -146,34 +180,27 @@ impl Updater {
     /// # }
     /// ```
     pub async fn show_update_notification() {
-        let mut updater = match Self::new() {
-            Ok(up) => up,
-            Err(_) => return,
-        };
-
+        let Ok(mut updater) = Self::new() else { return };
         if !updater.is_check_due() {
             return;
         }
-
+        updater.patience = NOTICE_PATIENCE;
         if let Ok(true) = updater.check_for_latest_release().await
-            && let Some(latest_version) = &updater.latest_version
+            && let Some(latest) = &updater.latest_version
         {
             msg_info!(
                 Message::UpdateAvailable {
                     app_name: updater.name,
-                    latest: latest_version.to_string(),
-                    command: crate::libs::install::update_command(),
+                    latest: latest.to_string(),
+                    command: crate::libs::install::command_for(latest),
                 },
                 true // Show with extra spacing for visibility
             )
         }
     }
 
-    /// Downloads the release archive and swaps the binary in.
-    ///
-    /// Requires a prior successful [`Updater::check_for_latest_release`]
-    /// (it sets `download_url`). The old executable stays next to the new
-    /// one as `.bak` - restoring it is a manual copy, nothing automatic.
+    /// Downloads the release archive and swaps the binary in:
+    /// [`Updater::download_update`], then [`Updater::install`].
     ///
     /// ```rust,no_run
     /// # async fn f() -> anyhow::Result<()> {
@@ -188,16 +215,34 @@ impl Updater {
     /// # }
     /// ```
     pub async fn perform_update(&self) -> Result<crate::libs::alias::Outcome> {
-        let download_url = self.download_url.as_ref().ok_or(msg_error_anyhow!(Message::UpdateDownloadUrlNotSet))?;
-        let tar_gz_path = self.download(download_url).await?;
+        let archive = self.download_update().await?;
+        self.install(&archive)
+    }
 
-        let alias = self.extract_and_replace_binary(&tar_gz_path)?;
+    /// Downloads the archive of the version the check found.
+    ///
+    /// Apart from putting it in place, so that a watcher is stopped for the
+    /// swap alone and not for as long as the line takes.
+    pub async fn download_update(&self) -> Result<PathBuf> {
+        let Some(version) = &self.latest_version else {
+            msg_bail_anyhow!(Message::UpdateDownloadUrlNotSet);
+        };
+        self.download(&format!("v{version}")).await
+    }
 
-        fs::remove_file(&tar_gz_path)?;
-
+    /// Puts the programs of a downloaded archive in place and deletes it.
+    ///
+    /// The new kasl is started before the old one is given up, so an archive
+    /// cut short or a build this machine cannot run changes nothing here.
+    pub fn install(&self, archive: &Path) -> Result<crate::libs::alias::Outcome> {
+        let current_exe = env::current_exe()?;
+        let install_dir = install_dir()?;
+        let running = install_dir.join(current_exe.file_name().unwrap_or_default());
+        let alias = Self::swap_in(archive, &install_dir, &self.name, &running, starts);
+        let _ = fs::remove_file(archive);
         // Returned rather than printed here: a stale second name has to reach
         // the user, and the command layer is what talks to them.
-        Ok(alias)
+        alias
     }
 
     /// Puts beside the binary the plugins that ship with this version and
@@ -209,39 +254,42 @@ impl Updater {
     /// downloads the running version's own archive and takes its plugins,
     /// leaving the binary as it is.
     pub async fn complete_the_box(&self) -> Result<Vec<String>> {
-        let tag = format!("v{}", self.version);
-        let tar_gz_path = self.download(&self.asset_url(&tag)).await?;
-        let installed = Self::unpack_plugins(&tar_gz_path, &install_dir()?);
-        let _ = fs::remove_file(&tar_gz_path);
+        let archive = self.download(&format!("v{}", self.version)).await?;
+        let installed = Self::unpack_plugins(&archive, &install_dir()?);
+        let _ = fs::remove_file(&archive);
         installed
     }
 
     /// The release archive of `tag` for this platform:
     /// `{name}-{tag}-{platform}.tar.gz`.
     fn asset_url(&self, tag: &str) -> String {
-        format!(
-            "https://github.com/{}/{}/releases/download/{}/{}-{}-{}.tar.gz",
-            self.owner,
-            self.name,
-            tag,
-            self.name,
-            tag,
-            self.get_platform_identifier()
-        )
+        format!("{}/download/{tag}/{}-{tag}-{}.tar.gz", self.releases, self.name, self.get_platform_identifier())
     }
 
-    /// Downloads an archive to the temp directory. A page that is not there
-    /// is an error here, not an HTML body unpacked as a tarball later.
-    async fn download(&self, url: &str) -> Result<PathBuf> {
-        let response = self.client.get(url).header("User-Agent", &self.name).send().await?.error_for_status()?;
-        let content = response.bytes().await?;
+    /// Downloads the archive of `tag` to the temp directory. A page that is
+    /// not there is an error here, not an HTML body unpacked as a tarball
+    /// later.
+    async fn download(&self, tag: &str) -> Result<PathBuf> {
+        let url = self.asset_url(tag);
+        let response = self.client.get(&url).header("User-Agent", &self.name).send().await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            bail!(
+                "kasl {tag} has no build for this machine ({}): {url} is not there",
+                self.get_platform_identifier()
+            );
+        }
+        let content = response
+            .error_for_status()?
+            .bytes()
+            .await
+            .with_context(|| format!("{url} did not arrive whole"))?;
         let tar_gz_path = env::temp_dir().join(format!("{}-{}.tar.gz", self.name, std::process::id()));
         fs::write(&tar_gz_path, &content)?;
         Ok(tar_gz_path)
     }
 
-    /// Compares the latest published tag against the running version;
-    /// on a newer one, stores it and the platform asset URL.
+    /// Asks what the followed channel offers, and keeps the version when this
+    /// machine should go over to it.
     ///
     /// ```rust,no_run
     /// # async fn f() -> anyhow::Result<()> {
@@ -257,20 +305,16 @@ impl Updater {
     /// # }
     /// ```
     pub async fn check_for_latest_release(&mut self) -> Result<bool> {
-        let tag = self.fetch_latest_tag().await?;
-
+        // Before the answer: a machine that is offline would otherwise wait
+        // for one at every command of the day.
         self.update_last_check_time();
 
-        let latest_version = tag.trim_start_matches('v').to_string();
-
-        if is_newer(&latest_version, &self.version) {
-            self.download_url = Some(self.asset_url(&tag));
-            self.latest_version = Some(latest_version);
-
-            Ok(true)
-        } else {
-            Ok(false)
-        }
+        let newest = match self.channel {
+            Channel::Stable => self.newest_stable().await?,
+            Channel::Alpha => self.newest_alpha().await?,
+        };
+        self.latest_version = Some(newest).filter(|newest| wanted(self.channel, newest, &self.version));
+        Ok(self.latest_version.is_some())
     }
 
     /// Reads the latest release tag from the `releases/latest` redirect.
@@ -279,22 +323,32 @@ impl Updater {
     /// the tag is taken from the `Location` header. Unlike `api.github.com`,
     /// this endpoint has no anonymous rate limit, so it keeps working for
     /// every machine behind a shared NAT.
-    async fn fetch_latest_tag(&self) -> Result<String> {
-        // The shared client follows redirects (needed for asset downloads),
-        // so the redirect probe uses its own non-following client.
-        let client = Client::builder().redirect(reqwest::redirect::Policy::none()).build()?;
-        let response = client.get(&self.releases_url).header("User-Agent", &self.name).send().await?;
-
-        let location = response
+    async fn newest_stable(&self) -> Result<Version> {
+        // The redirect is the answer, so this client does not follow it.
+        let client = Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(self.patience).build()?;
+        let url = format!("{}/latest", self.releases);
+        let response = client.get(&url).header("User-Agent", &self.name).send().await?;
+        response
             .headers()
             .get(reqwest::header::LOCATION)
             .and_then(|value| value.to_str().ok())
-            .ok_or_else(|| msg_error_anyhow!(Message::UpdateLatestTagNotFound(self.releases_url.clone())))?;
+            .and_then(|location| location.rsplit_once("/releases/tag/"))
+            .and_then(|(_, tag)| Version::parse(tag.trim_start_matches('v')).ok())
+            .ok_or_else(|| msg_error_anyhow!(Message::UpdateLatestTagNotFound(url)))
+    }
 
-        match location.rsplit_once("/releases/tag/") {
-            Some((_, tag)) if !tag.is_empty() => Ok(tag.to_string()),
-            _ => Err(msg_error_anyhow!(Message::UpdateLatestTagNotFound(self.releases_url.clone()))),
+    /// The newest of what the list of channels names: an early build, or the
+    /// stable release where that is the newer one. A release without the list
+    /// has no early build to name.
+    async fn newest_alpha(&self) -> Result<Version> {
+        let client = Client::builder().timeout(self.patience).build()?;
+        let url = format!("{}/{CHANNELS}", self.releases);
+        let response = client.get(&url).header("User-Agent", &self.name).send().await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return self.newest_stable().await;
         }
+        let list: serde_json::Value = response.error_for_status()?.json().await.with_context(|| format!("{url} cannot be read"))?;
+        newest_of(&list).with_context(|| format!("{url} names no version"))
     }
 
     /// Deletes the executable a previous update left behind as `.bak`.
@@ -355,102 +409,57 @@ impl Updater {
     ///
     /// Moving the running name aside first is what breaks that: the swap then
     /// starts from a directory where no name holds the outgoing file.
-    fn extract_and_replace_binary(&self, tar_gz_path: &Path) -> Result<crate::libs::alias::Outcome> {
-        let current_exe = env::current_exe()?;
-        let install_dir = current_exe.parent().unwrap().to_path_buf();
-        let running_name = install_dir.join(current_exe.file_name().unwrap_or_default());
-
-        // Only when running under a name the swap will not replace itself -
-        // `unpack_binaries` already renames `kasl` aside.
-        let primary = install_dir.join(format!("{}{}", self.name, env::consts::EXE_SUFFIX));
-        if running_name != primary && running_name.exists() {
-            fs::rename(&running_name, running_name.with_extension(BACKUP_EXTENSION))?;
+    ///
+    /// Whatever goes wrong on the way, `starts` on the new binary included,
+    /// the programs that were here are put back.
+    fn swap_in(
+        archive: &Path,
+        install_dir: &Path,
+        app_name: &str,
+        running: &Path,
+        starts: impl Fn(&Path) -> Result<()>,
+    ) -> Result<crate::libs::alias::Outcome> {
+        let primary = install_dir.join(format!("{app_name}{}", env::consts::EXE_SUFFIX));
+        let mut swap = Swap::default();
+        let swapped = (|| {
+            // Only when running under a name the swap will not replace itself -
+            // `kasl` is moved aside as its new self arrives.
+            if running != primary && running.exists() {
+                swap.make_room(running)?;
+            }
+            swap.unpack(archive, install_dir, Some(app_name))?;
+            if !swap.app {
+                msg_bail_anyhow!(Message::UpdateBinaryNotFoundInArchive);
+            }
+            starts(&primary).context("the new version does not start on this machine")
+        })();
+        if let Err(error) = swapped {
+            swap.take_back();
+            return Err(error.context("kasl was not updated, and the version before is in its place"));
         }
-
-        Self::unpack_binaries(tar_gz_path, &install_dir, &self.name)?;
 
         // Re-point the name that is not the freshly unpacked one. After an
         // update run as `ka` that name is gone (moved aside just above), so
         // the link is created from scratch rather than refreshed.
-        if running_name != primary {
-            return Ok(match crate::libs::alias::link(&primary, &running_name) {
-                Ok(()) => crate::libs::alias::Outcome::Relinked(running_name),
-                Err(err) => crate::libs::alias::Outcome::Failed(running_name, err.to_string()),
+        if running != primary {
+            return Ok(match crate::libs::alias::link(&primary, running) {
+                Ok(()) => crate::libs::alias::Outcome::Relinked(running.to_path_buf()),
+                Err(err) => crate::libs::alias::Outcome::Failed(running.to_path_buf(), err.to_string()),
             });
         }
         Ok(crate::libs::alias::refresh(&primary))
     }
 
-    /// Replaces the binaries in `install_dir` from the archive.
-    ///
-    /// Split out from [`Updater::extract_and_replace_binary`] so the layout
-    /// rules can be tested against a real archive without a real update:
-    /// both release bugs found in the field (the alias missing, the leftover
-    /// version folders) lived here, untested.
-    pub(crate) fn unpack_binaries(tar_gz_path: &Path, install_dir: &Path, app_name: &str) -> Result<()> {
-        if Self::unpack(tar_gz_path, install_dir, Some(app_name))?.0 {
-            Ok(())
-        } else {
-            msg_bail_anyhow!(Message::UpdateBinaryNotFoundInArchive);
-        }
-    }
-
     /// Takes only the plugins from the archive, leaving the binary as it is.
     pub(crate) fn unpack_plugins(tar_gz_path: &Path, install_dir: &Path) -> Result<Vec<String>> {
-        Ok(Self::unpack(tar_gz_path, install_dir, None)?.1)
-    }
-
-    /// Unpacks the programs of a release archive into `install_dir`: the
-    /// binary named `app_name`, when one is given, and every bundled plugin.
-    /// Says whether the binary was found, and which plugins were put there.
-    fn unpack(tar_gz_path: &Path, install_dir: &Path, app_name: Option<&str>) -> Result<(bool, Vec<String>)> {
-        // The app updates under its own name, not under whichever name was
-        // typed: `ka self-update` must still replace `kasl`.
-        let exe_suffix = env::consts::EXE_SUFFIX;
-        let primary = app_name.map(|name| format!("{}{}", name, exe_suffix));
-
-        let tar_gz = File::open(tar_gz_path)?;
-        let tar = GzDecoder::new(tar_gz);
-        let mut archive = Archive::new(tar);
-        let mut is_updated = false;
-        let mut plugins = Vec::new();
-
-        for entry_result in archive.entries()? {
-            let mut entry = entry_result?;
-            let entry_path = entry.path()?.to_path_buf();
-            let Some(file_name) = entry_path.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-
-            // Flattened on purpose: archive entries carry a
-            // `kasl-<tag>-<target>/` prefix that must not reach the
-            // installation directory.
-            if let Some(primary) = primary.as_deref().filter(|primary| file_name == *primary) {
-                let target = install_dir.join(primary);
-                // Keep the replaced binary as the one-and-only backup. A
-                // rename is allowed on a running image where a delete is not,
-                // which is what lets an update replace the file it is
-                // executing from.
-                if target.exists() {
-                    fs::rename(&target, target.with_extension(BACKUP_EXTENSION))?;
-                }
-                entry.unpack(&target)?;
-                is_updated = true;
-            } else if is_bundled_plugin(file_name) {
-                // A plugin that ships with kasl lives beside it and updates
-                // with it - the same version that was tested with this kasl.
-                // The watcher may be running it this very moment, so it is
-                // moved aside like the binary rather than deleted.
-                let target = install_dir.join(file_name);
-                if target.exists() {
-                    fs::rename(&target, target.with_extension(BACKUP_EXTENSION))?;
-                }
-                entry.unpack(&target)?;
-                plugins.push(file_name.trim_end_matches(exe_suffix).to_string());
+        let mut swap = Swap::default();
+        match swap.unpack(tar_gz_path, install_dir, None) {
+            Ok(()) => Ok(swap.plugins),
+            Err(error) => {
+                swap.take_back();
+                Err(error)
             }
         }
-
-        Ok((is_updated, plugins))
     }
 
     /// Target triple used in release asset names, e.g.
@@ -494,6 +503,100 @@ impl Updater {
     }
 }
 
+/// Programs put in the place of others, and how to put those back.
+#[derive(Debug, Default)]
+struct Swap {
+    /// Each name a program was moved aside from, and where to; `None` for a
+    /// name nothing was called by.
+    done: Vec<(PathBuf, Option<PathBuf>)>,
+    /// Whether the archive had kasl itself.
+    app: bool,
+    /// The plugins it had.
+    plugins: Vec<String>,
+}
+
+impl Swap {
+    /// Moves what is called `target` aside, as its one and only backup.
+    ///
+    /// A rename is allowed on a running image where a delete is not, which is
+    /// what lets an update replace the file it is executing from, and a plugin
+    /// the watcher is running this very moment.
+    fn make_room(&mut self, target: &Path) -> Result<()> {
+        let aside = target.exists().then(|| target.with_extension(BACKUP_EXTENSION));
+        if let Some(aside) = &aside {
+            fs::rename(target, aside).with_context(|| format!("cannot move {} aside", target.display()))?;
+        }
+        self.done.push((target.to_path_buf(), aside));
+        Ok(())
+    }
+
+    /// Unpacks the programs of a release archive into `install_dir`: the
+    /// binary named `app_name`, when one is given, and every bundled plugin.
+    fn unpack(&mut self, archive: &Path, install_dir: &Path, app_name: Option<&str>) -> Result<()> {
+        // The app updates under its own name, not under whichever name was
+        // typed: `ka self-update` must still replace `kasl`.
+        let primary = app_name.map(|name| format!("{name}{}", env::consts::EXE_SUFFIX));
+        for entry in Archive::new(GzDecoder::new(File::open(archive)?)).entries()? {
+            let mut entry = entry?;
+            // Flattened on purpose: archive entries carry a
+            // `kasl-<tag>-<target>/` prefix that must not reach the
+            // installation directory.
+            let path = entry.path()?.to_path_buf();
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let is_app = primary.as_deref() == Some(name);
+            // A plugin that ships with kasl lives beside it and updates with
+            // it - the same version that was tested with this kasl.
+            if !is_app && !is_bundled_plugin(name) {
+                continue;
+            }
+            let target = install_dir.join(name);
+            self.make_room(&target)?;
+            entry.unpack(&target)?;
+            match is_app {
+                true => self.app = true,
+                false => self.plugins.push(name.trim_end_matches(env::consts::EXE_SUFFIX).to_string()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts back every program that was moved aside.
+    fn take_back(self) {
+        for (target, aside) in self.done.into_iter().rev() {
+            // A new kasl that came as far as clearing the backup away is the
+            // only one there is.
+            if aside.as_ref().is_some_and(|aside| !aside.exists()) {
+                continue;
+            }
+            let _ = fs::remove_file(&target);
+            if let Some(aside) = aside {
+                let _ = fs::rename(aside, target);
+            }
+        }
+    }
+}
+
+/// Whether the binary at `exe` runs here at all: on this processor, with the
+/// libraries this system has, past its antivirus.
+fn starts(exe: &Path) -> Result<()> {
+    let out = Command::new(exe)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("cannot start {}", exe.display()))?;
+    if !out.status.success() {
+        bail!(
+            "`{} --version` ended with {}: {}",
+            exe.display(),
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
 /// Whether an archive entry is a plugin that ships with kasl: an executable
 /// named `kasl-plugin-NAME` - with `.exe` on Windows, without an extension
 /// elsewhere. The release archive puts them beside the binary.
@@ -517,94 +620,192 @@ fn is_moved_aside(file_name: &str) -> bool {
     program == format!("kasl{suffix}") || program == format!("ka{suffix}") || is_bundled_plugin(program)
 }
 
-/// Compare `major.minor.patch` numerically. A version carrying a pre-release
-/// suffix loses to the same numbers without one, per semver.
-///
-/// This used to be a string comparison, "adequate for this project's version
-/// scheme" - until 1.10.0, which sorts below 1.9.2 as text. Every 1.9.x
-/// install went quiet at exactly the release it needed to see. turnout had
-/// fixed the same line months earlier; the fix did not travel.
-fn is_newer(candidate: &str, current: &str) -> bool {
-    match (parse_semver(candidate), parse_semver(current)) {
-        (Some(candidate), Some(current)) => candidate > current,
-        _ => false,
-    }
+/// The newest version a list of channels names, of either channel.
+fn newest_of(list: &serde_json::Value) -> Option<Version> {
+    let version = |channel: &str| Version::parse(list["channels"][channel]["version"].as_str()?).ok();
+    version("alpha").max(version("stable"))
 }
 
-/// `(major, minor, patch, is_final)` - the flag makes `1.0.0` sort above `1.0.0-rc.1`.
-fn parse_semver(version: &str) -> Option<(u64, u64, u64, bool)> {
-    let core = version.split(['-', '+']).next()?;
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((major, minor, patch, !version.contains('-')))
+/// Whether to go over to `candidate`, the newest `channel` offers: it is
+/// newer, or this is an early build on a machine that went back to the stable
+/// channel, whose newest has the lower number.
+///
+/// Numbers are compared as numbers: as text 1.10.0 sorts below 1.9.2, and
+/// every 1.9.x went quiet at exactly the release it needed to see.
+fn wanted(channel: Channel, candidate: &Version, current: &str) -> bool {
+    let back = channel == Channel::Stable && is_early(current);
+    Version::parse(current).is_ok_and(|current| *candidate > current || back)
+}
+
+/// Whether `version` is an early build: `2.0.0-alpha.3`.
+fn is_early(version: &str) -> bool {
+    Version::parse(version).is_ok_and(|version| !version.pre.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn newer_versions_win() {
-        assert!(is_newer("1.10.0", "1.9.2"));
-        assert!(is_newer("1.9.3", "1.9.2"));
-        assert!(is_newer("2.0.0", "1.99.99"));
-        assert!(!is_newer("1.9.2", "1.9.2"));
-        assert!(!is_newer("1.9.1", "1.9.2"));
+    fn version(text: &str) -> Version {
+        Version::parse(text).unwrap()
     }
 
-    /// Numbers are compared as numbers; the string comparison this replaced
-    /// ranked 1.10.0 below 1.9.2 and went quiet exactly when an update mattered.
+    /// What each channel goes over to, from where.
     #[test]
-    fn versions_compare_numerically() {
-        assert!(is_newer("1.10.0", "1.9.9"));
-        assert!(is_newer("1.9.10", "1.9.9"));
-        assert!(!is_newer("1.9.9", "1.10.0"));
+    fn a_channel_offers_what_is_newer_on_it() {
+        use Channel::{Alpha, Stable};
+        for (channel, candidate, current, go) in [
+            (Stable, "1.9.3", "1.9.2", true),
+            (Stable, "1.9.2", "1.9.2", false),
+            (Stable, "1.9.1", "1.9.2", false),
+            // As numbers, not as text.
+            (Stable, "1.10.0", "1.9.2", true),
+            (Stable, "1.9.9", "1.10.0", false),
+            (Alpha, "2.0.0-alpha.10", "2.0.0-alpha.9", true),
+            // An early build comes after every release of the major before it,
+            // and before its own.
+            (Alpha, "2.0.0-alpha.1", "1.99.0", true),
+            (Alpha, "2.0.0", "2.0.0-alpha.9", true),
+            (Alpha, "1.99.0", "2.0.0-alpha.1", false),
+            // Back on the stable channel, its lower number is where to go.
+            (Stable, "1.99.0", "2.0.0-alpha.1", true),
+            (Stable, "1.99.0", "a build of somebody's", false),
+        ] {
+            assert_eq!(wanted(channel, &version(candidate), current), go, "{candidate} on {channel:?} for {current}");
+        }
     }
 
+    /// Nobody is on the alpha channel who did not ask for it or install it.
     #[test]
-    fn a_release_beats_its_own_prerelease() {
-        assert!(is_newer("2.0.0", "2.0.0-rc.1"));
-        assert!(!is_newer("2.0.0-rc.1", "2.0.0"));
+    fn the_channel_is_the_chosen_one_or_the_builds_own() {
+        assert_eq!(channel_of(None, "1.32.0"), Channel::Stable);
+        assert_eq!(channel_of(None, "2.0.0-alpha.1"), Channel::Alpha);
+        assert_eq!(channel_of(Some(Channel::Stable), "2.0.0-alpha.1"), Channel::Stable);
+        assert_eq!(channel_of(Some(Channel::Alpha), "1.32.0"), Channel::Alpha);
     }
 
-    /// Garbage on either side means "say nothing" rather than a wrong hint.
-    #[test]
-    fn unparsable_versions_never_announce() {
-        assert!(!is_newer("next", "1.9.2"));
-        assert!(!is_newer("1.10.0", "unknown"));
-        assert!(!is_newer("1.10.0.1", "1.9.2"));
-    }
-
-    /// The call site, not only the comparison: a redirect to a tag with a
-    /// larger minor must come back as an update, with its download URL.
-    #[tokio::test]
-    async fn a_later_minor_is_seen_as_an_update() {
+    /// The releases page of a kasl: `latest` leads to the stable one, and the
+    /// list of channels lies below it when there is one.
+    async fn releases(stable: &str, list: Option<serde_json::Value>) -> wiremock::MockServer {
+        use wiremock::matchers::{method, path};
         let server = wiremock::MockServer::start().await;
-        wiremock::Mock::given(wiremock::matchers::method("GET"))
-            .and(wiremock::matchers::path("/releases/latest"))
-            .respond_with(wiremock::ResponseTemplate::new(302).insert_header("Location", "https://github.com/lacodda/kasl/releases/tag/v1.10.0"))
+        let to = format!("https://github.com/lacodda/kasl/releases/tag/v{stable}");
+        wiremock::Mock::given(method("GET"))
+            .and(path("/releases/latest"))
+            .respond_with(wiremock::ResponseTemplate::new(302).insert_header("Location", to))
             .mount(&server)
             .await;
-        let dir = tempfile::tempdir().unwrap();
-        let mut updater = Updater {
-            client: Client::new(),
-            owner: "lacodda".to_string(),
-            name: "kasl".to_string(),
-            version: "1.9.2".to_string(),
-            latest_version: None,
-            download_url: None,
-            releases_url: format!("{}/releases/latest", server.uri()),
-            last_check_file: dir.path().join("last-check"),
-        };
-        assert!(updater.check_for_latest_release().await.unwrap(), "1.10.0 was not seen as newer than 1.9.2");
-        assert_eq!(updater.latest_version.as_deref(), Some("1.10.0"));
-        assert!(updater.download_url.unwrap().contains("/releases/download/v1.10.0/kasl-v1.10.0-"));
+        if let Some(list) = list {
+            wiremock::Mock::given(method("GET"))
+                .and(path("/releases/latest/download/channels.json"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(list))
+                .mount(&server)
+                .await;
+        }
+        server
     }
+
+    fn updater(server: &wiremock::MockServer, dir: &Path, channel: Channel, version: &str) -> Updater {
+        Updater {
+            client: Client::new(),
+            name: "kasl".to_string(),
+            version: version.to_string(),
+            channel,
+            latest_version: None,
+            releases: format!("{}/releases", server.uri()),
+            patience: PATIENCE,
+            last_check_file: dir.join("last-check"),
+        }
+    }
+
+    /// The call site, not only the comparison: what each channel is told by
+    /// the page, and the archive that follows from it.
+    #[tokio::test]
+    async fn early_builds_are_found_on_the_alpha_channel_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = serde_json::json!({ "format": 1, "project": "kasl", "channels": {
+            "stable": { "version": "1.10.0", "tag": "v1.10.0" },
+            "alpha": { "version": "2.0.0-alpha.2", "tag": "v2.0.0-alpha.2" },
+        } });
+        let server = releases("1.10.0", Some(list)).await;
+
+        let mut stable = updater(&server, dir.path(), Channel::Stable, "1.9.2");
+        assert!(stable.check_for_latest_release().await.unwrap(), "1.10.0 was not seen as newer than 1.9.2");
+        assert_eq!(stable.latest_version, Some(version("1.10.0")));
+
+        let mut alpha = updater(&server, dir.path(), Channel::Alpha, "1.10.0");
+        assert!(alpha.check_for_latest_release().await.unwrap());
+        assert_eq!(alpha.latest_version, Some(version("2.0.0-alpha.2")));
+        assert!(
+            alpha
+                .asset_url("v2.0.0-alpha.2")
+                .contains("/releases/download/v2.0.0-alpha.2/kasl-v2.0.0-alpha.2-")
+        );
+    }
+
+    /// Before the first early build there is no list, and once the major
+    /// version is out it is the newest on both channels.
+    #[tokio::test]
+    async fn the_alpha_channel_gives_the_stable_release_where_that_is_newer() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = releases("1.10.0", None).await;
+        let mut alpha = updater(&server, dir.path(), Channel::Alpha, "1.9.2");
+        assert!(alpha.check_for_latest_release().await.unwrap());
+        assert_eq!(alpha.latest_version, Some(version("1.10.0")));
+
+        let list = serde_json::json!({ "channels": { "stable": { "version": "2.0.0" }, "alpha": { "version": "2.0.0-alpha.9" } } });
+        assert_eq!(newest_of(&list), Some(version("2.0.0")));
+        assert_eq!(newest_of(&serde_json::json!({ "channels": {} })), None);
+    }
+
+    /// A machine that is offline asks once a day, not at every command.
+    #[tokio::test]
+    async fn a_check_that_got_no_answer_is_the_days_check_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = wiremock::MockServer::start().await;
+        let mut updater = updater(&server, dir.path(), Channel::Stable, "1.9.2");
+        assert!(updater.is_check_due());
+        assert!(updater.check_for_latest_release().await.is_err());
+        assert!(!updater.is_check_due());
+    }
+
+    /// An archive cut short, one without kasl in it, and a kasl this machine
+    /// cannot run leave everything as it was: both names, and the plugins.
+    #[test]
+    fn what_was_here_comes_back_when_the_new_version_does_not_work() {
+        let temp = TempDir::new().unwrap();
+        let install = temp.path().join("install");
+        let (kasl, plugin) = (exe("kasl"), exe("kasl-plugin-gitlab"));
+        fs::create_dir(&install).unwrap();
+        fs::write(install.join(&kasl), "old").unwrap();
+        fs::write(install.join(&plugin), "old plugin").unwrap();
+        crate::libs::alias::link(&install.join(&kasl), &install.join(exe("ka"))).unwrap();
+
+        let whole = release_archive(temp.path(), &[(&kasl, "new"), (&plugin, "new plugin")]);
+        let short = temp.path().join("short.tar.gz");
+        fs::write(&short, &fs::read(&whole).unwrap()[..90]).unwrap();
+        let other = TempDir::new().unwrap();
+        let without = release_archive(other.path(), &[(&plugin, "new plugin")]);
+
+        for running in [kasl.clone(), exe("ka")] {
+            for (archive, starts) in [(&whole, false), (&short, true), (&without, true)] {
+                let starts = |_: &Path| if starts { Ok(()) } else { Err(anyhow::anyhow!("not on this machine")) };
+                let failed = Updater::swap_in(archive, &install, "kasl", &install.join(&running), starts);
+                assert!(failed.is_err(), "{} as {running}", archive.display());
+                for (name, holds) in [(&kasl, "old"), (&exe("ka"), "old"), (&plugin, "old plugin")] {
+                    let now = fs::read_to_string(install.join(name)).unwrap_or_else(|error| panic!("{name} is gone: {error}"));
+                    assert_eq!(now, holds, "{name} after {} as {running}", archive.display());
+                }
+                assert_eq!(fs::read_dir(&install).unwrap().count(), 3, "something was left behind");
+            }
+        }
+
+        Updater::swap_in(&whole, &install, "kasl", &install.join(exe("ka")), |_| Ok(())).unwrap();
+        for name in [&kasl, &exe("ka")] {
+            assert_eq!(fs::read_to_string(install.join(name)).unwrap(), "new");
+        }
+    }
+
     use flate2::Compression;
     use flate2::write::GzEncoder;
     use tempfile::TempDir;
@@ -646,7 +847,7 @@ mod tests {
 
         let archive = release_archive(temp.path(), &[(&exe("kasl"), "new"), ("LICENSE", "MIT"), ("README.md", "docs")]);
 
-        Updater::unpack_binaries(&archive, &install, "kasl").unwrap();
+        Updater::swap_in(&archive, &install, "kasl", &install.join(exe("kasl")), |_| Ok(())).unwrap();
 
         let leftovers: Vec<_> = fs::read_dir(&install)
             .unwrap()
@@ -666,7 +867,7 @@ mod tests {
         fs::write(install.join(exe("kasl")), "old").unwrap();
 
         let archive = release_archive(temp.path(), &[(&exe("kasl"), "new")]);
-        Updater::unpack_binaries(&archive, &install, "kasl").unwrap();
+        Updater::swap_in(&archive, &install, "kasl", &install.join(exe("kasl")), |_| Ok(())).unwrap();
 
         assert_eq!(fs::read_to_string(install.join(exe("kasl"))).unwrap(), "new");
         assert_eq!(
@@ -697,7 +898,7 @@ mod tests {
         crate::libs::alias::link(&install.join(exe("kasl")), &install.join(exe("ka"))).unwrap();
 
         let archive = release_archive(temp.path(), &[(&exe("kasl"), "new")]);
-        Updater::unpack_binaries(&archive, &install, "kasl").unwrap();
+        Updater::swap_in(&archive, &install, "kasl", &install.join(exe("kasl")), |_| Ok(())).unwrap();
 
         assert_eq!(fs::read_to_string(install.join(exe("kasl"))).unwrap(), "new");
         // The alias still points at the old bytes here - relinking is the
@@ -720,7 +921,7 @@ mod tests {
 
         // An archive from before the change, still carrying both.
         let archive = release_archive(temp.path(), &[(&exe("kasl"), "new"), (&exe("ka"), "stale copy")]);
-        Updater::unpack_binaries(&archive, &install, "kasl").unwrap();
+        Updater::swap_in(&archive, &install, "kasl", &install.join(exe("kasl")), |_| Ok(())).unwrap();
 
         assert_eq!(fs::read_to_string(install.join(exe("kasl"))).unwrap(), "new");
         assert_ne!(
@@ -740,7 +941,7 @@ mod tests {
         fs::write(install.join(exe("kasl")), "old").unwrap();
 
         let archive = release_archive(temp.path(), &[(&exe("kasl"), "new"), (&exe("ka"), "new")]);
-        Updater::unpack_binaries(&archive, &install, "kasl").unwrap();
+        Updater::swap_in(&archive, &install, "kasl", &install.join(exe("kasl")), |_| Ok(())).unwrap();
 
         assert!(!install.join(exe("ka")).exists(), "the update added an alias the user never installed");
     }
@@ -764,7 +965,7 @@ mod tests {
                 ("kasl-plugin-gitlab.md", "not a program"),
             ],
         );
-        Updater::unpack_binaries(&archive, &install, "kasl").unwrap();
+        Updater::swap_in(&archive, &install, "kasl", &install.join(exe("kasl")), |_| Ok(())).unwrap();
 
         assert_eq!(fs::read_to_string(install.join(exe("kasl-plugin-gitlab"))).unwrap(), "new plugin");
         assert_eq!(fs::read_to_string(install.join("kasl-plugin-gitlab.bak")).unwrap(), "old plugin");
@@ -817,6 +1018,6 @@ mod tests {
         fs::create_dir(&install).unwrap();
 
         let archive = release_archive(temp.path(), &[("LICENSE", "MIT")]);
-        assert!(Updater::unpack_binaries(&archive, &install, "kasl").is_err());
+        assert!(Updater::swap_in(&archive, &install, "kasl", &install.join(exe("kasl")), |_| Ok(())).is_err());
     }
 }
