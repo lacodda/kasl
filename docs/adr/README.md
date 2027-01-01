@@ -11,7 +11,7 @@ Technical decisions that shape kasl, in the order they were made. Format: Contex
 | [0005](0005-jira-moves-by-category.md) | Jira moves by status category, and says why an issue left | accepted |
 | [0006](0006-inbox-rules-act-on-an-edge.md) | Inbox rules act on an edge, and a bad rule is skipped | accepted |
 | [0007](0007-output-for-scripts-and-logs.md) | Output for scripts and logs - `--json`, `--plain`, one colour decision | accepted |
-| [0008](0008-mcp-reads-the-json-documents.md) | The MCP server reads, and answers with the `--json` documents | accepted |
+| [0008](0008-mcp-reads-the-json-documents.md) | The MCP server reads, and answers with the `--json` documents | accepted; "reading only" superseded by [0036](0036-an-assistant-may-write.md) |
 | [0009](0009-plugins-are-programs.md) | Plugins are programs kasl runs for one call, and the inbox has sources | accepted |
 | [0010](0010-gitlab-leaves-the-core.md) | GitLab leaves the core for a plugin that ships with kasl | accepted |
 | [0011](0011-the-config-has-a-schema.md) | The config has a schema, generated from its types, and is edited one key at a time | accepted |
@@ -39,3 +39,4 @@ Technical decisions that shape kasl, in the order they were made. Format: Contex
 | [0033](0033-finished-days-go-by-themselves.md) | Finished days go to the team server by themselves, from the day it was connected | accepted |
 | [0034](0034-a-report-waits-for-siserver.md) | A report waits for SiServer, and a refusal ends the trying | accepted |
 | [0035](0035-the-mcp-server-answers-by-the-program-installed.md) | The MCP server speaks through the line's crate, and answers by the program installed | accepted |
+| [0036](0036-an-assistant-may-write.md) | An assistant may write what a person says, and no more | accepted |

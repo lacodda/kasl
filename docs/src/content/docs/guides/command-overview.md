@@ -57,7 +57,7 @@ kasl provides a comprehensive set of commands for work activity tracking, task m
 
 ### Coding assistants
 
-- **[`mcp`](/reference/mcp/)** - Serve the day, the week, tasks and the inbox to a coding assistant over MCP, read-only
+- **[`mcp`](/reference/mcp/)** - Serve the day, the week, tasks and the inbox to a coding assistant over MCP, and take a task, a pause or the end of the day from it
 
 ## Quick Reference
 

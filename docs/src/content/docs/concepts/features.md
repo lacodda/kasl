@@ -289,7 +289,7 @@ A program named `kasl-plugin-*` hears the day end and the report go out, runs on
 
 ## Your Coding Assistant
 
-[`kasl mcp`](/reference/mcp/) serves the day, the week, tasks and the inbox to Claude Code or any MCP client: read-only, the same documents `--json` prints, connected by you and not by the installer.
+[`kasl mcp`](/reference/mcp/) serves the day, the week, tasks and the inbox to Claude Code or any MCP client: the same documents `--json` prints, connected by you and not by the installer. Tell it "add a task", "I am off to lunch" or "close the day" and it does that too; it removes nothing and sends no report, and with `--read-only` it only reads.
 
 ## A Team Server
 

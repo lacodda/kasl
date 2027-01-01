@@ -233,7 +233,8 @@ kasl inbox list --all --snoozed --json
 A coding assistant gets the same documents without a shell: [`kasl mcp`](/reference/mcp/)
 serves the day, the week, the month, pauses, tasks, the inbox and the server
 connection as MCP tools, each answering with the document its command prints
-here.
+here. Some of its tools write - a task, a pause, the end of the day - and answer
+with the record as it stands afterwards.
 
 ## Plain text for logs and pipes
 

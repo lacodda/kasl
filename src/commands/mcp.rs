@@ -1,4 +1,4 @@
-//! kasl's records, served to a coding assistant over MCP - reading only.
+//! kasl's records, served to a coding assistant over MCP.
 //!
 //! The protocol is the line's own crate, `lacodda-mcp`: it holds a call to the
 //! schema its tool was listed with, answers a tool that fails with its reason,
@@ -11,14 +11,15 @@
 //! reader is there for every reader, and the contract in [`crate::libs::json`]
 //! holds here unchanged. See ADR 0008.
 //!
-//! Reading only. Writing - a task, a pause, closing the day - comes later, and
-//! is not here in a disabled form either: a tool an assistant can see is a
+//! The tools that write are in `writing` (ADR 0036). `--read-only` leaves them
+//! out altogether rather than refusing them: a tool an assistant can see is a
 //! tool it will try.
 //!
 //! An update under a server at work changes the program that answers, and not
 //! the server: see `successor`. ADR 0035.
 
 mod successor;
+mod writing;
 
 use crate::commands::{doctor, inbox, pauses::DayPauses, server as team};
 use crate::db::{inbox::Include, tasks::Tasks};
@@ -26,7 +27,7 @@ use crate::libs::{json, messages::Message, morning::Morning, report::DayReport, 
 use crate::msg_error_anyhow;
 use anyhow::{Result, bail};
 use chrono::{Local, NaiveDate};
-use clap::ValueEnum;
+use clap::{Args, ValueEnum};
 use lacodda_mcp::{Answer, Call, Server, Tool};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -34,9 +35,18 @@ use successor::Program;
 use tokio::runtime::Handle;
 use tokio::task::block_in_place;
 
+/// Command-line arguments for the mcp command.
+#[derive(Debug, Args)]
+pub struct McpArgs {
+    /// Offer only the tools that read; nothing an assistant does changes the record
+    #[arg(long)]
+    read_only: bool,
+}
+
 /// Serves the records on stdin/stdout until the client closes the stream.
-pub async fn cmd() -> Result<()> {
-    block_in_place(|| server(Program::running()).serve(&mut ()))?;
+pub async fn cmd(args: McpArgs) -> Result<()> {
+    let writes = !args.read_only;
+    block_in_place(|| server(Program::running(), writes).serve(&mut ()))?;
     Ok(())
 }
 
@@ -44,23 +54,31 @@ pub async fn cmd() -> Result<()> {
 /// every command does.
 ///
 /// `program` is the file this server was started from: what is asked once
-/// another program lies there is that one's to answer.
-fn server(program: Option<Program>) -> Server<()> {
+/// another program lies there is that one's to answer. `writes` is whether the
+/// tools that change the record are among the others.
+fn server(program: Option<Program>, writes: bool) -> Server<()> {
     let program = program.map(Rc::new);
+    let (mut tools, mut instructions) = (reading(), INSTRUCTIONS.to_string());
+    if writes {
+        tools.extend(writing::tools());
+        instructions.push_str(writing::INSTRUCTIONS);
+    } else {
+        instructions.push_str(NOTHING_WRITES);
+    }
     Server::new("kasl", env!("CARGO_PKG_VERSION"))
-        .instructions(INSTRUCTIONS)
+        .instructions(instructions)
         .hint("an assistant starts this, not a person: `claude mcp add -s user kasl -- kasl mcp`; Ctrl+C ends it")
-        .tools_async(tools(), async move |_, call| match program.as_deref().filter(|program| program.is_replaced()) {
+        .tools_async(tools, async move |_, call| match program.as_deref().filter(|program| program.is_replaced()) {
             Some(newer) => newer.call(call.name(), call.arguments()),
             // The whole chain of causes: the last of them is usually the reason.
             None => run_tool(call).await.map_err(|err| format!("{err:#}")),
         })
-        // Two of the reads reach a server - the connection's status, the
-        // company's calendar - and the runtime is the program's own.
+        // Some of them reach a server - the connection's status, the company's
+        // calendar - and the runtime is the program's own.
         .block_on(|tool| block_in_place(|| Handle::current().block_on(tool)))
 }
 
-const INSTRUCTIONS: &str = "The work record kasl keeps on this machine, read-only: workdays and the \
+const INSTRUCTIONS: &str = "The work record kasl keeps on this machine: workdays and the \
     intervals between their pauses, tasks, the Jira inbox, the connection to the team's kasl-server. \
     `day` is where a day stands - today unless you give a `date` - with its intervals, work time, \
     productivity, tasks and the inbox at a glance; `week` and `month` total days the same way; `pauses` \
@@ -70,8 +88,9 @@ const INSTRUCTIONS: &str = "The work record kasl keeps on this machine, read-onl
     one whole. `server_status` asks the team server whether this machine's connection works; \
     `server_queue` lists the days still owed to it. `doctor` says whether this machine's kasl is in working order - the watcher, the database, the config, the connections - and what to run where it is not. Every tool answers with the JSON document the \
     matching `kasl ... --json` command prints: moments are local time YYYY-MM-DDTHH:MM:SS, \
-    durations whole seconds in fields ending in _seconds, percentages 0-100. Nothing here changes \
-    the record; the kasl command line does that.";
+    durations whole seconds in fields ending in _seconds, percentages 0-100.";
+
+const NOTHING_WRITES: &str = " Nothing here changes the record; the kasl command line does that.";
 
 fn date_arg(description: &str) -> Value {
     json!({ "type": "string", "format": "date", "description": description })
@@ -86,9 +105,9 @@ fn names_arg(description: &str) -> Value {
     json!({ "type": ["array", "string"], "items": { "type": "string" }, "description": description })
 }
 
-/// The tools, in the order a session reaches for them: the day, then totals,
-/// then the work in hand, then the connection.
-fn tools() -> Vec<Tool> {
+/// The tools that read, in the order a session reaches for them: the day, then
+/// totals, then the work in hand, then the connection.
+fn reading() -> Vec<Tool> {
     let sorts: Vec<String> = inbox::SortKey::value_variants()
         .iter()
         .filter_map(|key| key.to_possible_value().map(|value| value.get_name().to_string()))
@@ -186,6 +205,7 @@ async fn run_tool(call: &Call<'_>) -> Result<Answer> {
         "server_status" => Answer::document(team::status_document().await?),
         "server_queue" => Answer::document(team::queue_document()?),
         "doctor" => Answer::document(doctor::document().await?),
+        name if writing::is_one(name) => return writing::run(call).await,
         other => bail!("`{other}` is listed and not served, which is a defect in kasl"),
     }?)
 }
@@ -311,7 +331,7 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _inside = runtime.enter();
         let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-        server(None).session().answer(&mut (), &request).expect("a request is answered")
+        server(None, true).session().answer(&mut (), &request).expect("a request is answered")
     }
 
     fn listed() -> Vec<Value> {
@@ -327,7 +347,7 @@ mod tests {
 
     #[test]
     fn the_tools_are_declared_without_fault() {
-        let faults = server(None).faults();
+        let faults = server(None, true).faults();
         assert!(faults.is_empty(), "{faults:#?}");
         for tool in listed() {
             assert!(
@@ -338,18 +358,59 @@ mod tests {
         }
     }
 
+    /// What a client asks before running: whether a tool writes, and whether
+    /// what was there can be lost by it.
     #[test]
-    fn every_tool_says_it_only_reads() {
+    fn every_tool_says_whether_it_writes() {
+        let writes = [
+            "add_task",
+            "update_task",
+            "start_pause",
+            "end_pause",
+            "add_pause",
+            "note_day",
+            "take_issue",
+            "end_day",
+        ];
         for tool in listed() {
+            let name = tool["name"].as_str().unwrap();
+            let hints = &tool["annotations"];
+            assert_eq!(hints["readOnlyHint"], !writes.contains(&name), "{name}");
+            if writes.contains(&name) {
+                assert_eq!(hints["destructiveHint"], name != "add_task", "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_server_that_only_reads_has_no_tool_that_writes_and_says_so() {
+        let server = server(None, false);
+        let mut session = server.session();
+        let mut ask = |method: &str, params: Value| {
+            let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+            session.answer(&mut (), &request).expect("a request is answered")
+        };
+        let opening = json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } });
+        let said = ask("initialize", opening)["result"]["instructions"].as_str().unwrap().to_string();
+        assert!(said.contains("Nothing here changes the record") && !said.contains("add_task"), "{said}");
+        let tools = ask("tools/list", json!({}))["result"]["tools"].as_array().unwrap().clone();
+        assert!(!tools.is_empty());
+        for tool in &tools {
             assert_eq!(tool["annotations"]["readOnlyHint"], true, "{}", tool["name"]);
         }
+        let refused = ask("tools/call", json!({ "name": "end_day", "arguments": {} }));
+        assert!(refused.to_string().contains("end_day"), "{refused}");
+        assert!(
+            refused["result"]["content"][0]["text"].is_null() || refused["result"]["isError"] == true,
+            "{refused}"
+        );
     }
 
     #[test]
     fn only_the_tools_that_ask_a_server_say_they_reach_past_the_machine() {
         for tool in listed() {
             let name = tool["name"].as_str().unwrap();
-            let reaches = matches!(name, "week" | "month" | "server_status" | "doctor");
+            let reaches = matches!(name, "week" | "month" | "server_status" | "doctor" | "take_issue" | "end_day");
             assert_eq!(tool["annotations"]["openWorldHint"], reaches, "{name}");
         }
     }

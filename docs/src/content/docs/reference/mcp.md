@@ -2,17 +2,17 @@
 title: "mcp"
 ---
 
-The `mcp` command serves kasl's records to a coding assistant over the [Model Context Protocol](https://modelcontextprotocol.io): the day, the week, the month, pauses, tasks, the inbox and the connection to the team server, as tools the assistant calls when it needs them. It only reads. Nothing an assistant does through it adds a task, records a pause or closes a day - the command line does that.
+The `mcp` command serves kasl's records to a coding assistant over the [Model Context Protocol](https://modelcontextprotocol.io): the day, the week, the month, pauses, tasks, the inbox and the connection to the team server, as tools the assistant calls when it needs them. Some of the tools write: say "add a task", "I am off to lunch" or "close the day", and it is done. Nothing an assistant does through it removes anything, sends a report, or closes an issue - the command line does that.
 
 It is not meant to be typed. An assistant starts it, talks JSON-RPC to it on stdin and stdout, and stops it when the session ends. Typed by hand in a terminal, it says on stderr what it is for and waits for a client; Ctrl+C ends it.
 
 ## Usage
 
 ```bash
-kasl mcp
+kasl mcp [--read-only]
 ```
 
-The command takes no options.
+- `--read-only`: Offer only the tools that read. The ones that write are left out, so an assistant does not see them.
 
 ## Connecting
 
@@ -24,7 +24,13 @@ claude mcp add -s user kasl -- kasl mcp
 
 `-s user` makes the server available in every session on this machine, not only in the directory the command was run in. In Git Bash put `MSYS_NO_PATHCONV=1` in front of it: otherwise the shell rewrites the bare `--` into a Windows path and the server is registered under the name of a directory.
 
-Other clients take the same thing: the program `kasl` with the one argument `mcp`.
+Other clients take the same thing: the program `kasl` with the argument `mcp`.
+
+To connect it for reading only, end the line with the option:
+
+```bash
+claude mcp add -s user kasl -- kasl mcp --read-only
+```
 
 The installer does not connect it for you, on purpose - see the next section.
 
@@ -50,6 +56,29 @@ What does not go through it: credentials. The agent token and the passwords stay
 | `server_queue` | The days still owed to the team server | `kasl server queue --json` |
 | `doctor` | Whether this machine's kasl is in working order - the watcher, the database, the config, the connections, the plugins - and what to run where it is not | `kasl doctor --json` |
 
+### Tools that write
+
+Each does what its command does, by the same rules, and answers with the record as it stands afterwards - the document of the reading tool - with one field more: `done`, a line saying what was done.
+
+| Tool | What it does | The same as | Answers with |
+| --- | --- | --- | --- |
+| `add_task` | Writes a task down today, or goes on with one of an earlier day | `kasl task add` | `tasks` |
+| `update_task` | Changes a task's progress, name, comment or tags | `kasl task edit` | `tasks` |
+| `start_pause` | Starts a pause now, with its reason | `kasl pause` | `pauses` |
+| `end_pause` | Ends the pause that is on | `kasl resume` | `pauses` |
+| `add_pause` | Records an absence that is over and nobody recorded | `kasl pauses add --keep` | `pauses` |
+| `note_day` | Writes the day's note, or takes it away | `kasl note` | `day` |
+| `take_issue` | Makes a task of an inbox issue | `kasl inbox take` | `tasks` |
+| `end_day` | Ends the workday | `kasl end --no-ask` | `day` |
+
+Your client asks you before it runs one, unless you told it not to: every tool says whether it writes (`readOnlyHint`), and whether it can replace what was there (`destructiveHint`).
+
+They ask for what the command line would assume. `add_task` has to be told how far the task is, because a plan written down at 100% is a mistake nobody notices; and a task of a name today has already is refused with its id, so a call made twice does not add it twice.
+
+What goes further than this machine goes as it does from the command line. `end_day` tells your [plugins](/reference/plugin/) and, where one is connected, the [team server](/reference/server/); it never sends the report, and says so. `take_issue` starts the issue in its tracker only where [`inbox.start_on_take`](/reference/inbox/#take---start-working-on-an-issue) says so.
+
+To take something back: a pause is removed by [`kasl pauses remove`](/reference/pauses/), a task by [`kasl task remove`](/reference/task/), and a day ended too early is ended again later: its end moves.
+
 ### Arguments
 
 | Tool | Arguments |
@@ -62,6 +91,14 @@ What does not go through it: credentials. The agent token and the passwords stay
 | `tasks` | At most one of `date`, `all`, `incomplete`, `tag` and `ids`; today's tasks when none is given |
 | `inbox` | The flags of [`inbox list`](/reference/inbox/), under the same names: `limit`, `all`, `snoozed`, `dismissed`, `since`, `new`, `changed`, `min_score`, `priority`, `status`, `type`, `project`, `sort`, `preset`. `status`, `type` and `project` take a list |
 | `issue` | `key`, as `KA-12`; `why` |
+| `add_task` | `completeness`, 0-100, and either `name` or `continues` - the id of an earlier day's task; `comment`, `tags` |
+| `update_task` | `id`, and what changes: `completeness`, `name`, `comment`, `tags`. An empty `comment` or an empty list of `tags` takes them away |
+| `start_pause` | `reason`, `work` - count it as work, `hold` - last until `end_pause` even while you type; all optional |
+| `end_pause` | None |
+| `add_pause` | `minutes`; `start` as `HH:MM`, or it ended just now; `date`, `reason`, `work` |
+| `note_day` | `text`, empty to take the note away; `date` |
+| `take_issue` | `key`, as `KA-12` |
+| `end_day` | `date` - for a day that was forgotten; today when left out |
 
 Arguments are read strictly. One a tool does not take, or a value of the wrong kind, is refused with its name rather than ignored: a misspelt `dat` dropped on the floor would answer about today while the assistant believed it had asked about Monday. Two task selectors at once are refused for the same reason - one of them would have to lose without a word.
 
@@ -75,7 +112,7 @@ A day reads the same in all three: the `work_seconds` a week or a month gives a 
 
 ### What stays on the machine
 
-`inbox` and `issue` read the table the watcher keeps in sync and never ask Jira, so they answer at once, as fresh as the last sync. Four tools reach a server: `server_status` asks the team server, `doctor` asks Jira, SiServer and the team server whether they still take what is stored, and `week` and `month` ask the company calendar for rest days when the reporting API is configured. Each tool says which it is (`openWorldHint` in its annotations), and every tool is marked read-only (`readOnlyHint`).
+`inbox` and `issue` read the table the watcher keeps in sync and never ask Jira, so they answer at once, as fresh as the last sync. Four of the reading tools reach a server: `server_status` asks the team server, `doctor` asks Jira, SiServer and the team server whether they still take what is stored, and `week` and `month` ask the company calendar for rest days when the reporting API is configured. Of the writing ones, `take_issue` and `end_day` can, as said above. Each tool says which it is (`openWorldHint` in its annotations).
 
 ### After an upgrade
 
@@ -98,7 +135,9 @@ Anything the server writes on stdout is a protocol message, so nothing else goes
 - [`report`](/reference/report/) - The day the `day` tool returns
 - [`week`](/reference/week/) - The week the `week` tool returns
 - [`sum`](/reference/sum/) - The month the `month` tool returns
-- [`task`](/reference/task/) - Tasks, and the commands that change them
+- [`task`](/reference/task/) - Tasks, and the commands `add_task` and `update_task` stand for
+- [`pause`](/reference/pause/) - A pause taken in the moment, and what ends it
+- [`end`](/reference/end/) - Ending the day, and the report it offers to send
 - [`inbox`](/reference/inbox/) - The inbox's filters, which `inbox` takes by the same names
 - [`server`](/reference/server/) - The team server connection behind `server_status` and `server_queue`
 - [`doctor`](/reference/doctor/) - The checklist behind the `doctor` tool

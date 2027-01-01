@@ -73,43 +73,63 @@ pub fn resume() -> Result<()> {
 }
 
 fn say_taken(taken: &Taken) {
-    let pause = taken.pause();
-    let (at, because) = (clock(pause.start), aside(&stated(pause)));
+    let line = taken_line(taken);
     match taken {
         Taken::Now(pause) => {
-            msg_success!(Message::PauseTaken { at, because });
+            msg_success!(line);
             msg_info!(how_it_ends(pause));
         }
-        Taken::Restated(_) => msg_success!(Message::PauseRestated { since: at, because }),
-        Taken::Already(_) => msg_info!(Message::PauseAlreadyOn { since: at, because }),
+        Taken::Restated(_) => msg_success!(line),
+        Taken::Already(_) => msg_info!(line),
     }
 }
 
+/// What became of a pause asked for, in a line.
+pub(crate) fn taken_line(taken: &Taken) -> Message {
+    let pause = taken.pause();
+    let (at, because) = (clock(pause.start), aside(&stated(pause)));
+    match taken {
+        Taken::Now(_) => Message::PauseTaken { at, because },
+        Taken::Restated(_) => Message::PauseRestated { since: at, because },
+        Taken::Already(_) => Message::PauseAlreadyOn { since: at, because },
+    }
+}
+
+fn say_back(back: &Back) {
+    let line = back_line(back);
+    match back {
+        Back::Over { .. } => msg_success!(line),
+        Back::TooShort | Back::NothingOn(_) => msg_info!(line),
+    }
+}
+
+/// What coming back ended, in a line.
+///
 /// Nothing to end is no failure: whoever comes back means the same thing
 /// either way. What the day has already is said, so a pause the watcher ended
 /// by itself is not looked for.
-fn say_back(back: &Back) {
+pub(crate) fn back_line(back: &Back) -> Message {
     match back {
-        Back::Over { pause, end, length } => msg_success!(Message::PauseOver {
+        Back::Over { pause, end, length } => Message::PauseOver {
             length: format_span(length),
             from: clock(pause.start),
             to: clock(*end),
             because: aside(&stated(pause)),
-        }),
-        Back::TooShort => msg_info!(Message::PauseTooShort),
+        },
+        Back::TooShort => Message::PauseTooShort,
         Back::NothingOn(last) => match last.as_ref().and_then(|pause| pause.end.map(|end| (pause, end))) {
-            Some((pause, end)) => msg_info!(Message::NoPauseOnButLast {
+            Some((pause, end)) => Message::NoPauseOnButLast {
                 from: clock(pause.start),
                 to: clock(end),
                 because: aside(pause),
-            }),
-            None => msg_info!(Message::NoPauseOn),
+            },
+            None => Message::NoPauseOn,
         },
     }
 }
 
 /// What ends the pause just taken, besides `kasl resume`.
-fn how_it_ends(taken: &ByHand) -> Message {
+pub(crate) fn how_it_ends(taken: &ByHand) -> Message {
     if taken.held || daemon::running_since().is_none() {
         Message::PauseEndsWithResume
     } else {

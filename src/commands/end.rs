@@ -59,15 +59,9 @@ pub struct EndArgs {
 }
 
 /// Executes the end command.
-///
-/// A day that was never opened is a refusal, not a success: saying "ended"
-/// over an empty database taught users to trust a stamp that is not there.
 pub async fn cmd(args: EndArgs) -> Result<()> {
     let today = Local::now().date_naive();
     let date = parse_date(&args.date)?;
-    if date > today {
-        bail!("{date} has not begun yet, so there is nothing to end");
-    }
     // Finding the plugins starts each of them, which takes a second or two:
     // done beside the rest, it is not waited for before the day ends.
     let finding = std::thread::spawn(events::installed);
@@ -79,10 +73,7 @@ pub async fn cmd(args: EndArgs) -> Result<()> {
     }
 
     let before = Workdays::new()?.fetch(date)?.and_then(|workday| workday.end);
-    let closed = day_end::close(date)?;
-    if closed == Closed::NeverStarted {
-        return Err(msg_error_anyhow!(Message::WorkdayNeverStarted(date.to_string())));
-    }
+    let closed = close(date, today)?;
     say_ended(date, today, closed, before)?;
 
     let asks = !args.no_ask && is_interactive();
@@ -100,26 +91,64 @@ pub async fn cmd(args: EndArgs) -> Result<()> {
     offer_report(date, today, channels, asks).await
 }
 
+/// Ends a day for somebody who cannot be asked about it, and says so in a line.
+///
+/// What `kasl end --no-ask` does, without its words about what is left: the
+/// plugins and the team server hear of it, and the report is not sent.
+pub(crate) async fn close_unasked(date: NaiveDate) -> Result<String> {
+    let today = Local::now().date_naive();
+    let closed = close(date, today)?;
+    let day = DayReport::read(date)?;
+    if matches!(closed, Closed::Ended(_)) {
+        day_end::tell(date);
+    }
+    day_courier::after_an_end().await;
+    let line = ended_line(&day, today, closed).map(|line| line.to_string());
+    Ok([line, day.sentence()].into_iter().flatten().collect::<Vec<_>>().join(": "))
+}
+
+/// Writes the end of `date`, or says why there is none to write.
+///
+/// A day that was never opened is a refusal, not a success: saying "ended"
+/// over an empty database taught users to trust a stamp that is not there.
+fn close(date: NaiveDate, today: NaiveDate) -> Result<Closed> {
+    if date > today {
+        bail!("{date} has not begun yet, so there is nothing to end");
+    }
+    match day_end::close(date)? {
+        Closed::NeverStarted => Err(msg_error_anyhow!(Message::WorkdayNeverStarted(date.to_string()))),
+        closed => Ok(closed),
+    }
+}
+
+/// When the day ended, in a line.
+fn ended_line(day: &DayReport, today: NaiveDate, closed: Closed) -> Option<Message> {
+    let workday = day.workday.as_ref()?;
+    let (Closed::Ended(end) | Closed::Kept(end)) = closed else {
+        return None;
+    };
+    let span = format!("{} - {}", workday.start.format("%H:%M"), end.format("%H:%M"));
+    let named = workday.date.format("%A, %B %-d").to_string();
+    Some(match closed {
+        Closed::Kept(_) => Message::DayWasEnded { day: named, span },
+        _ if workday.date == today => Message::WorkdayEnded(span),
+        _ => Message::DayEndedWhereSeen { day: named, span },
+    })
+}
+
 /// Says when the day ended and what it came to.
 fn say_ended(date: NaiveDate, today: NaiveDate, closed: Closed, before: Option<NaiveDateTime>) -> Result<()> {
     let day = DayReport::read(date)?;
-    let (Some(workday), Some(sentence)) = (&day.workday, day.sentence()) else {
+    let (Some(line), Some(sentence)) = (ended_line(&day, today, closed), day.sentence()) else {
         return Ok(());
     };
-    let end = match closed {
-        Closed::Ended(end) | Closed::Kept(end) => end,
-        Closed::NeverStarted => return Ok(()),
-    };
-    let span = format!("{} - {}", workday.start.format("%H:%M"), end.format("%H:%M"));
-    let named = date.format("%A, %B %-d").to_string();
-    match closed {
-        Closed::Kept(_) => msg_info!(Message::DayWasEnded { day: named, span }),
-        _ if date == today => msg_success!(Message::WorkdayEnded(span)),
-        _ => msg_success!(Message::DayEndedWhereSeen { day: named, span }),
+    if matches!(closed, Closed::Kept(_)) {
+        msg_info!(line);
+    } else {
+        msg_success!(line);
     }
     // Ending a day twice moves its end, which is worth saying once it shows.
-    if let Some(before) = before
-        && matches!(closed, Closed::Ended(_))
+    if let (Some(before), Closed::Ended(end)) = (before, closed)
         && end - before >= Duration::minutes(1)
     {
         msg_info!(Message::WorkdayEndMoved(before.format("%H:%M").to_string()));

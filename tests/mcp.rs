@@ -66,9 +66,13 @@ impl Server {
         Server::start_as(kasl(dir))
     }
 
-    fn start_as(mut program: Command) -> Server {
+    fn start_as(program: Command) -> Server {
+        Server::start_with(program, &["mcp"])
+    }
+
+    fn start_with(mut program: Command, args: &[&str]) -> Server {
         let mut child = program
-            .arg("mcp")
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             // Not piped: nobody reads it here, and a full pipe would stall the server.
@@ -253,7 +257,15 @@ fn a_session_lists_the_tools_and_stdout_carries_nothing_but_answers() {
             "issue",
             "server_status",
             "server_queue",
-            "doctor"
+            "doctor",
+            "add_task",
+            "update_task",
+            "start_pause",
+            "end_pause",
+            "add_pause",
+            "note_day",
+            "take_issue",
+            "end_day"
         ]
     );
 
@@ -406,6 +418,191 @@ fn an_unclosed_day_ends_at_the_last_activity_any_pause_saw() {
         let that_day = summary["days"].as_array().unwrap().iter().find(|d| d["date"] == day).unwrap();
         assert_eq!(that_day["work_seconds"], report["work_seconds"], "{summary}");
     }
+    server.finish();
+}
+
+/// A workday that began `hours` ago and is going on, or nothing when the
+/// clock has not run that long since midnight.
+fn a_day_going_on(hours: i64) -> Option<()> {
+    let now = Local::now().naive_local();
+    let start = now - Duration::hours(hours);
+    (start.date() == now.date()).then(|| {
+        kasl::db::db::Db::new()
+            .unwrap()
+            .conn
+            .execute(
+                "INSERT INTO workdays (date, start) VALUES (?1, ?2)",
+                rusqlite::params![now.date(), start.format("%Y-%m-%d %H:%M:%S").to_string()],
+            )
+            .unwrap();
+    })
+}
+
+/// What a tool that writes did, and the document it answered with without it.
+fn done(mut answer: Value) -> (String, Value) {
+    let done = answer.as_object_mut().unwrap().remove("done").expect("a tool that writes says what it did");
+    (done.as_str().unwrap().to_string(), answer)
+}
+
+#[test]
+#[serial]
+fn a_task_is_added_changed_and_carried_on_and_answered_as_it_then_stands() {
+    let dir = sandbox();
+    seed(dir.path());
+    let mut server = Server::start(dir.path());
+
+    let (said, added) = done(server.call(1, "add_task", json!({ "name": "  Read   the log ", "completeness": 30, "tags": ["ops"] })));
+    assert!(said.contains("Read the log"), "{said}");
+    let id = added["tasks"][0]["id"].as_i64().unwrap();
+    assert_eq!(added, document(dir.path(), &["task", "show", &id.to_string(), "--json"]));
+    assert_eq!((&added["tasks"][0]["completeness"], &added["tasks"][0]["tags"]), (&json!(30), &json!(["ops"])));
+
+    // Made again, as an assistant that lost the answer does.
+    let again = server.call_error(2, "add_task", json!({ "name": "read the log", "completeness": 30 }));
+    assert!(again.contains(&format!("id {id}")) && again.contains("update_task"), "{again}");
+
+    // Only what is given changes; what is given empty goes.
+    let (_, changed) = done(server.call(3, "update_task", json!({ "id": id, "completeness": 80, "comment": "two files left" })));
+    let task = &changed["tasks"][0];
+    assert_eq!(
+        (&task["name"], &task["comment"], &task["completeness"], &task["tags"]),
+        (&json!("Read the log"), &json!("two files left"), &json!(80), &json!(["ops"]))
+    );
+    let (_, changed) = done(server.call(4, "update_task", json!({ "id": id, "comment": "", "tags": [] })));
+    let task = &changed["tasks"][0];
+    assert_eq!((&task["comment"], &task["completeness"], &task["tags"]), (&json!(""), &json!(80), &json!([])));
+    let missing = server.call_error(5, "update_task", json!({ "id": 999, "completeness": 1 }));
+    assert!(missing.contains("999"), "{missing}");
+
+    // Yesterday's second task was at 40: it goes on today, in its chain, and
+    // yesterday keeps what it had.
+    let (_, carried) = done(server.call(6, "add_task", json!({ "continues": 2, "completeness": 70 })));
+    let task = &carried["tasks"][0];
+    assert_eq!(
+        (&task["name"], &task["chain_id"], &task["completeness"]),
+        (&json!("Second task"), &json!(2), &json!(70))
+    );
+    assert_eq!(server.call(7, "tasks", json!({ "ids": [2] }))["tasks"][0]["completeness"], 40);
+    let todays = server.call_error(8, "add_task", json!({ "continues": id, "completeness": 90, "name": "Another name" }));
+    assert!(todays.contains("today's already"), "{todays}");
+
+    server.finish();
+}
+
+#[test]
+#[serial]
+fn a_write_that_was_not_said_whole_is_refused_and_says_what_it_needs() {
+    let dir = sandbox();
+    seed(dir.path());
+    let mut server = Server::start(dir.path());
+    let before = server.call(1, "tasks", json!({ "all": true }));
+    for (id, (tool, arguments, says)) in [
+        ("add_task", json!({ "name": "Read the log" }), "needs `completeness`"),
+        ("add_task", json!({ "completeness": 0 }), "needs a `name`"),
+        ("add_task", json!({ "name": "Read the log", "completeness": 101 }), "100"),
+        ("update_task", json!({ "id": 1 }), "say what changes"),
+        ("update_task", json!({ "id": 1, "name": " " }), "needs a name"),
+        ("add_pause", json!({ "minutes": 0 }), "1"),
+        ("add_pause", json!({ "minutes": 20, "date": "2026-10-19" }), "`start` is needed"),
+        ("note_day", json!({}), "needs `text`"),
+        ("end_day", json!({ "date": "yesterday" }), "YYYY-MM-DD"),
+        ("end_day", json!({ "date": "2999-01-01" }), "has not begun"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let err = server.call_error(id as i64 + 2, tool, arguments);
+        assert!(err.contains(says), "{tool}: {err}");
+    }
+    assert_eq!(server.call(50, "tasks", json!({ "all": true })), before);
+    server.finish();
+}
+
+#[test]
+#[serial]
+fn an_issue_is_taken_once_and_its_task_answers_for_it() {
+    let dir = sandbox();
+    seed(dir.path());
+    let mut server = Server::start(dir.path());
+
+    let (said, taken) = done(server.call(1, "take_issue", json!({ "key": "KA-4" })));
+    assert!(said.contains("KA-4 is now a task"), "{said}");
+    assert_eq!((taken["tasks"].as_array().unwrap().len(), &taken["tasks"][0]["issue_key"]), (1, &json!("KA-4")));
+    let (said, again) = done(server.call(2, "take_issue", json!({ "key": "KA-4" })));
+    assert!(said.contains("already taken"), "{said}");
+    assert_eq!(again, taken);
+
+    // Finishing it says what was not done for the person.
+    let id = taken["tasks"][0]["id"].clone();
+    let (said, _) = done(server.call(3, "update_task", json!({ "id": id, "completeness": 100 })));
+    assert!(said.contains("kasl inbox close KA-4"), "{said}");
+
+    let missing = server.call_error(4, "take_issue", json!({ "key": "KA-99" }));
+    assert!(missing.contains("KA-99"), "{missing}");
+    server.finish();
+}
+
+#[test]
+#[serial]
+fn a_day_is_paused_noted_and_ended() {
+    let dir = sandbox();
+    let mut server = Server::start(dir.path());
+    let nothing = server.call_error(1, "start_pause", json!({ "reason": "lunch" }));
+    assert!(!nothing.is_empty());
+    let nothing = server.call_error(2, "end_day", json!({}));
+    assert!(nothing.contains(&Local::now().date_naive().to_string()), "{nothing}");
+
+    // Within two hours of midnight the day cannot hold what follows.
+    if a_day_going_on(2).is_none() {
+        return server.finish();
+    }
+
+    let (said, pauses) = done(server.call(3, "start_pause", json!({ "reason": "lunch", "hold": true })));
+    assert!(said.contains("lunch"), "{said}");
+    assert_eq!(pauses["pauses"][0]["reason"], "lunch", "{pauses}");
+    let (said, _) = done(server.call(4, "start_pause", json!({ "reason": "dinner" })));
+    assert!(said.contains("dinner"), "{said}");
+    // Taken by mistake and ended at once, it is no pause at all.
+    let (said, pauses) = done(server.call(5, "end_pause", json!({})));
+    assert_eq!(pauses["pauses"], json!([]), "{said}");
+    let (none, _) = done(server.call(12, "end_pause", json!({})));
+    assert!(!none.is_empty() && none != said, "{none}");
+
+    let start = (Local::now().naive_local() - Duration::minutes(90)).format("%H:%M").to_string();
+    let (_, pauses) = done(server.call(6, "add_pause", json!({ "start": start, "minutes": 10, "reason": "dentist" })));
+    let recorded = pauses["pauses"].as_array().unwrap().iter().find(|pause| pause["reason"] == "dentist");
+    assert_eq!(recorded.expect("a short absence a person named is kept")["seconds"], 600, "{pauses}");
+    let twice = server.call_error(7, "add_pause", json!({ "start": start, "minutes": 10 }));
+    assert!(twice.contains(&start), "{twice}");
+
+    let (_, day) = done(server.call(8, "note_day", json!({ "text": "Network down until noon" })));
+    assert_eq!(day["note"], "Network down until noon");
+    let (_, day) = done(server.call(9, "note_day", json!({ "text": "" })));
+    assert_eq!(day["note"], Value::Null);
+
+    let (said, day) = done(server.call(10, "end_day", json!({})));
+    assert!(said.contains("worked"), "{said}");
+    assert!(!day["workday"]["end"].is_null(), "{day}");
+    assert_eq!(day, document(dir.path(), &["report", "--json"]));
+    let over = server.call_error(11, "start_pause", json!({}));
+    assert!(!over.is_empty());
+    server.finish();
+}
+
+#[test]
+#[serial]
+fn a_server_started_to_read_only_writes_nothing() {
+    let dir = sandbox();
+    seed(dir.path());
+    let mut server = Server::start_with(kasl(dir.path()), &["mcp", "--read-only"]);
+    let before = server.call(1, "tasks", json!({ "all": true }));
+    let refused = server.request(
+        2,
+        "tools/call",
+        json!({ "name": "add_task", "arguments": { "name": "Read the log", "completeness": 0 } }),
+    );
+    assert!(refused["result"]["structuredContent"].is_null(), "{refused}");
+    assert_eq!(server.call(3, "tasks", json!({ "all": true })), before);
     server.finish();
 }
 

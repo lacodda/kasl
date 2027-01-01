@@ -95,20 +95,20 @@ enum PausesCommand {
 
 /// Arguments for recording a manual pause.
 #[derive(Debug, Args)]
-struct AddArgs {
+pub(crate) struct AddArgs {
     /// When the absence began (HH:MM, on the given date)
     ///
     /// Left out, the absence ended just now.
     #[arg(long, short, value_name = "HH:MM", help = "Start time of the absence; left out, it ended just now")]
-    start: Option<String>,
+    pub(crate) start: Option<String>,
 
     /// How long the absence lasted, in minutes
     #[arg(long, short, value_name = "N", help = "Duration in minutes", value_parser = clap::value_parser!(u32).range(1..=24 * 60))]
-    minutes: u32,
+    pub(crate) minutes: u32,
 
     /// Date the absence belongs to
     #[arg(long, short, default_value = "today", help = "Date of the absence (YYYY-MM-DD or 'today')")]
-    date: String,
+    pub(crate) date: String,
 
     /// Keep this pause regardless of the duration threshold
     ///
@@ -117,25 +117,25 @@ struct AddArgs {
     /// exactly as recorded. Minutes the watcher counted as a pause of its own
     /// become part of this one.
     #[arg(long, help = "Exempt this pause from filtering and merging")]
-    keep: bool,
+    pub(crate) keep: bool,
 
     /// Why, in a word or a few: `lunch`, `dentist`, `meeting`
     #[arg(long, short, help = "Why, in a word or a few")]
-    reason: Option<String>,
+    pub(crate) reason: Option<String>,
 
     /// Count the absence as work, whatever the reason
     ///
     /// A reason in `monitor.work_reasons` counts as work without this. Time
     /// that counts as work is kept as `--keep` keeps it.
     #[arg(long, help = "Count the absence as work, whatever the reason")]
-    work: bool,
+    pub(crate) work: bool,
 
     /// The program recording this, when it is not you
     ///
     /// Kept as `--keep` keeps it. The same absence said twice by the same
     /// program is recorded once.
     #[arg(long, value_name = "PRODUCT", help = "The program recording this; the same entry twice is recorded once")]
-    from: Option<String>,
+    pub(crate) from: Option<String>,
 }
 
 /// Arguments for listing pauses.
@@ -178,7 +178,7 @@ pub async fn cmd(args: PausesArgs) -> Result<()> {
         bail!("--json applies to listing pauses: `kasl pauses list --json`");
     }
     match args.command {
-        Some(PausesCommand::Add(add_args)) => add(add_args),
+        Some(PausesCommand::Add(add_args)) => add(&add_args),
         Some(PausesCommand::Remove(remove_args)) => remove(remove_args),
         Some(PausesCommand::List(list_args)) => list(&list_args.date, list_args.min_duration, list_args.format.json || args.format.json),
         // Bare `kasl pauses` keeps showing the day, as it always has.
@@ -247,13 +247,53 @@ fn list(date_str: &str, min_duration_override: Option<u64>, json: bool) -> Resul
     Ok(())
 }
 
+/// What recording an absence came to.
+pub(crate) enum Recorded {
+    /// It is on record, and these days are to go to the team server again.
+    New { pause: Pause, queued: Vec<NaiveDate> },
+    /// The same program had recorded it already.
+    Known(Pause),
+}
+
+impl Recorded {
+    /// It in a line.
+    pub(crate) fn line(&self) -> Message {
+        let (Recorded::New { pause, .. } | Recorded::Known(pause)) = self;
+        let (start_time, end_time) = times(pause);
+        match self {
+            Recorded::Known(_) => Message::ManualPauseKnown { start_time, end_time },
+            Recorded::New { .. } => Message::ManualPauseCreated {
+                start_time,
+                end_time,
+                duration_minutes: pause.duration.map_or(0, |length| length.num_minutes().unsigned_abs()),
+                because: aside(pause),
+            },
+        }
+    }
+}
+
+/// Records an absence, and says what came of it.
+fn add(args: &AddArgs) -> Result<()> {
+    let recorded = record(args)?;
+    match &recorded {
+        Recorded::Known(_) => msg_info!(recorded.line()),
+        Recorded::New { queued, .. } => {
+            msg_success!(recorded.line());
+            for date in queued {
+                msg_info!(day_courier::queued(&[*date], date.to_string())?);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Records a manual pause with the exact bounds the user stated.
 ///
 /// No placement is inferred: the user says when the absence began and how long
 /// it lasted. An entry that contradicts one already recorded is refused, so the
 /// day never holds two accounts of the same minutes - a kept one stands over
 /// what the watcher saw, and only another person's word contradicts it.
-fn add(args: AddArgs) -> Result<()> {
+pub(crate) fn record(args: &AddArgs) -> Result<Recorded> {
     let duration = TimeDelta::minutes(i64::from(args.minutes));
     let now = Local::now().naive_local();
     let date = parse_date(&args.date)?;
@@ -278,17 +318,10 @@ fn add(args: AddArgs) -> Result<()> {
     };
 
     let pauses = Pauses::new()?;
-    let times = |pause: &Pause| {
-        let clock = |moment: chrono::NaiveDateTime| moment.format("%H:%M").to_string();
-        (clock(pause.start), pause.end.map(clock).unwrap_or_else(|| "…".to_string()))
-    };
-    let (start_time, end_time) = times(&stated);
-
     if let Some(existing) = pauses.find_overlapping(start, start + duration, stated.protected)? {
         // A program that asks again - a retry, a second sync - has its answer.
         if stated.source.is_some() && (existing.start, existing.end, &existing.source) == (stated.start, stated.end, &stated.source) {
-            msg_info!(Message::ManualPauseKnown { start_time, end_time });
-            return Ok(());
+            return Ok(Recorded::Known(stated));
         }
         let kept = existing.protected;
         let (start_time, end_time) = times(&existing);
@@ -300,20 +333,19 @@ fn add(args: AddArgs) -> Result<()> {
     }
 
     pauses.insert_stated(&stated)?;
-
-    msg_success!(Message::ManualPauseCreated {
-        start_time,
-        end_time,
-        duration_minutes: u64::from(args.minutes),
-        because: aside(&stated),
-    });
     // A day that went up without this pause is put right by sending it again.
-    if start.date() != now.date() {
-        for date in day_delivery::queue_changed_days(&[start.date()], QUEUED_BECAUSE)? {
-            msg_info!(day_courier::queued(&[date], date.to_string())?);
-        }
-    }
-    Ok(())
+    let queued = if start.date() == now.date() {
+        Vec::new()
+    } else {
+        day_delivery::queue_changed_days(&[start.date()], QUEUED_BECAUSE)?
+    };
+    Ok(Recorded::New { pause: stated, queued })
+}
+
+/// When a pause began and ended, by the clock.
+fn times(pause: &Pause) -> (String, String) {
+    let clock = |moment: chrono::NaiveDateTime| moment.format("%H:%M").to_string();
+    (clock(pause.start), pause.end.map(clock).unwrap_or_else(|| "…".to_string()))
 }
 
 /// Removes a pause record after confirmation.

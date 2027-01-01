@@ -304,15 +304,16 @@ enum Commands {
     #[command(about = "List, set up and run plugins")]
     Plugin(plugin::PluginArgs),
 
-    /// Serve kasl's records to a coding assistant over MCP, read-only
+    /// Serve kasl's records to a coding assistant over MCP
     ///
     /// Speaks the Model Context Protocol on stdin and stdout: a client such as
     /// Claude Code starts it and calls its tools - the day, the week, the
     /// month, pauses, tasks, the inbox, the team server connection - each
-    /// answering with the document the matching `--json` command prints.
-    /// Not meant to be typed.
-    #[command(about = "Serve the day, tasks and the inbox to a coding assistant over MCP (read-only)")]
-    Mcp,
+    /// answering with the document the matching `--json` command prints. Some
+    /// write: a task, a pause, a note, the end of the day; `--read-only`
+    /// leaves those out. Not meant to be typed.
+    #[command(about = "Serve the day, tasks and the inbox to a coding assistant over MCP")]
+    Mcp(mcp::McpArgs),
 
     /// Print a shell completion script
     ///
@@ -398,7 +399,7 @@ impl Cli {
         // MCP's stdout is the protocol: like a JSON document's, nothing else
         // may reach it, so the run prints - and skips the update check - the
         // way a `--json` run does.
-        cli.json = json_requested(&matches) || matches!(cli.command, Commands::Mcp);
+        cli.json = json_requested(&matches) || matches!(cli.command, Commands::Mcp(_));
         cli
     }
 
@@ -460,7 +461,7 @@ impl Cli {
             self.command,
             Commands::Status(_)
                 | Commands::ToastAction(_)
-                | Commands::Mcp
+                | Commands::Mcp(_)
                 | Commands::Completions { .. }
                 | Commands::Demo(_)
                 | Commands::Doctor(_)
@@ -487,7 +488,7 @@ impl Cli {
                 | Commands::Doctor(_)
                 | Commands::Autostart(_)
                 | Commands::SelfUpdate
-                | Commands::Mcp
+                | Commands::Mcp(_)
                 | Commands::Completions { .. }
                 | Commands::ToastAction(_)
                 | Commands::Demo(_)
@@ -559,7 +560,7 @@ impl Cli {
             }
             Commands::Demo(args) => demo::cmd(args),
             Commands::Server(args) => server::cmd(args).await,
-            Commands::Mcp => mcp::cmd().await,
+            Commands::Mcp(args) => mcp::cmd(args).await,
             Commands::Inbox(args) => inbox::cmd(*args).await,
             Commands::Plugin(args) => plugin::cmd(args).await,
             Commands::ToastAction(args) => toast_action::cmd(args).await,

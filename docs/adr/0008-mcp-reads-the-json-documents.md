@@ -1,6 +1,6 @@
 # ADR 0008: The MCP server reads, and answers with the `--json` documents
 
-- Status: accepted
+- Status: accepted; "reading only" superseded by [0036](0036-an-assistant-may-write.md)
 - Date: 2026-10-21
 
 ## Context
