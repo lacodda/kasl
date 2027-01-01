@@ -958,17 +958,17 @@ fn toast_body(item: &InboxItem) -> String {
 /// Opens a URL in the platform default browser / handler.
 pub fn open_url(url: &str) -> Result<()> {
     #[cfg(windows)]
-    {
-        Command::new("cmd").args(["/C", "start", "", url]).spawn()?;
-    }
+    let mut opener = {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "start", ""]);
+        cmd
+    };
     #[cfg(target_os = "macos")]
-    {
-        Command::new("open").arg(url).spawn()?;
-    }
+    let mut opener = Command::new("open");
     #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        Command::new("xdg-open").arg(url).spawn()?;
-    }
+    let mut opener = Command::new("xdg-open");
+    // A browser this starts outlives the run, and keeps the environment it got.
+    opener.arg(url).env_remove(crate::api::kasl_server::AGENT_TOKEN_VARIABLE).spawn()?;
     Ok(())
 }
 

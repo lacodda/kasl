@@ -309,9 +309,9 @@ mod tests {
     fn server_connect_refuses_before_touching_the_network() {
         let dir = TempDir::new().unwrap();
 
-        // The token can only be typed at a prompt, so this command cannot
-        // finish unattended however complete its arguments are. It has to say
-        // so straight away: found in a live run, where it contacted the server
+        // With no token handed over this command cannot finish unattended,
+        // however complete its other arguments are. It has to say so straight
+        // away: found in a live run, where it contacted the server
         // first, announced the version, and only then gave up - a request sent
         // on behalf of a run that was never going to succeed.
         //

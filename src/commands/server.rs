@@ -24,7 +24,10 @@
 //! machine's days under a colleague's name. The server is asked who it thinks
 //! is connecting, and the answer is printed.
 
-use crate::api::kasl_server::{AGENT_TOKEN_PROMPT, AGENT_TOKEN_SECRET, Health, KaslServer, UploadError, is_readable_on_the_way, normalize_url};
+use crate::api::kasl_server::{
+    AGENT_TOKEN_PROMPT, AGENT_TOKEN_SECRET, AGENT_TOKEN_VARIABLE, Health, KaslServer, UploadError, agent_token, agent_token_given, is_readable_on_the_way,
+    normalize_url,
+};
 use crate::db::calendar::{CalendarDays, first_of};
 use crate::db::server_days::ServerDays;
 use crate::db::server_outbox::ServerOutbox;
@@ -38,6 +41,7 @@ use crate::libs::day_upload::build_day_upload;
 use crate::libs::json;
 use crate::libs::messages::Message;
 use crate::libs::output::{self, Format};
+use crate::libs::prompt::{ensure_interactive, is_interactive};
 use crate::libs::pulse::{self, StatusLine, format_ago};
 use crate::libs::secret::Secret;
 use crate::{msg_error_anyhow, msg_info, msg_print, msg_success, msg_warning};
@@ -182,13 +186,61 @@ pub struct PushArgs {
 /// Arguments accepted by `kasl server connect`.
 #[derive(Debug, Args)]
 pub struct ConnectArgs {
-    /// Server URL, e.g. https://kasl.example.com; prompted for when omitted
+    /// Server URL, e.g. https://kasl.example.com
+    ///
+    /// Left out, it is taken from `KASL_SERVER_URL`, and asked for when that
+    /// is not set either.
     #[arg(long, value_name = "URL")]
     url: Option<String>,
+
+    /// Read the agent token from stdin instead of asking for it
+    ///
+    /// For a run with nobody at the terminal; `KASL_SERVER_TOKEN` is the other
+    /// way. There is no option that takes the token itself: a command line is
+    /// kept in the shell's history and shown to every program.
+    #[arg(long)]
+    token_stdin: bool,
 
     /// PEM file with the CA that signed the server's certificate
     #[arg(long, value_name = "PATH")]
     ca_certificate: Option<String>,
+}
+
+/// Where a run with nobody to ask finds the address of the server.
+const URL_VARIABLE: &str = "KASL_SERVER_URL";
+
+/// A token nobody is asked for.
+enum HandedOver {
+    /// On stdin, once: it is kept in the keyring or not at all.
+    Piped(String),
+    /// In the environment, where the next run may find it too.
+    Given(String),
+}
+
+/// The token this run was handed, if it was: on stdin, or in the environment.
+///
+/// `None` is a token to be asked for. Where there is nobody to ask that is
+/// said now, before the server hears of a run that cannot finish.
+fn token_handed_over(args: &ConnectArgs) -> Result<Option<HandedOver>> {
+    if args.token_stdin {
+        if is_interactive() {
+            bail!("--token-stdin reads the token from a pipe; leave it out to be asked for the token");
+        }
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).context("cannot read the token from stdin")?;
+        let token = line.trim().to_string();
+        if token.is_empty() {
+            return Err(msg_error_anyhow!(Message::KaslServerTokenEmpty));
+        }
+        return Ok(Some(HandedOver::Piped(token)));
+    }
+    let token = agent_token_given().map(HandedOver::Given);
+    if token.is_none() {
+        ensure_interactive(&format!(
+            "the agent token is asked for on a terminal; without one, pipe it in with --token-stdin or set {AGENT_TOKEN_VARIABLE}"
+        ))?;
+    }
+    Ok(token)
 }
 
 /// Routes a server subcommand.
@@ -224,17 +276,23 @@ pub async fn cmd(args: ServerArgs) -> Result<()> {
 /// URL saved with a token the server never accepted - would leave the agent
 /// looking configured while every upload failed.
 async fn connect(args: ConnectArgs) -> Result<()> {
-    // The token is always typed at a prompt - never taken from an argument,
-    // where it would land in shell history - so this command cannot finish
-    // without a terminal whatever else it was given. Checked before anything
-    // else so a run that cannot succeed fails immediately, rather than after
-    // reaching the network and reporting a server it is about to walk away
-    // from.
-    crate::libs::prompt::ensure_interactive("`kasl server connect` needs a terminal to ask for the agent token")?;
+    // Both before anything else: a run that cannot succeed fails at once,
+    // rather than after reaching the network and reporting a server it is
+    // about to walk away from.
+    let handed_over = token_handed_over(&args)?;
+    let address = args.url.or_else(|| {
+        let url = std::env::var(URL_VARIABLE).ok()?;
+        Some(url).filter(|url| !url.trim().is_empty())
+    });
+    if address.is_none() {
+        ensure_interactive(&format!(
+            "the server's address is asked for on a terminal; without one, give --url or set {URL_VARIABLE}"
+        ))?;
+    }
 
     let mut config = Config::read().unwrap_or_default();
 
-    let url = match args.url {
+    let url = match address {
         Some(url) => normalize_url(&url),
         None => {
             let entered: String = Input::with_theme(&ColorfulTheme::default())
@@ -289,10 +347,15 @@ async fn connect(args: ConnectArgs) -> Result<()> {
     }
 
     let secret = Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT);
-    let token: String = Password::with_theme(&ColorfulTheme::default())
-        .with_prompt(Message::PromptKaslServerToken.to_string())
-        .interact()?;
-    let token = token.trim().to_string();
+    let given = matches!(handed_over, Some(HandedOver::Given(_)));
+    let token = match handed_over {
+        Some(HandedOver::Piped(token) | HandedOver::Given(token)) => token,
+        None => Password::with_theme(&ColorfulTheme::default())
+            .with_prompt(Message::PromptKaslServerToken.to_string())
+            .interact()?
+            .trim()
+            .to_string(),
+    };
     if token.is_empty() {
         return Err(msg_error_anyhow!(Message::KaslServerTokenEmpty));
     }
@@ -301,9 +364,12 @@ async fn connect(args: ConnectArgs) -> Result<()> {
     let identity = client.identify(&token).await?;
 
     // Both checks passed - only now is anything persisted.
-    secret
-        .store(&token)
-        .context("the token was accepted but could not be stored in the OS keyring")?;
+    match secret.store(&token) {
+        Ok(()) => {}
+        // A container has no keyring, and its runs are given the token anyway.
+        Err(error) if given => msg_warning!(Message::KaslServerTokenOnlyGiven(format!("{error:#}"))),
+        Err(error) => return Err(error.context("the token was accepted but could not be stored in the OS keyring")),
+    }
     let sends_from = candidate.send_days_from;
     config.kasl_server = Some(candidate);
     config.save()?;
@@ -408,7 +474,7 @@ pub(crate) async fn status_document() -> Result<json::ServerStatus> {
 /// Each check runs only when the one before it passed, so a later field is
 /// `None` when an earlier check stopped the walk - not asked, rather than failed.
 pub(crate) struct ConnectionCheck {
-    /// Whether the agent token is in the keyring.
+    /// Whether there is an agent token to report with.
     pub(crate) token: bool,
     /// The server's health report, or why it did not answer.
     pub(crate) health: Option<Result<Health, String>>,
@@ -442,8 +508,7 @@ impl ConnectionCheck {
 
 /// Runs the connection checks, stopping at the first that fails.
 pub(crate) async fn check_connection(server_config: &KaslServerConfig) -> Result<ConnectionCheck> {
-    let secret = Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT);
-    let Some(token) = secret.try_get_cached() else {
+    let Some(token) = agent_token() else {
         return Ok(ConnectionCheck {
             token: false,
             health: None,
@@ -604,7 +669,7 @@ fn days_enable() -> Result<()> {
         return Ok(());
     }
     // Now rather than from a watcher nobody is looking at.
-    if Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT).try_get_cached().is_none() {
+    if agent_token().is_none() {
         return Err(msg_error_anyhow!(Message::KaslServerTokenMissing));
     }
     server.send_days_from = Some(Local::now().date_naive());
@@ -679,7 +744,7 @@ async fn pulse_enable() -> Result<()> {
     };
     // Checked now rather than discovered by the watcher: a pulse turned on
     // without a token would fail every five minutes where nobody is looking.
-    if Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT).try_get_cached().is_none() {
+    if agent_token().is_none() {
         return Err(msg_error_anyhow!(Message::KaslServerTokenMissing));
     }
 
@@ -895,8 +960,7 @@ async fn push(args: PushArgs) -> Result<()> {
         return Ok(());
     };
 
-    let secret = Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT);
-    let Some(token) = secret.try_get_cached() else {
+    let Some(token) = agent_token() else {
         return Err(msg_error_anyhow!(Message::KaslServerTokenMissing));
     };
 
@@ -1166,7 +1230,7 @@ fn connected_client() -> Result<(KaslServer, String)> {
         return Err(msg_error_anyhow!(Message::KaslServerNotConnected));
     };
 
-    let Some(token) = Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT).try_get_cached() else {
+    let Some(token) = agent_token() else {
         return Err(msg_error_anyhow!(Message::KaslServerTokenMissing));
     };
 

@@ -35,10 +35,11 @@ You do not issue your own token. An administrator creates one on the server - un
 kasl server connect [OPTIONS]
 ```
 
-- `--url <URL>`: Server address, e.g. `https://kasl.example.com`. Prompted for when omitted.
+- `--url <URL>`: Server address, e.g. `https://kasl.example.com`. Left out, it is taken from `KASL_SERVER_URL`, and asked for when that is not set either.
+- `--token-stdin`: Read the agent token from stdin instead of asking for it.
 - `--ca-certificate <PATH>`: PEM file holding the certificate authority that signed the server's certificate.
 
-The token is always asked for at the prompt, never taken from an argument: a token on a command line ends up in shell history.
+The token is asked for at a prompt. There is no option that takes it: a token on a command line ends up in shell history, and every program on the machine can read it there. A run with nobody to ask [is handed it](#without-a-terminal).
 
 ```console
 $ kasl server connect
@@ -51,6 +52,22 @@ What was recorded before today stays here until you send it: `kasl server backfi
 ```
 
 That is what connecting agrees to: [finished days, from today on](#kasl-server-days). Connecting to the same server again, with a new token, leaves it as it was.
+
+### Without a terminal
+
+To set up a machine from a script, pipe the token in or put it in the environment:
+
+```bash
+kasl server connect --url https://kasl.example.com --token-stdin < token.txt
+
+KASL_SERVER_URL=https://kasl.example.com KASL_SERVER_TOKEN="$TOKEN" kasl server connect
+```
+
+The first line of stdin is the token, and it wins over the variable. Once connected, the token is in the OS keyring and neither is needed again.
+
+A machine without a keyring - a container, a build agent - is connected with `KASL_SERVER_TOKEN` and keeps it there: every run that talks to the server, `kasl server push` and the watcher among them, takes the token from the variable when it is set, and from the keyring when it is not. kasl says so when it connects. The plugins it runs are not given the variable.
+
+The checks are the same ones, and the exit code says how they went: 0 is a machine that is connected, its token stored, and 1 one that is not, with the reason on stderr and nothing changed. [`kasl server status --json`](#json-output) then says whose token it is.
 
 ### What it checks, and why in that order
 

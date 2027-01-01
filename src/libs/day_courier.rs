@@ -23,7 +23,7 @@
 //!
 //! The decisions are in `docs/adr/0033-finished-days-go-by-themselves.md`.
 
-use crate::api::kasl_server::{AGENT_TOKEN_PROMPT, AGENT_TOKEN_SECRET, DayUpload, KaslServer};
+use crate::api::kasl_server::{DayUpload, KaslServer, agent_token};
 use crate::db::calendar::CalendarDays;
 use crate::db::server_days::{Answer, ServerDays};
 use crate::db::server_outbox::ServerOutbox;
@@ -34,7 +34,6 @@ use crate::libs::day_delivery::{Delivered, deliver};
 use crate::libs::day_upload::build_day_upload;
 use crate::libs::messages::Message;
 use crate::libs::pulse::{StatusLine, format_ago};
-use crate::libs::secret::Secret;
 use crate::{msg_success, msg_warning};
 use anyhow::Result;
 use chrono::{DateTime, Days, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
@@ -211,7 +210,7 @@ pub struct Courier {
 impl Courier {
     /// A courier taking the token from the OS keyring.
     pub fn new() -> Self {
-        Self::with_token(Box::new(stored_token))
+        Self::with_token(Box::new(agent_token))
     }
 
     /// A courier taking it from `token` - the keyring is not reachable from
@@ -274,10 +273,6 @@ impl Default for Courier {
     }
 }
 
-fn stored_token() -> Option<String> {
-    Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT).try_get_cached()
-}
-
 /// Sends `dates`. What keeps a request from being made at all is a reason the
 /// days wait for, like any other.
 async fn send(server: &KaslServerConfig, token: Option<String>, dates: &[NaiveDate]) -> Result<Vec<Delivered>> {
@@ -309,7 +304,7 @@ fn defer(outbox: &mut ServerOutbox, dates: &[NaiveDate], reason: &str) -> Result
 /// Nothing that goes wrong here fails the command: the day has ended, and a
 /// team server that is out of reach is not a reason to doubt it.
 pub async fn after_an_end() {
-    if let Err(error) = send_after_an_end(stored_token).await {
+    if let Err(error) = send_after_an_end(agent_token).await {
         msg_warning!(Message::KaslServerDaysNotLookedAt(format!("{error:#}")));
     }
 }

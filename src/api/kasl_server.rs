@@ -25,6 +25,7 @@
 //! ```
 
 use crate::libs::config::KaslServerConfig;
+use crate::libs::secret::Secret;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use reqwest::{Client, StatusCode};
@@ -42,6 +43,25 @@ pub const AGENT_TOKEN_SECRET: &str = ".kasl_server_secret";
 
 /// Prompt shown when the agent token is missing from the keyring.
 pub const AGENT_TOKEN_PROMPT: &str = "Enter the agent token issued by your kasl-server administrator";
+
+/// The variable a run finds the agent token in when it is not to be looked for
+/// in the keyring.
+///
+/// For a machine without one - a container, a build agent - where every run
+/// is given it.
+pub const AGENT_TOKEN_VARIABLE: &str = "KASL_SERVER_TOKEN";
+
+/// The agent token this machine reports with: the one this run was given in
+/// its environment, or else the one kept in the keyring.
+pub fn agent_token() -> Option<String> {
+    agent_token_given().or_else(|| Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT).try_get_cached())
+}
+
+/// The agent token this run was given in its environment.
+pub fn agent_token_given() -> Option<String> {
+    let token = std::env::var(AGENT_TOKEN_VARIABLE).ok()?;
+    Some(token.trim().to_string()).filter(|token| !token.is_empty())
+}
 
 /// How long to wait on a request before giving up.
 ///

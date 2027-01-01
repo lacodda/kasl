@@ -1022,7 +1022,7 @@ async fn server_checks(server_config: &KaslServerConfig) -> Vec<Check> {
 
     let mut checks = Vec::new();
     if !check.token {
-        checks.push(Check::problem(SERVER, "token", "No agent token in the OS keyring").fix("kasl server connect"));
+        checks.push(Check::problem(SERVER, "token", "No agent token to report with").fix("kasl server connect"));
     }
     match &check.health {
         Some(Ok(health)) => {

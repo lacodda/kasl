@@ -651,6 +651,8 @@ pub enum Message {
     KaslServerTokenEmpty,
     #[display("A server is configured but no token is stored - run `kasl server connect` again.")]
     KaslServerTokenMissing,
+    #[display("The token is not stored here ({_0}), so every run that sends a day needs it in KASL_SERVER_TOKEN, the watcher's too.")]
+    KaslServerTokenOnlyGiven(String), // error message
     #[display("The address was forgotten, but the stored token could not be removed: {_0}")]
     KaslServerTokenNotRemoved(String), // error message
     #[display("This machine is not connected to a kasl-server.")]

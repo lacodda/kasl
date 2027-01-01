@@ -151,6 +151,9 @@ a start time - no prompts to begin with - and exits with 1 when the entry
 contradicts one on record. A program recording pauses names itself with
 [`--from`](/reference/pauses/#pauses-other-programs-record). Every `inbox` subcommand that acts on one issue takes its key as an
 argument; none of them fall back to an interactive picker.
+[`server connect`](/reference/server/#without-a-terminal) takes the agent token
+from stdin or from `KASL_SERVER_TOKEN`, and exits with 1 when the machine is not
+connected at the end of it.
 
 ## Commands that require a terminal, on purpose
 
@@ -164,13 +167,10 @@ needs a terminal ``:
   without a terminal.
 - **`kasl task find`** - offers commits and issues as candidates and asks you
   to pick; nothing to script against.
-- **`kasl task edit`** without an id - picks a task from a list first.
+- **`kasl task edit`** without an id, or with nothing said but the id - picks a task from a list first.
 - **`kasl task add --from-template`** - picks a template from a list. Use
   `kasl task add --template NAME` instead, which names the template directly
   and works without a terminal.
-- **`kasl server connect`** - the agent token is always typed at a prompt,
-  never taken from an argument where it would land in shell history. Connect
-  once by hand; everything that sends days afterwards runs unattended.
 
 ## JSON for programs
 

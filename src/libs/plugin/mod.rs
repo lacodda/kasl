@@ -26,6 +26,7 @@ pub mod events;
 pub mod manifest;
 pub mod tasks;
 
+use crate::api::kasl_server::AGENT_TOKEN_VARIABLE;
 use crate::db::inbox::JIRA_SOURCE;
 use crate::libs::config::Config;
 use crate::libs::data_storage::DataStorage;
@@ -360,7 +361,9 @@ fn run_child(path: &Path, argument: &str, input: Option<Vec<u8>>, limit: Duratio
         .arg(argument)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        // kasl's own, and no business of a plugin's.
+        .env_remove(AGENT_TOKEN_VARIABLE);
     let mut child = grouped(command).spawn().context("could not be started")?;
 
     let writer = match (child.stdin().take(), input) {

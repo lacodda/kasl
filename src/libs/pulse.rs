@@ -28,12 +28,11 @@
 //! # }
 //! ```
 
-use crate::api::kasl_server::{AGENT_TOKEN_PROMPT, AGENT_TOKEN_SECRET, AgentState, KaslServer, Pulse, UploadError};
+use crate::api::kasl_server::{AgentState, KaslServer, Pulse, UploadError, agent_token};
 use crate::db::server_pulse::{PulseRecord, ServerPulse};
 use crate::db::workdays::{Workday, Workdays};
 use crate::libs::config::{Config, KaslServerConfig};
 use crate::libs::messages::Message;
-use crate::libs::secret::Secret;
 use anyhow::Result;
 use chrono::{DateTime, Local, Utc};
 use std::sync::Arc;
@@ -226,7 +225,7 @@ impl Pulser {
     /// A pulser reading the pause from `in_pause` and the token from the OS
     /// keyring.
     pub fn new(in_pause: Arc<AtomicBool>) -> Self {
-        Self::with_token(in_pause, Box::new(|| Secret::new(AGENT_TOKEN_SECRET, AGENT_TOKEN_PROMPT).try_get_cached()))
+        Self::with_token(in_pause, Box::new(agent_token))
     }
 
     /// A pulser taking its token from `token` - the keyring is not reachable
