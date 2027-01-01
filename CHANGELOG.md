@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.31.0] - 2027-01-01
+
+### Bug Fixes
+- Start the watcher with nothing of its caller's
+
+### CI
+- Start CI by hand, and again when GitHub had no machine
+
+### Documentation
+- Say what goes by itself, and straighten the help
+- Name the copies and the waiting report on the front page
+
+### Features
+- Keep copies of the database, and put one back
+- Send finished days to the team server by themselves
+- Keep a report SiServer could not be reached for
+
+### Testing
+- Send days over a connection torn partway
+
 ## [1.30.0] - 2026-12-31
 
 ### Bug Fixes
