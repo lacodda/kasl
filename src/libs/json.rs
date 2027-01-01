@@ -280,6 +280,19 @@ pub struct LastDay {
     pub closed: bool,
     /// Whether the report has somewhere to go, and no channel has taken it.
     pub report_owed: bool,
+    /// Set when the report was sent and SiServer could not be reached: it
+    /// goes by itself, unless it `needs_you`.
+    pub report_waits: Option<ReportWaits>,
+}
+
+/// A report on its way to SiServer.
+#[derive(Debug, Serialize)]
+pub struct ReportWaits {
+    #[serde(serialize_with = "moment::local")]
+    pub since: NaiveDateTime,
+    pub because: String,
+    /// Whether it waits for a person rather than for the network.
+    pub needs_you: bool,
 }
 
 /// What the inbox did since the last day worked ended.

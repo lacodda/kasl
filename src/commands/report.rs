@@ -6,17 +6,17 @@
 //! Productivity module.
 
 use crate::{
-    api::si::{Si, SiConfig, daily_report_fields},
+    api::si::{Posted, Si, SiConfig, daily_report_fields},
     db::{
-        report_deliveries::{ReportDeliveries, SI, plugin_channel},
+        report_deliveries::{SI, plugin_channel},
+        report_outbox::{Report, ReportOutbox},
         tasks::Tasks,
-        workdays::{Workday, Workdays},
+        workdays::Workdays,
     },
     libs::{
         anon,
-        calendar::Calendar,
         config::Config,
-        day_courier,
+        daemon, day_courier,
         day_end::{self, Closed},
         formatter::{format_duration, parse_date},
         json,
@@ -24,15 +24,16 @@ use crate::{
         output::{self, Format},
         plugin::{Plugin, events, manifest::Event},
         report::{self, DayReport, DayWork},
-        task::{FormatTasks, Task, TaskFilter},
+        report_courier::{self, Outcome},
+        report_due,
+        task::TaskFilter,
         view::View,
     },
-    msg_error, msg_error_anyhow, msg_info, msg_print,
+    msg_error, msg_error_anyhow, msg_info, msg_print, msg_success, msg_warning,
 };
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, Days, Duration, Local, NaiveDate};
+use chrono::{DateTime, Duration, Local, NaiveDate};
 use clap::Args;
-use serde_json::json;
 use tracing::warn;
 
 /// Command-line arguments for the report command.
@@ -92,6 +93,18 @@ pub struct ReportArgs {
     )]
     show: bool,
 
+    /// Take back a report that waits to go to SiServer
+    ///
+    /// One that `--send` could not deliver goes by itself once SiServer can be
+    /// reached. This keeps it here instead, until it is sent again. With
+    /// `--month`, the month's.
+    #[arg(
+        long,
+        conflicts_with_all = ["send", "show", "json"],
+        help = "Take back a report that waits to go to SiServer"
+    )]
+    withdraw: bool,
+
     /// The day as JSON - or, with `--send --show`, the payload as JSON
     #[command(flatten)]
     format: Format,
@@ -100,7 +113,7 @@ pub struct ReportArgs {
 impl ReportArgs {
     /// Whether this run only prints the day - nothing is sent, nothing is closed.
     pub(crate) fn only_shows(&self) -> bool {
-        !self.send && !self.month
+        !self.send && !self.month && !self.withdraw
     }
 }
 
@@ -138,6 +151,9 @@ pub async fn cmd(args: ReportArgs) -> Result<()> {
 
     if args.show {
         show_daily_payload(date, json).await
+    } else if args.withdraw {
+        let date = date.date_naive();
+        withdraw(if args.month { Report::month_of(date) } else { Report::Day(date) })
     } else if args.month {
         send_monthly_report(date.date_naive()).await
     } else if args.send && json {
@@ -170,15 +186,7 @@ fn determine_report_date(is_last_day: bool, date: Option<&str>) -> Result<DateTi
 
 /// Submits the summary of the month `date` falls in to SiServer.
 async fn send_monthly_report(date: NaiveDate) -> Result<()> {
-    let status = get_si_service()?
-        .send_monthly(&date)
-        .await
-        .map_err(|error| msg_error_anyhow!(Message::ErrorSendingMonthlyReport(error.to_string())))?;
-    if !status.is_success() {
-        return Err(msg_error_anyhow!(Message::MonthlyReportSendFailed(status.to_string())));
-    }
-    msg_info!(Message::MonthlyReportSent(date.format("%B %-d, %Y").to_string()));
-    Ok(())
+    send_month(&mut get_si_service()?, date).await
 }
 
 /// Fetches data and displays a formatted daily report in the terminal.
@@ -243,6 +251,12 @@ fn display_daily_report(date: DateTime<Local>, json: bool) -> Result<()> {
         });
     }
 
+    // Sent, and not there yet.
+    let today = Local::now().date_naive();
+    if let Some(waiting) = ReportOutbox::new()?.find(Report::Day(day.date))? {
+        msg_info!(report_courier::line(&waiting, today));
+    }
+
     // Warn when productivity is below the configured threshold
     if let (true, Some(current), Some(threshold)) = (day.below_threshold, day.productivity, day.threshold) {
         msg_error!(Message::LowProductivityWarning { current, threshold });
@@ -296,7 +310,7 @@ async fn show_daily_payload(date: DateTime<Local>, json: bool) -> Result<()> {
         }
     };
 
-    let mut tasks = Tasks::new()?.fetch(TaskFilter::Date(naive_date))?;
+    let tasks = Tasks::new()?.fetch(TaskFilter::Date(naive_date))?;
     if tasks.is_empty() {
         // The same stop `--send` makes, and for the same reason: there is no
         // report to describe. Reported rather than shown as an empty payload,
@@ -311,7 +325,7 @@ async fn show_daily_payload(date: DateTime<Local>, json: bool) -> Result<()> {
 
     // The intervals the report shows are the ones that would be sent.
     let day = DayWork::of(&workday, &Config::read()?.monitor.unwrap_or_default())?;
-    let report_json = build_report_payload(&workday, &mut tasks, &day.intervals);
+    let report_json = report_courier::payload(&tasks, &day.intervals);
     let events_json = serde_json::to_string(&report_json)?;
 
     // The plugins are the other half of where the day goes: each gets the day
@@ -451,18 +465,6 @@ async fn send_daily_report(date: NaiveDate) -> Result<()> {
     sent
 }
 
-/// Why a day cannot be sent as it stands, or `None` when it can: it has no
-/// tasks, or its productivity is under the configured minimum.
-pub(crate) fn unready(day: &DayReport) -> Option<Message> {
-    if day.tasks.is_empty() {
-        return Some(Message::TasksNotFoundForDate(day.date.format("%B %-d, %Y").to_string()));
-    }
-    match (day.productivity, day.threshold) {
-        (Some(current), Some(threshold)) if current < threshold => Some(Message::ProductivityTooLowToSend { current, threshold }),
-        _ => None,
-    }
-}
-
 /// Sends a day that has been closed to each of `channels`.
 ///
 /// The day is checked first. One that passes is ready, and each channel gets
@@ -471,16 +473,16 @@ pub(crate) fn unready(day: &DayReport) -> Option<Message> {
 /// plugins have the day; a plugin's is a warning, as with every event.
 pub(crate) async fn send_closed(date: NaiveDate, channels: Channels) -> Result<()> {
     let day = DayReport::read(date)?;
-    let Some(workday) = &day.workday else {
+    if day.workday.is_none() {
         return Err(msg_error_anyhow!(Message::WorkdayNotFoundForDate(date.to_string())));
-    };
-    if let Some(reason) = unready(&day) {
+    }
+    if let Some(reason) = report_courier::unready(&day) {
         return Err(msg_error_anyhow!(reason));
     }
 
     let mut failed = None;
     if let Some(si_config) = &channels.si
-        && let Err(error) = send_to_si(si_config, workday, &day).await
+        && let Err(error) = send_to_si(si_config, &day).await
     {
         failed = Some(error);
     }
@@ -491,7 +493,7 @@ pub(crate) async fn send_closed(date: NaiveDate, channels: Channels) -> Result<(
             .await
             .map_err(|error| anyhow::anyhow!("handing the day to plugins stopped: {error}"))?;
         for delivery in deliveries.iter().filter(|delivery| delivery.outcome.is_ok()) {
-            note_delivery(date, &plugin_channel(&delivery.plugin));
+            report_courier::note_delivery(date, &plugin_channel(&delivery.plugin));
         }
         events::announce(Event::ReportReady, &deliveries);
     }
@@ -500,104 +502,104 @@ pub(crate) async fn send_closed(date: NaiveDate, channels: Channels) -> Result<(
 }
 
 /// Posts the day to SiServer, and the month with it when the day ends one.
-async fn send_to_si(si_config: &SiConfig, workday: &Workday, day: &DayReport) -> Result<()> {
+///
+/// A SiServer that cannot be reached leaves the report waiting, to go by
+/// itself once it can ([`report_courier`]); the command still fails, because
+/// nothing was sent.
+async fn send_to_si(si_config: &SiConfig, day: &DayReport) -> Result<()> {
     let date = day.date;
-    let payload = build_report_payload(workday, &mut day.tasks.clone(), &day.intervals);
-    let status = Si::new(si_config)
-        .send(&serde_json::to_string(&payload)?, &date)
+    let mut si = Si::new(si_config);
+    let posted = si
+        .send(&report_courier::tasks_field(day)?, &date)
         .await
         .map_err(|error| msg_error_anyhow!(Message::ErrorSendingEvents(error.to_string())))?;
-    if !status.is_success() {
-        return Err(msg_error_anyhow!(Message::ReportSendFailed(status.to_string())));
+    match posted {
+        Posted::Taken => {}
+        Posted::Refused(status) => return Err(msg_error_anyhow!(Message::ReportSendFailed(status.to_string()))),
+        Posted::Unreached(why) => return Err(left_waiting(Report::Day(date), why)?),
     }
-    note_delivery(date, SI);
+    report_courier::note_delivery(date, SI);
+    no_longer_waits(Report::Day(date));
     msg_info!(Message::DailyReportSent(date.format("%B %-d, %Y").to_string()));
 
-    let calendar = Calendar::read(&Config::read()?, date, date + Days::new(31))?;
-    if calendar.is_last_worked_of_month(date) {
+    if report_courier::ends_month(date)? {
         msg_info!(Message::MonthlyReportTriggered);
-        send_monthly_report(date).await?;
+        send_month(&mut si, date).await?;
     }
+    carry_the_rest(&mut si).await;
     Ok(())
 }
 
-/// Keeps that `channel` took the day's report.
-///
-/// The day has gone out by now, so a record that cannot be written is worth a
-/// line in the log and not a failed command.
-fn note_delivery(date: NaiveDate, channel: &str) {
-    if let Err(error) = ReportDeliveries::new().and_then(|deliveries| deliveries.record(date, channel)) {
-        warn!("{date} went to {channel}, and it could not be recorded: {error:#}");
+/// Posts the month `date` falls in to SiServer.
+async fn send_month(si: &mut Si, date: NaiveDate) -> Result<()> {
+    let posted = si
+        .send_monthly(&date)
+        .await
+        .map_err(|error| msg_error_anyhow!(Message::ErrorSendingMonthlyReport(error.to_string())))?;
+    match posted {
+        Posted::Taken => {}
+        Posted::Refused(status) => return Err(msg_error_anyhow!(Message::MonthlyReportSendFailed(status.to_string()))),
+        Posted::Unreached(why) => return Err(left_waiting(Report::month_of(date), why)?),
+    }
+    no_longer_waits(Report::month_of(date));
+    msg_info!(Message::MonthlyReportSent(date.format("%B %-d, %Y").to_string()));
+    Ok(())
+}
+
+/// Leaves a report to go by itself, and returns what the command fails with.
+fn left_waiting(report: Report, why: String) -> Result<anyhow::Error> {
+    let now = Local::now().naive_local();
+    ReportOutbox::new()?.wait(report, &why, now)?;
+    Ok(msg_error_anyhow!(Message::ReportWaits {
+        report: report.name(),
+        why,
+        command: report_due::command_for(report, now.date()),
+        watched: daemon::is_running(),
+    }))
+}
+
+/// Takes a report that has just gone by hand off the ones that wait. It has
+/// gone whatever becomes of this.
+fn no_longer_waits(report: Report) {
+    if let Err(error) = ReportOutbox::new().and_then(|outbox| outbox.forget(report)) {
+        warn!("{} went, and it still counts as waiting: {error:#}", report.name());
     }
 }
 
-/// Builds the JSON payload for API submission.
-fn build_report_payload(_workday: &Workday, tasks: &mut [Task], intervals: &[report::WorkInterval]) -> serde_json::Value {
-    let num_tasks = tasks.len();
-    let num_intervals = intervals.len();
-
-    // Handle edge case of no work intervals
-    if num_intervals == 0 {
-        return json!([]);
-    }
-
-    let mut report_items = Vec::new();
-
-    // Distribute tasks across intervals based on relative quantities
-    if num_tasks >= num_intervals {
-        // More tasks than intervals: multiple tasks per interval
-        let mut task_iter = tasks.iter();
-        let base_tasks_per_interval = num_tasks / num_intervals;
-        let mut extra_tasks = num_tasks % num_intervals;
-
-        for (i, interval) in intervals.iter().enumerate() {
-            // Calculate number of tasks for this interval
-            let count = base_tasks_per_interval + if extra_tasks > 0 { 1 } else { 0 };
-            extra_tasks = extra_tasks.saturating_sub(1);
-
-            // Collect tasks for this interval
-            let mut assigned_tasks: Vec<Task> = task_iter.by_ref().take(count).cloned().collect();
-
-            report_items.push(json!({
-                "from": interval.start.format("%H:%M").to_string(),
-                "index": i + 1,
-                "result": "",
-                "task": assigned_tasks.format(),
-                "time": "",
-                "to": interval.end.format("%H:%M").to_string(),
-                "total_ts": format_duration(&interval.duration)
-            }));
-        }
-    } else {
-        // More intervals than tasks: multiple intervals per task
-        let mut interval_iter = intervals.iter();
-        let base_intervals_per_task = num_intervals / num_tasks;
-        let mut extra_intervals = num_intervals % num_tasks;
-
-        for task in tasks.iter() {
-            // Calculate number of intervals for this task
-            let count = base_intervals_per_task + if extra_intervals > 0 { 1 } else { 0 };
-            extra_intervals = extra_intervals.saturating_sub(1);
-
-            // Create entries for each interval assigned to this task
-            for _ in 0..count {
-                if let Some(interval) = interval_iter.next() {
-                    let index = report_items.len() + 1;
-                    report_items.push(json!({
-                        "from": interval.start.format("%H:%M").to_string(),
-                        "index": index,
-                        "result": "",
-                        "task": vec![task.clone()].format(),
-                        "time": "",
-                        "to": interval.end.format("%H:%M").to_string(),
-                        "total_ts": format_duration(&interval.duration)
-                    }));
-                }
+/// Sends the reports that had been waiting along with one that has just gone:
+/// SiServer takes them, and somebody is here to see it.
+async fn carry_the_rest(si: &mut Si) {
+    let now = Local::now().naive_local();
+    let carried = match report_courier::carry(si, now, true).await {
+        Ok(carried) => carried,
+        Err(error) => return warn!("The reports that wait were not looked at: {error:#}"),
+    };
+    for (report, outcome) in carried {
+        match outcome {
+            Outcome::Went => {
+                no_longer_waits(report);
+                msg_info!(Message::ReportWentAlong(report.name()));
             }
+            Outcome::Waits(why) | Outcome::Held(why) => msg_warning!(Message::ReportHeld {
+                report: report.name(),
+                why,
+                command: report_due::command_for(report, now.date()),
+                withdraw: report_due::withdrawing(report, now.date()),
+            }),
         }
     }
+}
 
-    json!(report_items)
+/// Takes back a report that waits for SiServer: it stays here until it is sent.
+fn withdraw(report: Report) -> Result<()> {
+    if !ReportOutbox::new()?.forget(report)? {
+        return Err(msg_error_anyhow!(Message::ReportNotWaiting(report.name())));
+    }
+    msg_success!(Message::ReportWithdrawn {
+        report: report.name(),
+        command: report_due::command_for(report, Local::now().date_naive()),
+    });
+    Ok(())
 }
 
 /// Reads configuration and returns an initialized Si service instance.

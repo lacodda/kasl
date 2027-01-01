@@ -19,8 +19,8 @@
 //! ```
 
 use crate::{
-    api::Session,
-    libs::{config::ConfigModule, messages::Message, secret::Secret},
+    api::{Session, Unreached},
+    libs::{config::ConfigModule, data_storage::DataStorage, messages::Message, secret::Secret},
     msg_error, msg_print,
 };
 use anyhow::Result;
@@ -37,6 +37,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 const MAX_RETRY_COUNT: i32 = 3;
+/// How long a connection is waited for. An address behind a VPN that is down
+/// does not refuse: it says nothing.
+const CONNECT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long the whole of an answer is. SiServer writes its e-mail first.
+const ANSWER_PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
 const COOKIE_KEY: &str = "PORTALSESSID=";
 const SESSION_ID_FILE: &str = ".si_session_id";
 const SECRET_FILE: &str = ".si_secret";
@@ -119,7 +124,7 @@ impl Session for Si {
 
         // Stage 1: LDAP authentication yields a bearer token.
         let auth_url = format!("{}/{}", self.config.auth_url, AUTH_URL);
-        let auth_res = self.client.post(auth_url).json(&credentials).send().await?;
+        let auth_res = super::reached(self.client.post(auth_url).json(&credentials).send().await?)?;
         let auth_body = auth_res.text().await?;
         let auth_session: AuthSession = serde_json::from_str(&auth_body)?;
 
@@ -131,6 +136,7 @@ impl Session for Si {
             .header(header::AUTHORIZATION, format!("Bearer {}", auth_session.payload.token))
             .send()
             .await?;
+        let login_res = super::reached(login_res)?;
 
         if let Some(cookie) = login_res.headers().get("Set-Cookie")
             && let Ok(cookie_val) = cookie.to_str()
@@ -191,19 +197,31 @@ impl Si {
     /// ```
     pub fn new(config: &SiConfig) -> Self {
         Self {
-            client: super::client_to(&[&config.auth_url, &config.api_url]).build().unwrap_or_else(|_| Client::new()),
+            client: super::client_to(&[&config.auth_url, &config.api_url])
+                .connect_timeout(CONNECT_PATIENCE)
+                .timeout(ANSWER_PATIENCE)
+                .build()
+                .unwrap_or_else(|_| Client::new()),
             config: config.clone(),
             credentials: None,
             retries: 0,
         }
     }
 
+    /// The address the daily report is posted to.
+    ///
+    /// Read by `kasl report --send --show`, so the preview names where the
+    /// payload is going rather than only what is in it. Where it goes is half
+    /// of "what leaves this machine".
+    pub fn daily_report_url(&self) -> String {
+        format!("{}/{}", self.config.api_url, REPORT_URL)
+    }
+
     /// Submits the daily report (tasks as JSON) for the date. On a 401 the
-    /// cached session is dropped and the call retried up to the limit; a
-    /// network error maps to `BAD_REQUEST` so a scheduled send fails soft.
+    /// cached session is dropped and the call retried up to the limit.
     ///
     /// ```rust,no_run
-    /// # use kasl::api::si::{Si, SiConfig};
+    /// # use kasl::api::si::{Posted, Si, SiConfig};
     /// # use chrono::Local;
     /// # use anyhow::Result;
     /// # async fn example() -> Result<()> {
@@ -216,60 +234,65 @@ impl Si {
     /// let report_data = r#"{"hours": 8, "tasks": 5}"#.to_string();
     /// let today = Local::now().date_naive();
     ///
-    /// let status = si.send(&report_data, &today).await?;
-    /// if status.is_success() {
+    /// let posted = si.send(&report_data, &today).await?;
+    /// if posted == Posted::Taken {
     ///     println!("Report submitted successfully");
     /// }
     /// # Ok(())
     /// # }
     /// ```
-    /// The address the daily report is posted to.
-    ///
-    /// Read by `kasl report --send --show`, so the preview names where the
-    /// payload is going rather than only what is in it. Where it goes is half
-    /// of "what leaves this machine".
-    pub fn daily_report_url(&self) -> String {
-        format!("{}/{}", self.config.api_url, REPORT_URL)
+    pub async fn send(&mut self, data: &str, date: &NaiveDate) -> Result<Posted> {
+        self.post(REPORT_URL, daily_fields(data, date)).await
     }
 
-    pub async fn send(&mut self, data: &str, date: &NaiveDate) -> Result<StatusCode> {
-        let mut local_retries = 0;
+    /// [`Si::send`] for a caller with nobody to ask: once, in the session that
+    /// [`Si::check_sign_in`] has just found good.
+    pub async fn send_unattended(&self, data: &str, date: &NaiveDate) -> Result<Posted> {
+        self.post_once(REPORT_URL, &daily_fields(data, date)).await
+    }
+
+    /// Posts a form, signing in first, and again when the session has expired.
+    async fn post(&mut self, path: &str, fields: Fields) -> Result<Posted> {
+        let mut retries = 0;
         loop {
-            let session_id = self.get_session_id().await?;
-            let url = format!("{}/{}", self.config.api_url, REPORT_URL);
-            let date = date.format("%Y-%m-%d").to_string();
-
-            let mut form = multipart::Form::new();
-            for (name, value) in daily_report_fields(&date, data) {
-                form = form.text(name, value);
+            if let Err(error) = self.get_session_id().await {
+                return match error.downcast::<Unreached>() {
+                    Ok(unreached) => Ok(Posted::Unreached(unreached.0)),
+                    Err(error) => Err(error),
+                };
             }
-
-            let mut headers = HeaderMap::new();
-            headers.insert(COOKIE, HeaderValue::from_str(&format!("{}{}", COOKIE_KEY, session_id))?);
-
-            let res = match self.client.post(url).headers(headers).multipart(form).send().await {
-                Ok(response) => response,
-                Err(_) => return Ok(StatusCode::BAD_REQUEST), // Network error fallback
-            };
-
-            match res.status() {
-                StatusCode::UNAUTHORIZED if local_retries < MAX_RETRY_COUNT => {
+            match self.post_once(path, &fields).await? {
+                Posted::Refused(StatusCode::UNAUTHORIZED) if retries < MAX_RETRY_COUNT => {
                     // Session expired - clear cache and retry
                     self.delete_session_id()?;
                     tokio::time::sleep(Duration::seconds(1).to_std()?).await;
-                    local_retries += 1;
-                    continue;
+                    retries += 1;
                 }
-                _ => return Ok(res.status()),
+                posted => return Ok(posted),
             }
         }
     }
 
+    /// Posts a form once, in the session this machine keeps.
+    async fn post_once(&self, path: &str, fields: &Fields) -> Result<Posted> {
+        let file = DataStorage::new().get_path(SESSION_ID_FILE)?;
+        let session_id = Self::read_session_id(&file.to_string_lossy())?;
+        let cookie = HeaderValue::from_str(&format!("{COOKIE_KEY}{session_id}"))?;
+        let form = fields
+            .iter()
+            .fold(multipart::Form::new(), |form, (name, value)| form.text(*name, value.clone()));
+        let url = format!("{}/{path}", self.config.api_url);
+        Ok(match self.client.post(url).header(COOKIE, cookie).multipart(form).send().await {
+            Ok(answer) => Posted::of(answer.status()),
+            Err(error) => Posted::Unreached(super::no_answer(&error)),
+        })
+    }
+
     /// Submits the monthly report for the month containing `date`, with
-    /// the same 401-retry and network-error behavior as [`Si::send`].
+    /// the same 401-retry behavior as [`Si::send`].
     ///
     /// ```rust,no_run
-    /// # use kasl::api::si::{Si, SiConfig};
+    /// # use kasl::api::si::{Posted, Si, SiConfig};
     /// # use chrono::Local;
     /// # use anyhow::Result;
     /// # async fn example() -> Result<()> {
@@ -280,40 +303,20 @@ impl Si {
     /// # };
     /// let mut si = Si::new(&config);
     ///
-    /// let status = si.send_monthly(&Local::now().date_naive()).await?;
-    /// if status.is_success() {
+    /// let posted = si.send_monthly(&Local::now().date_naive()).await?;
+    /// if posted == Posted::Taken {
     ///     println!("Monthly report submitted");
     /// }
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn send_monthly(&mut self, date: &NaiveDate) -> Result<StatusCode> {
-        let mut local_retries = 0;
-        loop {
-            let session_id = self.get_session_id().await?;
-            let url = format!("{}/{}", self.config.api_url, MONTHLY_REPORT_URL);
-            let (year, month) = (date.year(), date.month());
+    pub async fn send_monthly(&mut self, date: &NaiveDate) -> Result<Posted> {
+        self.post(MONTHLY_REPORT_URL, monthly_fields(date)).await
+    }
 
-            let form = multipart::Form::new().text("month", month.to_string()).text("year", year.to_string());
-
-            let mut headers = HeaderMap::new();
-            headers.insert(COOKIE, HeaderValue::from_str(&format!("{}{}", COOKIE_KEY, session_id))?);
-
-            let res = match self.client.post(url).headers(headers).multipart(form).send().await {
-                Ok(response) => response,
-                Err(_) => return Ok(StatusCode::BAD_REQUEST), // Network error fallback
-            };
-
-            match res.status() {
-                StatusCode::UNAUTHORIZED if local_retries < MAX_RETRY_COUNT => {
-                    self.delete_session_id()?;
-                    tokio::time::sleep(Duration::seconds(1).to_std()?).await;
-                    local_retries += 1;
-                    continue;
-                }
-                _ => return Ok(res.status()),
-            }
-        }
+    /// [`Si::send_monthly`] for a caller with nobody to ask.
+    pub async fn send_monthly_unattended(&self, date: &NaiveDate) -> Result<Posted> {
+        self.post_once(MONTHLY_REPORT_URL, &monthly_fields(date)).await
     }
 
     /// Fetches the company rest-date calendar for the year of `date`.
@@ -394,7 +397,7 @@ impl Si {
     /// password. Asked of the rest-date calendar, which only reads.
     pub async fn check_sign_in(&mut self) -> super::SignIn {
         use super::SignIn;
-        let Ok(path) = crate::libs::data_storage::DataStorage::new().get_path(SESSION_ID_FILE) else {
+        let Ok(path) = DataStorage::new().get_path(SESSION_ID_FILE) else {
             return SignIn::NothingStored;
         };
         let path = path.to_string_lossy().to_string();
@@ -444,10 +447,46 @@ impl Si {
             .map_err(|error| super::no_answer(&error))?;
         match res.status() {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Ok(false),
-            status if status.is_success() => Ok(true),
-            status => Err(format!("SiServer answered {status}")),
+            // A hotel's sign-in page answers 200 to everything. It is not
+            // where the password or a report goes.
+            status if status.is_success() => match res.json::<serde_json::Value>().await {
+                Ok(_) => Ok(true),
+                Err(_) => Err("something other than SiServer answers at its address".to_string()),
+            },
+            status => Err(format!("it answered {status}")),
         }
     }
+}
+
+/// What became of a report posted to SiServer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Posted {
+    Taken,
+    /// SiServer answered, and did not take it.
+    Refused(StatusCode),
+    /// It was not reached: no answer, or that of a gateway in front of it. The
+    /// report may be tried again as it is.
+    Unreached(String),
+}
+
+impl Posted {
+    fn of(status: StatusCode) -> Posted {
+        match status {
+            _ if status.is_success() => Posted::Taken,
+            _ if super::is_gateway(status) => Posted::Unreached(format!("it answered {status}")),
+            _ => Posted::Refused(status),
+        }
+    }
+}
+
+type Fields = Vec<(&'static str, String)>;
+
+fn daily_fields(data: &str, date: &NaiveDate) -> Fields {
+    daily_report_fields(&date.format("%Y-%m-%d").to_string(), data)
+}
+
+fn monthly_fields(date: &NaiveDate) -> Fields {
+    vec![("month", date.month().to_string()), ("year", date.year().to_string())]
 }
 
 /// Every field of the daily report form, in the order it is sent.

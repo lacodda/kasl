@@ -246,7 +246,7 @@ toasts are switched under [Inbox](#inbox).
 | `break_after` | `120` | Minutes of work without a break before a toast suggests one, and again after as many more; at most 1440. `0` is never |
 | `away_after` | `25` | Minutes away after which a toast asks, once you are back, whether it was a break or one of `monitor.work_reasons`; at most 1440. `0` is never |
 | `day_open` | `true` | Say that the day has reached its hours (`productivity.workday_hours`) and is still open |
-| `report_unsent` | `true` | Say, the next day at work, that the last day's report was not sent. Only where a report has somewhere to go: SiServer, or a plugin. Also that a day did not reach the [team server](#kasl-server) |
+| `report_unsent` | `true` | Say, the next day at work, that the last day's report was not sent. Only where a report has somewhere to go: SiServer, or a plugin. Also what became of one [SiServer could not be reached for](/reference/report/#when-siserver-cannot-be-reached), and that a day did not reach the [team server](#kasl-server) |
 | `week` | `true` | Say the week in one sentence on Friday, from 17:00 |
 | `quiet_hours` | `[]` | When no toast appears - see below |
 

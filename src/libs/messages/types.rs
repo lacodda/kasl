@@ -269,6 +269,37 @@ pub enum Message {
     ReportSendFailed(String), // status
     #[display("Failed to send monthly report. Status: {_0}")]
     MonthlyReportSendFailed(String), // status
+    /// `--send` with SiServer out of reach. `command` is the one that tries again.
+    #[display("The report of {report} did not reach SiServer: {why}\n{}", if *watched {
+        "Nothing is lost: the watcher sends it once SiServer can be reached, and says so.".to_string()
+    } else {
+        format!("Nothing is lost: it waits here. `{command}` tries again, and with `kasl watch` running it goes by itself.")
+    })]
+    ReportWaits {
+        report: String,
+        why: String,
+        command: String,
+        watched: bool,
+    },
+    #[display("Still to reach SiServer: {reports} ({why}). {}", if *watched {
+        "The watcher goes on trying."
+    } else {
+        "`kasl watch` starts the watcher, which goes on trying."
+    })]
+    ReportsOnTheirWay { reports: String, why: String, watched: bool },
+    #[display("The report of {report} waits for you: {why}. `{command}` sends it, and `{withdraw}` keeps it here.")]
+    ReportHeld {
+        report: String,
+        why: String,
+        command: String,
+        withdraw: String,
+    },
+    #[display("The report of {_0} had been waiting, and has gone too.")]
+    ReportWentAlong(String), // which
+    #[display("The report of {report} stays here. `{command}` sends it when you want it to go.")]
+    ReportWithdrawn { report: String, command: String },
+    #[display("The report of {_0} is not waiting to go to SiServer.")]
+    ReportNotWaiting(String), // which
     #[display("Report for {_0}")]
     ReportHeader(String), // date
     #[display("Working hours for {_0}")]

@@ -38,6 +38,7 @@ use crate::commands::{plugin as plugin_command, server};
 use crate::db::db::DB_FILE_NAME;
 use crate::db::migrations;
 use crate::db::pauses::Pauses;
+use crate::db::report_outbox::{ReportOutbox, Waiting};
 use crate::db::server_outbox::ServerOutbox;
 use crate::db::server_pulse::ServerPulse;
 use crate::libs::config::{Config, KaslServerConfig, keys, schema};
@@ -46,13 +47,13 @@ use crate::libs::data_storage::DataStorage;
 use crate::libs::day_courier::Standing;
 use crate::libs::formatter::format_size;
 use crate::libs::watcher_record::{self, Absence, Record, when};
-use crate::libs::{autostart, daemon, install, json, plugin, prompt, pulse};
+use crate::libs::{autostart, daemon, install, json, plugin, prompt, pulse, report_due};
 use crate::libs::{
     messages::Message,
     output::{self, Format},
 };
 use anyhow::{Result, bail};
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Local, NaiveDateTime, Utc};
 use clap::Args;
 use std::path::Path;
 use std::time::Duration;
@@ -376,7 +377,10 @@ pub async fn checks() -> Vec<Check> {
         };
         let (jira, si, server) = tokio::join!(jira, si, server);
         checks.extend(jira);
-        checks.extend(si);
+        if si.is_some() {
+            checks.extend(si);
+            checks.extend(report_checks());
+        }
         checks.extend(server);
     }
     checks.extend(plugin_checks());
@@ -971,6 +975,34 @@ fn sign_in_line(section: &'static str, service: &str, fix: &str, outcome: SignIn
             .repair(repair),
         SignIn::Unreachable(error) => Check::warning(section, "sign_in", format!("{service} could not be asked: {error}")),
     }
+}
+
+/// The reports that wait for SiServer: on their way, or for somebody.
+fn report_checks() -> Vec<Check> {
+    let waiting = match ReportOutbox::new().and_then(|outbox| outbox.waiting()) {
+        Ok(waiting) => waiting,
+        Err(error) => return vec![Check::warning(SI, "reports", format!("The reports waiting to go could not be read: {error:#}"))],
+    };
+    if waiting.is_empty() {
+        return vec![Check::ok(SI, "reports", "No report is waiting to go")];
+    }
+    let today = Local::now().date_naive();
+    let about = |waiting: &Waiting| {
+        let since = waiting.queued_at.format("%B %-d, %H:%M");
+        match waiting.held {
+            true => Check::problem(SI, "reports", format!("The report of {} waits for you since {since}", waiting.report.name()))
+                .detail(waiting.why.clone())
+                .fix(report_due::command_for(waiting.report, today)),
+            // The watcher sends it, so there is nothing to run.
+            false => Check::warning(
+                SI,
+                "reports",
+                format!("The report of {} has been on its way since {since}", waiting.report.name()),
+            )
+            .detail(format!("last try: {}", waiting.why)),
+        }
+    };
+    waiting.iter().map(about).collect()
 }
 
 /// The team server: the token, the server, whose token it is, the clock, how the days go, the ones owed, the pulse.

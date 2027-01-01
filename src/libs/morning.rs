@@ -10,6 +10,7 @@
 
 use crate::db::inbox::{Inbox, InboxItem, Include, LeftReason};
 use crate::db::pauses::Pauses;
+use crate::db::report_outbox::{Report, ReportOutbox, Waiting};
 use crate::db::tasks::Tasks;
 use crate::db::workdays::Workdays;
 use crate::libs::calendar::{Calendar, Exception};
@@ -58,6 +59,8 @@ pub struct LastDay {
     pub closed: bool,
     /// Whether its report should have gone somewhere, and has not.
     pub report_owed: bool,
+    /// How its report waits for SiServer, when it was sent and did not arrive.
+    pub report_waits: Option<Waiting>,
 }
 
 /// What the inbox did since a moment.
@@ -109,6 +112,11 @@ impl Morning {
                 ended_at: last.end,
                 closed: last.closed,
                 report_owed: last.report_owed,
+                report_waits: last.report_waits.as_ref().map(|waiting| json::ReportWaits {
+                    since: waiting.queued_at,
+                    because: waiting.why.clone(),
+                    needs_you: waiting.held,
+                }),
             }),
             open_tasks: self.open.iter().map(json::Task::from).collect(),
             inbox: json::InboxNews {
@@ -165,6 +173,7 @@ impl LastDay {
         Ok(Some(LastDay {
             end,
             closed: workday.end.is_some(),
+            report_waits: ReportOutbox::new()?.find(Report::Day(workday.date))?,
             report_owed: report_due::is_owed(workday.date, config.si.is_some())? && report_due::has_a_channel(config).await,
             day: DayReport::read(workday.date)?,
         }))

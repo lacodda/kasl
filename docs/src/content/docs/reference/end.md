@@ -79,7 +79,8 @@ This week: 23h 35m worked. Norm 40h: 16h 25m to go, 7m ahead so far.
 ```
 
 `kasl end --send` ends the day and files it in one run, and fails with exit code
-1 when the report did not go. The day is ended all the same.
+1 when the report did not go. The day is ended all the same. A report SiServer
+could not be reached for [waits, and goes by itself](/reference/report/#when-siserver-cannot-be-reached).
 
 ## A day you forgot
 

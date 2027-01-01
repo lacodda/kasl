@@ -751,6 +751,12 @@ impl MigrationManager {
             }
             Ok(())
         });
+
+        // A report SiServer could not be reached for goes by itself later.
+        self.add_migration(30, "report_outbox", |tx| {
+            tx.execute(crate::db::report_outbox::SCHEMA_REPORT_OUTBOX, [])?;
+            Ok(())
+        });
     }
 
     /// Registers a single migration in the migration system.

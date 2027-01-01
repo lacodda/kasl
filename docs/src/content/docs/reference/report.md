@@ -17,8 +17,9 @@ kasl report [OPTIONS]
 - `-d, --date <DATE>`: Generate the report for another day, `YYYY-MM-DD` or `today` - a day kasl recorded, or one brought in by [`import`](/reference/import/). With `--send` it sends that day; with `--month`, the month it falls in. Not accepted with `--last`.
 - `--month`: Submit a monthly summary report to the configured API instead of a daily one.
 - `--show`: Print the payload `--send` would post, and post nothing. Requires `--send`; not accepted with `--month`.
+- `--withdraw`: Take back a report that [waits for SiServer](#when-siserver-cannot-be-reached), so that it stays here. With `--month`, the month's. Not accepted with `--send`, `--show` or `--json`.
 - `--json`: Print the day as one JSON document instead of the table - see [JSON output](#json-output). With `--send --show`, the payload as JSON. Not accepted with `--month`, nor with `--send` alone: sending prints what happened to the request, not data.
-- `--anon`: Print stand-ins for the words that are yours - task names, comments, tags, issue keys - for a transcript to share; see [Stand-ins for a transcript](/guides/scripting/#stand-ins-for-a-transcript). Not accepted with `--send` or `--month`.
+- `--anon`: Print stand-ins for the words that are yours - task names, comments, tags, issue keys - for a transcript to share; see [Stand-ins for a transcript](/guides/scripting/#stand-ins-for-a-transcript). Not accepted with `--send`, `--month` or `--withdraw`.
 
 ## Examples
 
@@ -143,6 +144,54 @@ Your report dated August 8, 2026 has been successfully submitted
 With SiServer the day that ends the month sends the month too, as
 `kasl report --month` does. That is the last day the month asks you to work: not
 a [holiday](/reference/calendar/), nor a [day you took off](/reference/day/).
+
+### When SiServer cannot be reached
+
+It is inside the company's network, and a laptop at home with the VPN off is
+not. The report then waits here:
+
+```
+$ kasl report --send
+❌ The report of Thursday, December 31 did not reach SiServer: no answer in time
+Nothing is lost: the watcher sends it once SiServer can be reached, and says so.
+```
+
+The command fails with exit code 1, since nothing was sent, and the
+[watcher](/reference/watch/) tries again every five minutes. It sends the day as
+it is by then: a task corrected meanwhile goes corrected, and a day that was
+opened again waits for its end. The month's report, when the day ends one, goes
+after it. A [toast](/reference/watch/#the-days-own-toasts) says when it has gone.
+
+Until then `kasl report` for that day, [`kasl morning`](/reference/morning/) and
+[`kasl doctor`](/reference/doctor/) say that it waits, and why:
+
+```
+ℹ️ Still to reach SiServer: Thursday, December 31 (no answer in time). The watcher goes on trying.
+```
+
+Only the network is waited for. When SiServer answers and does not take the
+report, or does not accept the stored password, trying ends and the report waits
+for you. A password is never offered twice, because the account behind it may
+lock:
+
+```
+⚠️ The report of Thursday, December 31 waits for you: SiServer refused the stored password. `kasl report --last --send` sends it, and `kasl report --last --withdraw` keeps it here.
+```
+
+Before sending one by itself kasl makes sure that it is SiServer that answers:
+the sign-in page of a hotel's network is given neither the password nor the
+report.
+
+Without a watcher nothing goes by itself. The next report you send takes the
+waiting ones along. `--withdraw` takes one back:
+
+```bash
+kasl report --last --withdraw
+```
+
+Plugins are handed the day when it is sent, whether or not SiServer has it yet.
+
+## After it is sent
 
 Which channels took the day is kept in the local database. The next day at work
 the watcher reads it, and says in a toast when the last day's report went

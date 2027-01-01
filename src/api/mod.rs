@@ -16,6 +16,7 @@ use crate::libs::messages::Message;
 use crate::libs::{data_storage::DataStorage, secret::Secret};
 use crate::msg_error_anyhow;
 use anyhow::Result;
+use derive_more::Display;
 use std::fs;
 use std::io::Write;
 
@@ -99,10 +100,41 @@ impl SignIn {
     /// How a failed sign-in reads: a refusal from the service, or a request
     /// that never got an answer to judge.
     pub fn from_login_error(error: &anyhow::Error) -> SignIn {
+        if let Some(unreached) = error.downcast_ref::<Unreached>() {
+            return SignIn::Unreachable(unreached.0.clone());
+        }
         match error.downcast_ref::<reqwest::Error>() {
             Some(error) if error.is_connect() || error.is_timeout() || error.is_request() => SignIn::Unreachable(no_answer(error)),
             _ => SignIn::Refused,
         }
+    }
+}
+
+/// A service that could not be asked at all, and why.
+///
+/// Apart from a wrong password, which looks the same to whoever only sees that
+/// signing in failed: with the VPN off the password was asked for three times
+/// and then called wrong.
+#[derive(Debug, Display)]
+#[display("the service did not answer: {_0}")]
+pub struct Unreached(pub String);
+
+impl std::error::Error for Unreached {}
+
+/// Whether a status is a gateway's word about a service it could not reach.
+///
+/// Not every 5xx: there are sign-in services that answer 500 to a wrong
+/// password, and one taken for an outage would be tried until the account locks.
+pub(crate) fn is_gateway(status: reqwest::StatusCode) -> bool {
+    use reqwest::StatusCode;
+    matches!(status, StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT)
+}
+
+/// The answer, unless a gateway gave it.
+pub(crate) fn reached(answer: reqwest::Response) -> Result<reqwest::Response> {
+    match answer.status() {
+        status if is_gateway(status) => Err(Unreached(format!("it answered {status}")).into()),
+        _ => Ok(answer),
     }
 }
 
@@ -160,7 +192,11 @@ pub trait Session {
                         self.reset_retry();
                         return Ok(session_id);
                     }
-                    Err(_) => {
+                    Err(error) => {
+                        // Nothing was said about the password, so it is not asked for.
+                        if let SignIn::Unreachable(why) = SignIn::from_login_error(&error) {
+                            break Err(Unreached(why).into());
+                        }
                         if self.retry() < MAX_RETRY_COUNT {
                             self.inc_retry();
                             continue;

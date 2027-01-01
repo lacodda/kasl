@@ -193,6 +193,8 @@ kasl inbox take ISSUE-123
 
 What a submission contains is readable before it is made: [`kasl report --send --show`](/reference/report/#what-gets-sent) prints the multipart form field by field and posts nothing. For the other channel, [`kasl server manifest`](/reference/server/#kasl-server-manifest) reads what the team server stores about you from the server itself.
 
+With SiServer out of reach, the VPN off for one, the report waits and [goes by itself](/reference/report/#when-siserver-cannot-be-reached) once it can be reached, and a toast says that it has.
+
 ## System Integration
 
 ### Autostart

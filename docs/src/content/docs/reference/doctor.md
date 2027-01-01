@@ -192,6 +192,10 @@ working order. The exit code is the one the checklist taken afterwards earns.
   problem: `kasl inbox sync` signs in to Jira again at a terminal, `kasl sum`
   to SiServer. A service that does not answer within 20 seconds is a warning -
   the cause is not on this machine.
+- **reports** - the reports [waiting for
+  SiServer](/reference/report/#when-siserver-cannot-be-reached). One on its way is
+  a warning with the reason of the last try; one that waits for you is a problem
+  with the command that sends it.
 
 ### kasl-server
 

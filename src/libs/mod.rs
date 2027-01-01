@@ -60,6 +60,7 @@ pub mod productivity;
 pub mod prompt;
 pub mod pulse;
 pub mod report;
+pub mod report_courier;
 pub mod report_due;
 pub mod report_template;
 pub mod screen_lock;

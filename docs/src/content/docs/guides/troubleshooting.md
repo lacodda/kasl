@@ -111,6 +111,10 @@ Jira and SiServer passwords are stored in the OS keyring (Credential Manager / K
 
 ## API integration issues
 
+### The report did not go: SiServer did not answer
+
+Nothing needs doing once the network is back: the report [waits and goes by itself](/reference/report/#when-siserver-cannot-be-reached) while the watcher runs. `kasl doctor` names the ones that wait, and why.
+
 ### Jira or SiServer authentication fails repeatedly
 
 Delete the stale session file and let the next request log in again:

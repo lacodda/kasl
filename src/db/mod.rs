@@ -72,6 +72,9 @@ pub mod tasks;
 /// Which days' reports were taken by which channel.
 pub mod report_deliveries;
 
+/// Reports SiServer could not be reached for.
+pub mod report_outbox;
+
 /// What kasl-server last said of each day sent to it.
 pub mod server_days;
 

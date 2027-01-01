@@ -19,6 +19,7 @@
 
 use crate::commands::report::{self, Channels};
 use crate::commands::task::finished_issue_key;
+use crate::db::report_outbox::{Report, ReportOutbox};
 use crate::db::tasks::Tasks;
 use crate::db::workdays::Workdays;
 use crate::libs::day_courier;
@@ -30,7 +31,7 @@ use crate::libs::prompt::is_interactive;
 use crate::libs::report::DayReport;
 use crate::libs::task::{Task, TaskFilter};
 use crate::libs::week::Week;
-use crate::libs::{jira_bridge, pick, report_due};
+use crate::libs::{jira_bridge, pick, report_courier, report_due};
 use crate::{msg_error_anyhow, msg_info, msg_print, msg_success, msg_warning};
 use anyhow::{Result, bail};
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
@@ -182,7 +183,12 @@ async fn offer_report(date: NaiveDate, today: NaiveDate, channels: Channels, ask
     if channels.is_empty() || !report_due::is_owed(date, channels.si())? {
         return Ok(());
     }
-    if let Some(reason) = report::unready(&DayReport::read(date)?) {
+    // It was sent, and is on its way.
+    if let Some(waiting) = ReportOutbox::new()?.find(Report::Day(date))? {
+        msg_info!(report_courier::line(&waiting, today));
+        return Ok(());
+    }
+    if let Some(reason) = report_courier::unready(&DayReport::read(date)?) {
         msg_warning!(reason);
         return Ok(());
     }

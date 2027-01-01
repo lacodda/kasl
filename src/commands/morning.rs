@@ -12,7 +12,7 @@ use crate::libs::messages::Message;
 use crate::libs::morning::{LastDay, Morning, News};
 use crate::libs::output::{self, Format};
 use crate::libs::week::Week;
-use crate::libs::{anon, pick, report_due};
+use crate::libs::{anon, pick, report_courier, report_due};
 use crate::{msg_info, msg_print, msg_warning};
 use anyhow::Result;
 use chrono::{Duration, Local, NaiveDate};
@@ -43,6 +43,13 @@ pub async fn cmd(args: MorningArgs) -> Result<()> {
     match &morning.last {
         Some(last) => say_last_day(last, morning.date),
         None => msg_info!(Message::MorningNoDayYet),
+    }
+    // Reports on their way to SiServer, the last day's and any before it.
+    for line in report_courier::lines(morning.date)? {
+        match line.warning {
+            true => msg_warning!(line.message),
+            false => msg_info!(line.message),
+        }
     }
     if let Some(week) = week_line(&morning.week) {
         msg_print!(week);
@@ -101,7 +108,7 @@ fn say_last_day(last: &LastDay, today: NaiveDate) {
             end: last.end.format("%H:%M").to_string(),
         });
     }
-    if last.report_owed {
+    if last.report_owed && last.report_waits.is_none() {
         msg_warning!(Message::ReportNotSentYet(report_due::command(date, today)));
     }
 }

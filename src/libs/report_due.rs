@@ -6,6 +6,7 @@
 
 use crate::db::imports;
 use crate::db::report_deliveries::{ReportDeliveries, SI, UNKNOWN};
+use crate::db::report_outbox::Report;
 use crate::db::workdays::{Workday, Workdays};
 use crate::libs::config::Config;
 use crate::libs::plugin::events;
@@ -65,6 +66,28 @@ pub fn command(date: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
+/// The same for a report that may be a month's.
+pub fn command_for(report: Report, today: NaiveDate) -> String {
+    match report {
+        Report::Day(date) => command(date, today),
+        Report::Month(_) => named(report, today),
+    }
+}
+
+/// The command that takes `report` back from the ones waiting for SiServer.
+pub fn withdrawing(report: Report, today: NaiveDate) -> String {
+    format!("{} --withdraw", named(report, today))
+}
+
+/// `kasl report` with the flags that name `report`.
+fn named(report: Report, today: NaiveDate) -> String {
+    match report {
+        Report::Day(date) => command(date, today).trim_end_matches(" --send").to_string(),
+        Report::Month(_) if Report::month_of(today) == report => "kasl report --month".to_string(),
+        Report::Month(first) => format!("kasl report --date {first} --month"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,5 +109,12 @@ mod tests {
         assert_eq!(command(today, today), "kasl report --send");
         assert_eq!(command(day("2026-10-13"), today), "kasl report --last --send");
         assert_eq!(command(day("2026-10-09"), today), "kasl report --date 2026-10-09 --send");
+
+        let back = |report| withdrawing(report, today);
+        assert_eq!(back(Report::Day(today)), "kasl report --withdraw");
+        assert_eq!(back(Report::Day(day("2026-10-13"))), "kasl report --last --withdraw");
+        assert_eq!(back(Report::month_of(today)), "kasl report --month --withdraw");
+        let september = Report::month_of(day("2026-09-30"));
+        assert_eq!(command_for(september, today), "kasl report --date 2026-09-01 --month");
     }
 }

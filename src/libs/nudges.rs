@@ -16,6 +16,8 @@
 //!   `productivity.workday_hours`;
 //! - [`unsent_day`] - the last day worked went to no report channel, said at
 //!   the start of the next one;
+//! - [`nudge_waiting`] - a report SiServer could not be reached for has gone
+//!   by itself, or waits for a person, or has been tried for an hour;
 //! - a day the team server would not take, and days it has not answered for
 //!   in more than a day;
 //! - [`week_due`] - Friday, 17:00.
@@ -26,6 +28,7 @@
 use crate::db::calendar::CalendarDays;
 use crate::db::nudges::Nudges;
 use crate::db::pauses::Pauses;
+use crate::db::report_outbox::{Report, ReportOutbox, Waiting};
 use crate::db::server_days::ServerDays;
 use crate::db::server_outbox::ServerOutbox;
 use crate::db::workdays::{Workday, Workdays};
@@ -69,10 +72,17 @@ const BACK_IS_NEWS: Duration = Duration::minutes(30);
 const OWED_IS_NEWS: Duration = Duration::days(1);
 const OWED_TRIED_FOR: Duration = Duration::hours(1);
 
+/// How long SiServer is tried at this desk before a waiting report is spoken
+/// of: time enough to have switched the VPN on.
+const REPORT_TRIED_FOR: Duration = Duration::minutes(30);
+
 /// The kinds of nudge given once about one thing, as the record files them.
 const AWAY: &str = "away";
 const DAY_OPEN: &str = "day-open";
 const REPORT: &str = "report";
+const REPORT_WENT: &str = "report-went";
+const REPORT_HELD: &str = "report-held";
+const REPORT_WAITS: &str = "report-waits";
 const OWED: &str = "server-owed";
 const REFUSED: &str = "server-refused";
 const WEEK: &str = "week";
@@ -90,6 +100,8 @@ pub struct Nudger {
     /// The day the question of an unsent report was settled on: asking it
     /// starts the plugins, so once a day is enough.
     report_settled: Option<NaiveDate>,
+    /// Since when reports have been on their way to SiServer, seen from here.
+    report_since: Option<NaiveDateTime>,
     /// Since when days have been on their way to the team server, seen from here.
     owed_since: Option<NaiveDateTime>,
     /// The quiet hours already named in the log as unreadable.
@@ -104,6 +116,7 @@ impl Nudger {
             woke_at: None,
             break_said: None,
             report_settled: None,
+            report_since: None,
             owed_since: None,
             named: Vec::new(),
         }
@@ -137,6 +150,11 @@ impl Nudger {
         if today.end.is_none() && nudge_away(&wanted, &today, now)? {
             return Ok(Some(AWAY));
         }
+        if wanted.report_unsent
+            && let Some(kind) = self.nudge_waiting(now)?
+        {
+            return Ok(Some(kind));
+        }
         if wanted.report_unsent && self.nudge_report(&config, now.date()).await? {
             return Ok(Some(REPORT));
         }
@@ -159,6 +177,83 @@ impl Nudger {
             return Ok(Some("break"));
         }
         Ok(None)
+    }
+
+    /// Says what became of a report that was sent with SiServer out of reach.
+    ///
+    /// That it went is the one worth the toast most: whoever sent it has had
+    /// it on their mind since.
+    fn nudge_waiting(&mut self, now: NaiveDateTime) -> Result<Option<&'static str>> {
+        let outbox = ReportOutbox::new()?;
+        // All of them in one: after a week away there is one for each day.
+        let mut given = Nudges::new()?;
+        let about = |gone: &Waiting| format!("{} {}", gone.report.name(), gone.queued_at);
+        let mut gone = Vec::new();
+        for report in outbox.went_since(now - WEEK_IS_NEWS)? {
+            if !given.given(REPORT_WENT, &about(&report))? {
+                gone.push(report);
+            }
+        }
+        if let Some((last, others)) = gone.split_last() {
+            for other in others {
+                given.give(REPORT_WENT, &about(other))?;
+            }
+            let at = last.sent_at.unwrap_or(now).format("%H:%M");
+            let (title, body) = if others.is_empty() {
+                (
+                    format!("The report of {} has gone", last.report.name()),
+                    format!("SiServer took it at {at}. Nothing is left to send by hand."),
+                )
+            } else {
+                let names: Vec<String> = gone.iter().map(|gone| gone.report.name()).collect();
+                (
+                    format!("{} reports have gone", gone.len()),
+                    format!("SiServer took them at {at}: {}.", names.join("; ")),
+                )
+            };
+            return Ok(say_once(REPORT_WENT, &about(last), &title, &body, &[])?.then_some(REPORT_WENT));
+        }
+
+        let (held, trying): (Vec<_>, Vec<_>) = outbox.waiting()?.into_iter().partition(|waiting| waiting.held);
+        for waiting in held {
+            let said = say_once(
+                REPORT_HELD,
+                &format!("{} {} {}", waiting.report.name(), waiting.queued_at, waiting.why),
+                &format!("The report of {} waits for you", waiting.report.name()),
+                &format!(
+                    "{}. `{}` sends it.",
+                    waiting.why.trim_end_matches('.'),
+                    report_due::command_for(waiting.report, now.date())
+                ),
+                &[],
+            )?;
+            if said {
+                return Ok(Some(REPORT_HELD));
+            }
+        }
+
+        let Some(longest) = trying.iter().min_by_key(|waiting| waiting.queued_at) else {
+            self.report_since = None;
+            return Ok(None);
+        };
+        if now - *self.report_since.get_or_insert(now) < REPORT_TRIED_FOR {
+            return Ok(None);
+        }
+        let title = match trying.len() {
+            1 => format!("The report of {} has not gone yet", longest.report.name()),
+            n => format!("{n} reports have not gone yet"),
+        };
+        let said = say_once(
+            REPORT_WAITS,
+            &format!("{} {}", longest.queued_at, now.date()),
+            &title,
+            &format!(
+                "SiServer cannot be reached: {}. It goes by itself once it can.",
+                longest.why.trim_end_matches('.')
+            ),
+            &[],
+        )?;
+        Ok(said.then_some(REPORT_WAITS))
     }
 
     async fn nudge_report(&mut self, config: &Config, today: NaiveDate) -> Result<bool> {
@@ -303,6 +398,10 @@ fn unsent_day(today: NaiveDate, si: bool) -> Result<Option<NaiveDate>> {
     let Some(last) = report_due::last_worked(today)? else {
         return Ok(None);
     };
+    // Sent, and on its way: that has a toast of its own.
+    if ReportOutbox::new()?.find(Report::Day(last.date))?.is_some() {
+        return Ok(None);
+    }
     Ok(report_due::is_owed(last.date, si)?.then_some(last.date))
 }
 

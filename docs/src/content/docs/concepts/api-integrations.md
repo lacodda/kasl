@@ -151,6 +151,9 @@ kasl report --send
 kasl report --month
 ```
 
+With SiServer out of reach the report waits here and the watcher sends it later:
+see [When SiServer cannot be reached](/reference/report/#when-siserver-cannot-be-reached).
+
 Authentication is two-staged: kasl signs in against the LDAP endpoint, exchanges
 the result for a bearer token, and caches the session id as `.si_session_id`.
 The same session also supplies the company's rest days, which `kasl sum` counts

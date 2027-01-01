@@ -23,6 +23,7 @@ use kasl::db::inbox::{Inbox, InboxUpsert};
 use kasl::db::migrations::MigrationManager;
 use kasl::db::pauses::Pauses;
 use kasl::db::report_deliveries::{ReportDeliveries, SI};
+use kasl::db::report_outbox::{Report, ReportOutbox};
 use kasl::db::server_days::ServerDays;
 use kasl::db::server_outbox::ServerOutbox;
 use kasl::db::tasks::Tasks;
@@ -781,4 +782,80 @@ async fn days_that_do_not_get_through_are_said_after_a_day_and_an_hour_of_trying
     nudger.look(noon + Duration::minutes(60)).await.unwrap();
     nudger.look(noon + Duration::minutes(61)).await.unwrap();
     assert_eq!(desk.titles(), [format!("{} has not reached the team server", friday.format("%A, %B %-d"))]);
+}
+
+#[serial]
+#[tokio::test]
+async fn a_report_that_waited_for_siserver_says_when_it_has_gone() {
+    let desk = Desk::new();
+    with_siserver(NotificationsConfig {
+        report_unsent: true,
+        ..silent()
+    });
+    let noon = now().date().and_hms_opt(12, 0, 0).unwrap();
+    workday(noon.date(), noon - Duration::hours(3), None);
+    let yesterday = noon.date() - Duration::days(1);
+    let evening = yesterday.and_hms_opt(18, 0, 0).unwrap();
+    workday(yesterday, yesterday.and_hms_opt(9, 0, 0).unwrap(), Some(evening));
+    let outbox = ReportOutbox::new().unwrap();
+    let report = Report::Day(yesterday);
+    outbox.wait(report, "connection refused", evening).unwrap();
+    let named = yesterday.format("%A, %B %-d").to_string();
+
+    // On its way is not "not sent", and half an hour is given to the VPN.
+    let mut nudger = nudger();
+    nudger.look(noon).await.unwrap();
+    nudger.look(noon + Duration::minutes(29)).await.unwrap();
+    assert!(desk.titles().is_empty(), "{:?}", desk.titles());
+    nudger.look(noon + Duration::minutes(30)).await.unwrap();
+    nudger.look(noon + Duration::minutes(31)).await.unwrap();
+    assert_eq!(desk.titles(), [format!("The report of {named} has not gone yet")]);
+    assert_eq!(
+        desk.toasts()[0]["body"],
+        "SiServer cannot be reached: connection refused. It goes by itself once it can."
+    );
+
+    outbox.went(report, noon + Duration::minutes(40)).unwrap();
+    ReportDeliveries::new().unwrap().record(yesterday, SI).unwrap();
+    nudger.look(noon + Duration::minutes(41)).await.unwrap();
+    nudger.look(noon + Duration::minutes(42)).await.unwrap();
+    assert_eq!(desk.titles()[1..], [format!("The report of {named} has gone")]);
+    assert_eq!(desk.toasts()[1]["body"], "SiServer took it at 12:40. Nothing is left to send by hand.");
+
+    // Two at once, and one toast for both.
+    let before = yesterday - Duration::days(1);
+    let month = Report::Month(NaiveDate::from_ymd_opt(2026, 11, 1).unwrap());
+    for report in [Report::Day(before), month] {
+        outbox.wait(report, "connection refused", evening).unwrap();
+        outbox.went(report, noon + Duration::minutes(50)).unwrap();
+    }
+    nudger.look(noon + Duration::minutes(51)).await.unwrap();
+    nudger.look(noon + Duration::minutes(52)).await.unwrap();
+    assert_eq!(desk.titles()[2..], ["2 reports have gone"]);
+    let both = format!("SiServer took them at 12:50: {}; November 2026.", before.format("%A, %B %-d"));
+    assert_eq!(desk.toasts()[2]["body"], both);
+}
+
+#[serial]
+#[tokio::test]
+async fn a_report_that_needs_somebody_says_so_at_once_and_once() {
+    let desk = Desk::new();
+    with_siserver(NotificationsConfig {
+        report_unsent: true,
+        ..silent()
+    });
+    workday(now().date(), now() - Duration::minutes(10), None);
+    let yesterday = now().date() - Duration::days(1);
+    let evening = yesterday.and_hms_opt(18, 0, 0).unwrap();
+    let outbox = ReportOutbox::new().unwrap();
+    outbox.hold(Report::Day(yesterday), "SiServer refused the stored password", evening).unwrap();
+
+    let mut nudger = nudger();
+    nudger.look(now()).await.unwrap();
+    nudger.look(now()).await.unwrap();
+    assert_eq!(desk.titles(), [format!("The report of {} waits for you", yesterday.format("%A, %B %-d"))]);
+    assert_eq!(
+        desk.toasts()[0]["body"],
+        "SiServer refused the stored password. `kasl report --last --send` sends it."
+    );
 }

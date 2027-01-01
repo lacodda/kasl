@@ -83,7 +83,8 @@ kasl morning --json
     "work_seconds": 27020,
     "ended_at": "2026-12-29T17:45:20",
     "closed": false,
-    "report_owed": true
+    "report_owed": true,
+    "report_waits": null
   },
   "open_tasks": [
     { "id": 92, "name": "ORBIT-455 Signal strength history", "completeness": 25 }
@@ -101,7 +102,7 @@ kasl morning --json
 ```
 
 Shortened here: `last_day` holds every field of [`kasl report
---json`](/reference/report/#json-output) besides its own three, a task is what
+--json`](/reference/report/#json-output) besides its own four, a task is what
 [`kasl task list --json`](/reference/task/#json-output) prints, an issue what
 [`kasl inbox list --json`](/reference/inbox/#json-output) does, and `week` is
 [`kasl week --json`](/reference/week/#json-output).
@@ -111,6 +112,10 @@ Shortened here: `last_day` holds every field of [`kasl report
   asks for.
 - `last_day`: `null` at the very beginning of the record. `ended_at` is the end on
   record, or the last activity seen on a day that has none - `closed` tells which.
+  `report_owed` is whether the report has somewhere to go and has reached none of
+  it. `report_waits` is set when it was sent and [SiServer could not be
+  reached](/reference/report/#when-siserver-cannot-be-reached): `since` when, the
+  `because`, and `needs_you` when it will not go by itself.
 - `inbox.since`: the moment the last day ended; a week back when there was none.
 
 ## Examples

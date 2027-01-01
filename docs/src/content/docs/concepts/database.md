@@ -279,6 +279,25 @@ CREATE TABLE report_deliveries (
 - `channel` is `si` for SiServer, `plugin:NAME` for a plugin, or `unknown` for a day recorded before this table existed: nothing is known about those, so nobody is asked whether they were sent.
 - The watcher reads it for the [toast about an unsent report](/reference/watch/#the-days-own-toasts). What was sent is not kept - the day itself is.
 
+#### `report_outbox`
+Reports SiServer [could not be reached for](/reference/report/#when-siserver-cannot-be-reached):
+```sql
+CREATE TABLE report_outbox (
+    kind TEXT NOT NULL,
+    date DATE NOT NULL,
+    queued_at TIMESTAMP NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    last_error TEXT NOT NULL,
+    held INTEGER NOT NULL DEFAULT 0,
+    sent_at TIMESTAMP,
+    PRIMARY KEY (kind, date)
+);
+```
+
+- `kind` is `day` or `month`, a month filed under its first day. The report itself is not here: it is put together when it goes.
+- `held` is 1 for one that waits for a person rather than for the network.
+- `sent_at` is set when a report went by itself, for the toast that says so. One sent by hand leaves no row.
+
 #### `nudges`
 Which of the [day's own toasts](/reference/watch/#the-days-own-toasts) were already shown, so a restarted watcher does not repeat them:
 ```sql
@@ -290,7 +309,7 @@ CREATE TABLE nudges (
 );
 ```
 
-- `kind` is `day-open`, `report` or `week`; `about` is the day, or the week's Monday. The suggestion to take a break is not here: it is about the stretch going on now, and the watcher counts that itself.
+- `kind` is what the toast is about, `day-open`, `report` or `week` among them; `about` is the day, or the week's Monday. The suggestion to take a break is not here: it is about the stretch going on now, and the watcher counts that itself.
 
 #### `calendar_days`
 The holidays, short days and worked weekends of an imported [calendar](/reference/calendar/):
@@ -407,6 +426,7 @@ Schema history, in order:
 27. `calendar` - `calendar_days` and `days_off`
 28. `day_notes`
 29. `server_days` - `server_days`, and `asked` on `server_outbox`
+30. `report_outbox`
 
 Each migration runs inside a transaction; a failure rolls back that migration.
 
