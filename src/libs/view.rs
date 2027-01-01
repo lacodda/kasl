@@ -38,7 +38,8 @@ use crate::db::templates::TaskTemplate;
 use crate::db::workdays::Workday;
 use crate::libs::anon;
 use crate::libs::calendar::Calendar;
-use crate::libs::formatter::{format_duration, terminal_cols};
+use crate::libs::copies::{Copy, Holds};
+use crate::libs::formatter::{format_duration, format_size, terminal_cols};
 use crate::libs::messages::Message;
 use crate::libs::output;
 use crate::libs::pause::Pause;
@@ -47,7 +48,7 @@ use crate::libs::summary::{DailySummary, Summary};
 use crate::libs::week::Week;
 use crate::msg_print;
 use anyhow::Result;
-use chrono::{Duration, NaiveDate, TimeDelta};
+use chrono::{Duration, Local, NaiveDate, TimeDelta};
 use prettytable::{Cell, Row, Table, row};
 use std::collections::HashMap;
 use unicode_width::UnicodeWidthStr;
@@ -230,6 +231,27 @@ impl View {
             table.add_row(row![dates, days, kind, note]);
         }
         output::print_table(row!["DATE", "DAY", "KIND", "NOTE"], table);
+        Ok(())
+    }
+
+    /// Displays the copies of the database, the newest first: what to call
+    /// each, when it was taken and what it holds - and why, when it is not the
+    /// day's.
+    pub fn copies(copies: &[(Copy, Option<Holds>)]) -> Result<()> {
+        let mut table = Table::new();
+        for (copy, holds) in copies {
+            let taken = copy.taken_at.with_timezone(&Local).format("%Y-%m-%d %H:%M");
+            let (days, last, tasks) = match holds {
+                Some(holds) => (
+                    holds.days.to_string(),
+                    holds.last_day.map(|day| day.to_string()).unwrap_or_default(),
+                    holds.tasks.to_string(),
+                ),
+                None => Default::default(),
+            };
+            table.add_row(row![copy.stamp(), taken, r->days, last, r->tasks, r->format_size(copy.bytes), copy.why.words()]);
+        }
+        output::print_table(row!["COPY", "TAKEN", "DAYS", "LAST DAY", "TASKS", "SIZE", "NOTE"], table);
         Ok(())
     }
 

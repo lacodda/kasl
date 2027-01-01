@@ -17,11 +17,13 @@
 //! # }
 //! ```
 
+use crate::libs::copies;
 use crate::libs::messages::Message;
 use crate::libs::output::{self, Kind};
 use crate::{msg_debug, msg_error};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::{Connection, Transaction, params};
+use std::path::Path;
 
 /// Says how an upgrade is going, beside the output - see [`output::emit_aside`].
 ///
@@ -793,6 +795,16 @@ impl MigrationManager {
         // Said beside the output: the first run after an upgrade may be a
         // prompt reading kasl status, or a pipe reading rows.
         progress(Kind::Info, Message::MigrationsFound(pending.len()));
+
+        // There is no way back from a migration but a copy, so without one
+        // the schema stays as it is (ADR 0032). A demo has nothing to lose.
+        if !made_now
+            && !crate::libs::demo::active()
+            && let Some(file) = conn.path().filter(|file| !file.is_empty())
+        {
+            let copy = copies::before_upgrade(Path::new(file), latest_version()).context("the database is not upgraded: no copy of it could be kept")?;
+            progress(Kind::Info, Message::BackupBeforeUpgrade(copy.path.display().to_string()));
+        }
 
         // Execute all pending migrations within a single transaction
         let tx = conn.transaction()?;

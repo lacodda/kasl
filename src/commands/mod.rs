@@ -13,6 +13,7 @@
 //! ```
 
 pub mod autostart;
+pub mod backup;
 pub mod calendar;
 pub mod config;
 pub mod day;
@@ -32,6 +33,7 @@ pub mod pause;
 pub mod pauses;
 pub mod plugin;
 pub mod report;
+pub mod restore;
 pub mod server;
 pub mod standup;
 pub mod status;
@@ -252,6 +254,20 @@ enum Commands {
     #[command(about = "Put back what the last remove command took away")]
     Undo(undo::UndoArgs),
 
+    /// Keep a copy of the database, now
+    ///
+    /// The watcher keeps one a day by itself, and so does kasl before a newer
+    /// version changes the schema; this takes one by hand. `--list` shows them.
+    #[command(about = "Keep a copy of the database now, or list the ones there are")]
+    Backup(backup::BackupArgs),
+
+    /// Put a copy of the database back
+    ///
+    /// Lists the copies, or puts the one named in the database's place. What
+    /// was there is kept among the copies, so a restore can be taken back.
+    #[command(about = "Put a copy of the database back, and keep what was there")]
+    Restore(restore::RestoreArgs),
+
     /// Try kasl on eight invented weeks
     ///
     /// Builds a demo - weekdays of work, pauses, tasks and an inbox, ending
@@ -429,6 +445,30 @@ impl Cli {
         !matches!(self.command, Commands::Status(_) | Commands::ToastAction(_))
     }
 
+    /// Whether this run may take the day's copy of the database, when the day
+    /// has none yet.
+    ///
+    /// The watcher takes it where one runs; this is for a day without one.
+    /// Not before a prompt's line or behind a toast's button, which have no
+    /// time for it, not where the run is a server of hours, and not where the
+    /// copies are the subject already.
+    pub fn may_keep_the_days_copy(&self) -> bool {
+        if demo_lib::active() {
+            return false;
+        }
+        !matches!(
+            self.command,
+            Commands::Status(_)
+                | Commands::ToastAction(_)
+                | Commands::Mcp
+                | Commands::Completions { .. }
+                | Commands::Demo(_)
+                | Commands::Doctor(_)
+                | Commands::Backup(_)
+                | Commands::Restore(_)
+        )
+    }
+
     /// Whether this run ends with a line about a watcher that is not running.
     ///
     /// Not where the watcher is the subject already: `watch` starts and stops
@@ -501,6 +541,8 @@ impl Cli {
             Commands::Day(args) => day::cmd(args),
             Commands::Calendar(args) => calendar::cmd(args),
             Commands::Undo(args) => undo::cmd(args),
+            Commands::Backup(args) => backup::cmd(args),
+            Commands::Restore(args) => restore::cmd(args),
             Commands::Completions { shell } => {
                 use clap::CommandFactory;
                 use std::io::Write;
@@ -543,6 +585,9 @@ impl Commands {
             Commands::Server(_) => Some("the demo's days are invented and go to no team server: run `kasl server` without `demo`"),
             Commands::SelfUpdate => Some("there is nothing of the demo's to update: run `kasl self-update` without `demo`"),
             Commands::ToastAction(_) => Some("the demo shows no toasts"),
+            Commands::Backup(_) | Commands::Restore(_) => {
+                Some("the demo's days are invented and made anew each day: run `kasl backup` and `kasl restore` without `demo`")
+            }
             Commands::Doctor(_) => Some("the doctor examines this machine's kasl, and the demo's days are invented: run `kasl doctor` without `demo`"),
             _ => None,
         }

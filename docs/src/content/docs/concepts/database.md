@@ -407,26 +407,20 @@ sqlite3 kasl.db "SELECT * FROM migrations ORDER BY version;"
 
 ## Data Management
 
-### Backup
+### Copies
 
-Create database backups:
+kasl keeps copies of the database by itself, in `copies` beside it: one a day, and one before every change of the schema. See [`backup`](/reference/backup/) for how long each is kept and how to have them in a second folder, and [ADR 0032](https://github.com/lacodda/kasl/blob/main/docs/adr/0032-copies-of-the-database.md) for why it is done this way.
+
 ```bash
-# Copy database file
-cp ~/.local/share/lacodda/kasl/kasl.db kasl_backup.db
+# Take one now
+kasl backup
 
-# Export data
-kasl export all --format json --output backup.json
+# See them, and put one back
+kasl restore
+kasl restore latest
 ```
 
-### Restore
-
-Restore from backup:
-```bash
-# Replace database file
-cp kasl_backup.db ~/.local/share/lacodda/kasl/kasl.db
-```
-
-There is no `kasl import` command. A JSON export from `kasl export all` is for reading or archiving outside kasl, not for reloading back into the database - restoring means replacing the `.db` file itself.
+`kasl.db` itself can be copied while nothing writes it, but not safely while a watcher does; `kasl backup` makes a whole copy either way. A JSON export from `kasl export all` is for reading outside kasl, not for loading back: [`kasl import`](/reference/import/) reads the exports of other trackers.
 
 ### Cleanup
 
@@ -493,8 +487,8 @@ sqlite3 kasl.db "PRAGMA integrity_check;"
 # Recover if possible
 sqlite3 kasl.db ".recover" | sqlite3 kasl_recovered.db
 
-# Restore from backup
-cp kasl_backup.db kasl.db
+# Put the newest copy back; the damaged file is kept
+kasl restore latest
 ```
 
 ### Debug Database

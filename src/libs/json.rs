@@ -467,6 +467,80 @@ pub struct Trash {
     pub removals: Vec<Removal>,
 }
 
+/// One copy of the database.
+#[derive(Debug, Serialize)]
+pub struct BackupCopy {
+    /// What `kasl restore` takes for it.
+    pub name: String,
+    pub path: String,
+    #[serde(serialize_with = "moment::local")]
+    pub taken_at: NaiveDateTime,
+    /// What it was made for: `kept`, `before_upgrade`, `before_restore` or
+    /// `damaged`.
+    pub reason: &'static str,
+    pub schema: u32,
+    pub size_bytes: u64,
+    /// How many workdays are in it; `null`, as the two after it, when the file
+    /// does not read.
+    pub days: Option<u32>,
+    pub last_day: Option<NaiveDate>,
+    pub tasks: Option<u32>,
+}
+
+impl BackupCopy {
+    pub fn new(copy: &crate::libs::copies::Copy, holds: Option<&crate::libs::copies::Holds>) -> Self {
+        BackupCopy {
+            name: copy.stamp(),
+            path: copy.path.display().to_string(),
+            taken_at: copy.taken_at.with_timezone(&Local).naive_local(),
+            reason: copy.why.as_str(),
+            schema: copy.schema,
+            size_bytes: copy.bytes,
+            days: holds.map(|holds| holds.days),
+            last_day: holds.and_then(|holds| holds.last_day),
+            tasks: holds.map(|holds| holds.tasks),
+        }
+    }
+}
+
+/// The copies of the database, the newest first: `kasl backup --list` and
+/// `kasl restore` with no copy named.
+#[derive(Debug, Serialize)]
+pub struct Backups {
+    pub folder: String,
+    /// `backup.folder` of the config.
+    pub second_folder: Option<String>,
+    pub copies: Vec<BackupCopy>,
+}
+
+/// The copy `kasl backup` took.
+#[derive(Debug, Serialize)]
+pub struct Backup {
+    pub taken: BackupCopy,
+    /// The second folder, when the config names one.
+    pub second: Option<SecondCopy>,
+    /// The names of the files that had their time and were removed.
+    pub removed: Vec<String>,
+}
+
+/// Whether the second folder got the copy.
+#[derive(Debug, Serialize)]
+pub struct SecondCopy {
+    pub folder: String,
+    /// Why it did not; `null` when it did.
+    pub error: Option<String>,
+}
+
+/// What `kasl restore COPY` did, or with `--check` found.
+#[derive(Debug, Serialize)]
+pub struct Restore {
+    pub copy: BackupCopy,
+    /// `false` for `--check`, which changes nothing.
+    pub restored: bool,
+    /// The database as it was before.
+    pub kept: Option<BackupCopy>,
+}
+
 /// One tag.
 #[derive(Debug, Serialize)]
 pub struct Tag {

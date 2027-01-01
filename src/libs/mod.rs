@@ -24,6 +24,7 @@ pub mod by_hand;
 pub mod calendar;
 pub mod clock;
 pub mod config;
+pub mod copies;
 pub mod daemon;
 pub mod data_storage;
 pub mod day_delivery;

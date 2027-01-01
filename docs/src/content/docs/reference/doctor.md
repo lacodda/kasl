@@ -144,14 +144,17 @@ working order. The exit code is the one the checklist taken afterwards earns.
 ### Database
 
 - **file** - `kasl.db` opens. It is opened read-only: the doctor looks, and a
-  database a newer kasl wrote must not be touched by an older one.
+  database a newer kasl wrote must not be touched by an older one. A database
+  that is gone while there are copies of it is a problem; `kasl restore latest`
+  brings it back.
 - **schema** - its schema version is the one this kasl writes. An older one is
   only information: kasl upgrades it the next time it opens it. A newer one is
   a problem - a newer kasl wrote it - and the fix is the update command.
 - **integrity** - SQLite's own `PRAGMA integrity_check`. Damage is a problem.
-  Damage only in indexes is rebuilt by `kasl doctor --fix`; elsewhere, copy
-  the file aside first, then restore a backup or salvage what reads with
-  `sqlite3 kasl.db .recover`.
+  Damage only in indexes is rebuilt by `kasl doctor --fix`; elsewhere
+  [`kasl restore latest`](/reference/restore/) puts the newest copy back and
+  keeps the damaged file, out of which `sqlite3 kasl.db .recover` may still
+  read what the copy has not got.
 - **foreign_keys** - every row points at rows that exist
   (`PRAGMA foreign_key_check`); broken references are counted by table.
 - **space** - how much of the file is free pages, left behind by what was
@@ -164,6 +167,12 @@ working order. The exit code is the one the checklist taken afterwards earns.
 - **pause_times** - only when there are some: open pauses whose start is not a
   time, by id. A warning: no report shows them and nothing can close them.
   `kasl pauses remove ID` takes one out.
+- **copies** - how many [copies](/reference/backup/) of it there are, and how
+  old the newest is. One is taken on every day kasl is used, so from a week it
+  is a warning.
+- **second_copies** - only when something is wrong with the
+  [second folder](/reference/backup/#a-second-folder): it is not there, or the
+  newest copy in it is a week old.
 
 ### Config
 

@@ -116,6 +116,14 @@ destructive command doesn't get to assume "yes" just because nobody could say
 days, and [`kasl undo`](/reference/undo/) puts the latest removal back -
 `kasl undo --json` says what it returned.
 
+### `restore`
+
+```bash
+kasl restore latest --yes --json
+```
+
+Without `--yes` it refuses here as the others do. `kasl backup` asks nothing.
+
 ### `day edit`
 
 ```bash

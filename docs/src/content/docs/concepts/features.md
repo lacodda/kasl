@@ -259,6 +259,10 @@ Taking an inbox issue can start it in Jira, finishing its task offers to close o
 
 `kasl undo` puts back the task, pause, tag or template the last remove command deleted - tags and all - for thirty days.
 
+## Copies Nobody Has To Remember
+
+The days are in one file, so kasl [copies it](/reference/backup/) once a day and before every upgrade of its schema, keeps the copies for up to half a year, thinner as they age, and puts them in a second folder too when you name one. [`kasl restore`](/reference/restore/) lists them and puts one back, and keeps what was there.
+
 ## Honest Numbers
 
 kasl records absences rather than inventing them, and says so when a day falls below your reporting threshold. Reports go where they need to: one command files the day or the month to your corporate API, and exports cover CSV, JSON and Excel, hourly breakdown included.

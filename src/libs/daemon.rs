@@ -187,6 +187,8 @@ pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
     // Toast buttons are answered on their own, much faster cadence: this is
     // the task that makes the watcher the one that receives a click.
     let mut mailbox = tokio::spawn(crate::libs::inbox::run_mailbox_watcher());
+    // The database is the only place the days are in: a copy of it each day.
+    let mut copies = tokio::spawn(crate::libs::copies::run());
 
     let outcome = tokio::select! {
         result = &mut monitor_task => match result {
@@ -202,6 +204,7 @@ pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
         result = &mut pulse => Err(part_ended("pulse", result.err())),
         result = &mut nudges => Err(part_ended("day's nudges", result.err())),
         result = &mut hotkey => Err(part_ended("hotkey", result.err())),
+        result = &mut copies => Err(part_ended("daily copies", result.err())),
         _ = stop => {
             msg_info!(Message::MonitorShuttingDown);
             Ok(())
@@ -214,6 +217,7 @@ pub async fn run_watcher(stop: impl Future<Output = ()>) -> Result<()> {
     pulse.abort();
     nudges.abort();
     hotkey.abort();
+    copies.abort();
     outcome
 }
 

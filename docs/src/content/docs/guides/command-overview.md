@@ -35,6 +35,8 @@ kasl provides a comprehensive set of commands for work activity tracking, task m
 - **[`import`](/reference/import/)** - Bring in the history of Toggl Track or Clockify from a CSV export
 - **[`pauses`](/reference/pauses/)** - View pauses and record ones the monitor missed
 - **[`undo`](/reference/undo/)** - Put back what the last remove command took away: a task, a pause, a tag or a template
+- **[`backup`](/reference/backup/)** - Keep a copy of the database now, and see the ones kasl keeps by itself
+- **[`restore`](/reference/restore/)** - Put a copy of the database back, and keep what was there
 
 ### Incoming work
 
@@ -189,13 +191,15 @@ Commands for application configuration and maintenance:
 - `server` - Connection to a team server, the queue of days owed to it, the live pulse, and its privacy manifest
 - `autostart` - System integration
 - `self-update` - Application updates
+- `backup` - Copies of the database: one now, and the ones kasl keeps by itself
+- `restore` - A copy put back in the database's place
 
 ## Output for scripts and logs
 
 - **`--json`**, on every command that prints data (`report`, `week`, `sum`, `status`,
   `pauses list`, `task list`/`show`, `tag`, `template`, `inbox list`/`show`/`rules`,
   `server status`/`queue`/`pulse`/`manifest`, `autostart status`,
-  `config show`/`get`/`check`, `undo`): one JSON
+  `config show`/`get`/`check`, `undo`, `backup`, `restore`): one JSON
   document on stdout, everything else on stderr.
 - **`--plain`**, on every command: the same output without colour, emoji or
   blank padding, and tables as tab-separated lines that are never cut to the

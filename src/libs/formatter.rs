@@ -254,6 +254,15 @@ pub fn wrap_to_width(s: &str, max_width: usize) -> String {
     lines.join("\n")
 }
 
+/// A file size the way a person reads it: `42 KB`, `1.4 MB`.
+pub fn format_size(bytes: u64) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1_048_576 => format!("{:.0} KB", bytes as f64 / 1024.0),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

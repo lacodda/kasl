@@ -100,7 +100,14 @@ pub fn run() -> std::process::ExitCode {
             if cli.may_check_for_updates() && !style.json && std::io::IsTerminal::is_terminal(&std::io::stdout()) {
                 libs::update::Updater::show_update_notification().await;
             }
+            let keep_the_days_copy = cli.may_keep_the_days_copy();
             cli.dispatch().await?;
+            // After the answer, so that nothing waits for it, and quietly:
+            // the command was not about it, and `kasl doctor` says how old the
+            // newest copy is.
+            if keep_the_days_copy && let Err(error) = libs::copies::daily() {
+                tracing::warn!("The day's copy of the database was not taken: {error:#}");
+            }
             // Last, so it is the line left on screen: a watcher that is not
             // running is a day that is not being recorded.
             if tell_about_the_watcher {

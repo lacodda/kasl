@@ -41,7 +41,9 @@ use crate::db::pauses::Pauses;
 use crate::db::server_outbox::ServerOutbox;
 use crate::db::server_pulse::ServerPulse;
 use crate::libs::config::{Config, KaslServerConfig, keys, schema};
+use crate::libs::copies::{self, Copy, Why};
 use crate::libs::data_storage::DataStorage;
+use crate::libs::formatter::format_size;
 use crate::libs::watcher_record::{self, Absence, Record, when};
 use crate::libs::{autostart, daemon, install, json, plugin, prompt, pulse};
 use crate::libs::{
@@ -49,7 +51,7 @@ use crate::libs::{
     output::{self, Format},
 };
 use anyhow::{Result, bail};
-use chrono::{NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use clap::Args;
 use std::path::Path;
 use std::time::Duration;
@@ -93,6 +95,10 @@ const VACUUM_AT_BYTES: u64 = 1024 * 1024;
 
 /// ...and at least this share of the file.
 const VACUUM_AT_SHARE: f64 = 0.2;
+
+/// A copy of the database this many days old is not a day's copy any more: a
+/// long weekend is less.
+const OLD_COPY_DAYS: i64 = 7;
 
 /// How a check came out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -462,8 +468,8 @@ async fn run_repair(repair: &Repair) -> Result<String> {
             let after = file_size(&path);
             Ok(format!(
                 "Gave back {}: the database is {} now",
-                size_in_words(before.saturating_sub(after)),
-                size_in_words(after)
+                format_size(before.saturating_sub(after)),
+                format_size(after)
             ))
         }
         Repair::Reindex => {
@@ -652,6 +658,10 @@ fn database_checks() -> Vec<Check> {
         Err(error) => return vec![Check::problem(DATABASE, "file", format!("The data directory cannot be used: {error:#}"))],
     };
     if !path.exists() {
+        // Copies with nothing they are copies of: it was there, and is not.
+        if copies::list().is_ok_and(|copies| !copies.is_empty()) {
+            return vec![Check::problem(DATABASE, "file", format!("{} is gone; there are copies of it", path.display())).fix("kasl restore latest")];
+        }
         return vec![Check::info(DATABASE, "file", "No database yet - the watcher makes one on its first day").fix("kasl watch")];
     }
     let size = file_size(&path);
@@ -663,7 +673,7 @@ fn database_checks() -> Vec<Check> {
     };
     let _ = conn.busy_timeout(Duration::from_secs(3));
 
-    let mut checks = vec![Check::ok(DATABASE, "file", format!("{} ({})", path.display(), size_in_words(size)))];
+    let mut checks = vec![Check::ok(DATABASE, "file", format!("{} ({})", path.display(), format_size(size)))];
     checks.push(schema_check(migrations::get_db_version(&conn).unwrap_or(0), migrations::latest_version()));
     checks.push(match rows_of(&conn, "PRAGMA integrity_check(20)") {
         Ok(rows) => integrity_check(&rows),
@@ -687,7 +697,56 @@ fn database_checks() -> Vec<Check> {
         }
         Err(error) => checks.push(Check::warning(DATABASE, "pauses", format!("The open pauses could not be read: {error:#}"))),
     }
+    checks.push(copies_check(copies::list(), Utc::now()));
+    checks.extend(copies::second_folder().and_then(|folder| second_folder_check(&folder)));
     checks
+}
+
+/// How old the newest copy of the database is.
+///
+/// One a day is taken while kasl is used at all, so one that is days old means
+/// the taking fails - or a machine that was off, which the next command mends.
+fn copies_check(copies: Result<Vec<Copy>>, now: DateTime<Utc>) -> Check {
+    let copies = match copies {
+        Ok(copies) => copies,
+        Err(error) => return Check::warning(DATABASE, "copies", format!("The copies of the database could not be listed: {error:#}")),
+    };
+    let Some(newest) = copies.iter().find(|copy| copy.why != Why::Damaged) else {
+        return Check::info(DATABASE, "copies", "No copy of it yet - the watcher takes one a day").fix("kasl backup");
+    };
+    let age = now - newest.taken_at;
+    let said = format!(
+        "{} of it kept, the newest {} old",
+        if copies.len() == 1 {
+            "1 copy".to_string()
+        } else {
+            format!("{} copies", copies.len())
+        },
+        pulse::format_ago(age.num_seconds())
+    );
+    match age.num_days() >= OLD_COPY_DAYS {
+        true => Check::warning(DATABASE, "copies", said).fix("kasl backup"),
+        false => Check::ok(DATABASE, "copies", said),
+    }
+}
+
+/// Whether the second folder has the copies; nothing when it has a fresh one.
+fn second_folder_check(folder: &Path) -> Option<Check> {
+    let problem = |said: String| {
+        Some(Check::warning(DATABASE, "second_copies", said).fix("kasl backup, once the folder is there; `kasl config set backup.folder FOLDER` names another"))
+    };
+    if !folder.is_dir() {
+        return problem(format!("The second folder for the copies is not there: {}", folder.display()));
+    }
+    match copies::list_in(folder).ok().and_then(|copies| copies.into_iter().next()) {
+        Some(newest) if (Utc::now() - newest.taken_at).num_days() < OLD_COPY_DAYS => None,
+        Some(newest) => problem(format!(
+            "The newest copy in {} is {} old",
+            folder.display(),
+            pulse::format_ago((Utc::now() - newest.taken_at).num_seconds())
+        )),
+        None => problem(format!("No copy has got to {} yet", folder.display())),
+    }
 }
 
 /// How much of the file is free pages, and whether a VACUUM is worth it.
@@ -698,18 +757,14 @@ fn space_check(size: u64, free: u64) -> Check {
             "space",
             format!(
                 "{} of the {} file is free space, which a VACUUM gives back",
-                size_in_words(free),
-                size_in_words(size)
+                format_size(free),
+                format_size(size)
             ),
         )
         .fix("kasl doctor --fix")
         .repair(Repair::Vacuum);
     }
-    Check::ok(
-        DATABASE,
-        "space",
-        format!("{} of free space inside it - not worth a VACUUM", size_in_words(free)),
-    )
+    Check::ok(DATABASE, "space", format!("{} of free space inside it - not worth a VACUUM", format_size(free)))
 }
 
 /// Pauses a watcher that stopped mid-pause left open; nothing when there are none.
@@ -795,7 +850,7 @@ fn integrity_check(rows: &[String]) -> Check {
     )
     .detail(rows.join("\n"))
     .fix(format!(
-        "copy {DB_FILE_NAME} aside, then restore it from a backup, or salvage what reads with `sqlite3 {DB_FILE_NAME} .recover`"
+        "`kasl restore latest` puts the newest copy back and keeps this file; what is in it only, `sqlite3 {DB_FILE_NAME} .recover` may still read"
     ))
 }
 
@@ -830,15 +885,6 @@ fn rows_of(conn: &rusqlite::Connection, sql: &str) -> rusqlite::Result<Vec<Strin
         })
     })?;
     rows.collect()
-}
-
-/// A file size the way a person reads it.
-fn size_in_words(bytes: u64) -> String {
-    match bytes {
-        0..1024 => format!("{bytes} B"),
-        1024..1_048_576 => format!("{:.0} KB", bytes as f64 / 1024.0),
-        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
-    }
 }
 
 // --- the config -----------------------------------------------------------------------

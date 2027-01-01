@@ -1,5 +1,16 @@
 {
   "$defs": {
+    "BackupConfig": {
+      "additionalProperties": false,
+      "description": "The copies of the database: one a day beside it, and where else.",
+      "properties": {
+        "folder": {
+          "description": "A second folder the day's copy goes to: on another disk, or one a cloud\nclient syncs. It has to exist; the copies hold everything kasl records.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "HotkeysConfig": {
       "additionalProperties": false,
       "description": "The keys kasl's watcher hears whatever program is in front.",
@@ -534,6 +545,10 @@
     "$schema": {
       "description": "The schema this file follows. kasl writes it, so an editor checks every key.",
       "type": "string"
+    },
+    "backup": {
+      "$ref": "#/$defs/BackupConfig",
+      "description": "The copies of the database kasl keeps."
     },
     "hotkeys": {
       "$ref": "#/$defs/HotkeysConfig",

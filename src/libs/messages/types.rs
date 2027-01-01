@@ -923,6 +923,30 @@ The watcher keeps trying; `kasl server status` shows how it goes."
         renumbered_from: Option<i64>,
     },
 
+    // === COPIES OF THE DATABASE ===
+    #[display("Copied the database: {holds} ({size}).")]
+    BackupTaken { holds: String, size: String },
+    #[display("  {_0}")]
+    BackupPath(String),
+    #[display("The second folder did not get it: {_0}")]
+    BackupNotElsewhere(String),
+    #[display("{_0} older {} had {} time and {} gone.", if *_0 == 1 { "copy" } else { "copies" }, if *_0 == 1 { "its" } else { "their" }, if *_0 == 1 { "is" } else { "are" })]
+    BackupsRemoved(usize),
+    #[display("No copies yet: the watcher takes one a day, and `kasl backup` takes one now.")]
+    BackupsNone,
+    #[display("`kasl restore COPY` puts one back, `kasl restore latest` the newest; the database as it is now is kept with them.")]
+    BackupHowToRestore,
+    #[display("The database as it was is kept: {_0}")]
+    BackupBeforeUpgrade(String), // the copy's path
+    #[display("The copy of {taken} is whole: {holds}.")]
+    RestoreCheckPassed { taken: String, holds: String },
+    #[display("Put back the copy of {taken} ({holds}) in place of the database, {now}?")]
+    RestoreConfirm { taken: String, holds: String, now: String },
+    #[display("The database is the copy of {taken} now: {holds}.")]
+    Restored { taken: String, holds: String },
+    #[display("What was there before is kept: `kasl restore {_0}` takes this back.")]
+    RestoreKept(String), // the copy's moment, as `kasl restore` lists it
+
     // === ENCRYPTION/SECRET MESSAGES ===
 
     // === PROMPTS ===

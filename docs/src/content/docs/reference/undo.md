@@ -172,3 +172,4 @@ kasl task remove 3 --yes && ./sync.sh || kasl undo
 - [`tag`](/reference/tag/) - Removing a tag
 - [`template`](/reference/template/) - Removing a template
 - [`server`](/reference/server/) - The queue a restored day waits in
+- [`restore`](/reference/restore/) - The whole database as it was on another day

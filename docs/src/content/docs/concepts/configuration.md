@@ -298,6 +298,19 @@ the desktop's own shortcuts run `kasl pause --toggle`.
 `kasl config set hotkeys.pause …` restarts a running watcher, so the key works
 at once; `kasl config unset hotkeys.pause` gives it back.
 
+## Backup
+
+kasl keeps a [copy of the database](/reference/backup/) a day beside it, whatever
+is set here.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `folder` | none | A second folder every copy goes to as well: on another disk, or one a cloud client syncs. It has to exist |
+
+```bash
+kasl config set backup.folder "D:\Backups\kasl"
+```
+
 ## kasl-server
 
 The team server this machine reports to: its `url`, a `ca_certificate` when

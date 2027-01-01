@@ -271,6 +271,10 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hotkeys: Option<HotkeysConfig>,
 
+    /// The copies of the database kasl keeps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupConfig>,
+
     /// What each plugin has been told, by its name (`gitlab` for
     /// `kasl-plugin-gitlab`). A plugin is used because it is installed, not
     /// because it is listed here; this holds only its settings. Written by
@@ -474,6 +478,16 @@ pub struct HotkeysConfig {
     /// elsewhere the desktop's own shortcuts run `kasl pause --toggle`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pause: Option<String>,
+}
+
+/// The copies of the database: one a day beside it, and where else.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct BackupConfig {
+    /// A second folder the day's copy goes to: on another disk, or one a cloud
+    /// client syncs. It has to exist; the copies hold everything kasl records.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 /// A user-configured Jira custom field for inbox sync / display.

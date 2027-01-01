@@ -74,6 +74,8 @@ A kasl on any other target - an Intel Mac, Linux on arm64 - finds no archive of 
 
 There is exactly one backup, `kasl.bak`, sitting next to the binary. Each update overwrites it, so it always holds the version you were running immediately before the most recent update - never anything older. Restoring it is a manual copy over the current binary; nothing reverts automatically.
 
+The database is a matter of its own: a newer kasl may bring it to a schema the previous one cannot read. kasl keeps a [copy of the database](/reference/backup/) before it does, so going back to an older version is that binary and the copy marked `before schema N` in `kasl backup --list`.
+
 ## The `ka` alias
 
 Where the short alias is installed, `self-update` replaces it along with the main binary, so `ka` never answers to an older version than `kasl`. An update never adds the alias to an installation that does not have it - skipping it at install time (`KASL_NO_ALIAS=1`) stays skipped.
