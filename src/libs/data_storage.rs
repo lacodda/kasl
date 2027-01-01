@@ -97,9 +97,59 @@ impl DataStorage {
     /// # }
     /// ```
     pub fn get_path(&self, file_name: &str) -> Result<PathBuf> {
+        #[cfg(debug_assertions)]
+        if is_a_test(&std::env::current_exe().unwrap_or_default()) {
+            keep_tests_out(&self.base_path, &std::env::temp_dir());
+        }
         if !self.base_path.exists() {
             fs::create_dir_all(&self.base_path)?;
         }
         Ok(self.base_path.join(file_name))
+    }
+}
+
+/// Whether a program is one of cargo's test programs, by the hash it puts
+/// after their names and not after `kasl`.
+#[cfg(debug_assertions)]
+fn is_a_test(program: &Path) -> bool {
+    let name = program.file_stem().and_then(|name| name.to_str()).unwrap_or_default();
+    name.rsplit_once('-')
+        .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+/// Stops a test that was given no data directory of its own.
+///
+/// A test that opens the database reads `LOCALAPPDATA` or `HOME` as every run
+/// does, and one that forgot to set it was at the record of whoever ran it.
+#[cfg(debug_assertions)]
+fn keep_tests_out(base: &Path, temp: &Path) {
+    assert!(
+        base.starts_with(temp),
+        "this test would open the data directory of whoever runs it: point LOCALAPPDATA and HOME at a `TempDir` first"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_test_is_told_from_the_program() {
+        assert!(is_a_test(&std::env::current_exe().unwrap()));
+        assert!(is_a_test(Path::new("target/debug/deps/mcp-46c82caabfdabf5d.exe")));
+        for program in ["target/debug/kasl.exe", "bin/kasl", "bin/kasl-plugin-gitlab"] {
+            assert!(!is_a_test(Path::new(program)), "{program}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "data directory of whoever runs it")]
+    fn a_test_without_a_directory_of_its_own_is_stopped() {
+        keep_tests_out(Path::new("/home/ada/.local/share/lacodda/kasl"), Path::new("/tmp"));
+    }
+
+    #[test]
+    fn a_test_in_a_temporary_directory_goes_on() {
+        keep_tests_out(Path::new("/tmp/one/lacodda/kasl"), Path::new("/tmp"));
     }
 }
