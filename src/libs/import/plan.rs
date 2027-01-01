@@ -21,6 +21,7 @@
 //! day is ever half one tracker's and half another's.
 
 use super::entries::Entry;
+use crate::db::day_bounds::DayBounds;
 use crate::db::pauses::Pauses;
 use crate::db::workdays::Workday;
 use crate::libs::config::MonitorConfig;
@@ -128,11 +129,12 @@ fn task_name(entry: &Entry) -> Option<&str> {
 /// Works out the days and tasks the entries make.
 ///
 /// `recorded` are the dates kasl already holds anything on; `pause` is the
-/// shortest gap the watcher would have recorded as a pause.
-pub fn plan(entries: &[Entry], today: NaiveDate, recorded: &BTreeSet<NaiveDate>, pause: Duration) -> Plan {
+/// shortest gap the watcher would have recorded as a pause; an entry is of the
+/// day it began in.
+pub fn plan(entries: &[Entry], today: NaiveDate, recorded: &BTreeSet<NaiveDate>, pause: Duration, bounds: &DayBounds) -> Plan {
     let mut by_date: BTreeMap<NaiveDate, Vec<&Entry>> = BTreeMap::new();
     for entry in entries {
-        by_date.entry(entry.start.date()).or_default().push(entry);
+        by_date.entry(bounds.of(entry.start)).or_default().push(entry);
     }
 
     let mut plan = Plan::default();
@@ -154,7 +156,7 @@ pub fn plan(entries: &[Entry], today: NaiveDate, recorded: &BTreeSet<NaiveDate>,
         kept.extend(day);
     }
 
-    plan.tasks = tasks(&kept);
+    plan.tasks = tasks(&kept, bounds);
     plan
 }
 
@@ -184,14 +186,14 @@ fn workday(date: NaiveDate, entries: &[&Entry], pause: Duration) -> Day {
 ///
 /// `entries` are in date order and in start order within a date, so the
 /// first entry of a task on a date is its earliest there.
-fn tasks(entries: &[&Entry]) -> Vec<Task> {
+fn tasks(entries: &[&Entry], bounds: &DayBounds) -> Vec<Task> {
     let mut tasks: Vec<Task> = Vec::new();
     let mut found: HashMap<(&str, &str), (usize, NaiveDate)> = HashMap::new();
     for entry in entries {
         let Some(name) = task_name(entry) else {
             continue;
         };
-        let date = entry.start.date();
+        let date = bounds.of(entry.start);
         let at = match found.get_mut(&(name, entry.project.as_str())) {
             Some((at, last)) => {
                 if *last != date {
@@ -246,7 +248,29 @@ mod tests {
     const MINUTE: Duration = Duration::minutes(1);
 
     fn plan_of(entries: &[Entry]) -> Plan {
-        plan(entries, date("2026-12-01"), &BTreeSet::new(), MINUTE)
+        plan(entries, date("2026-12-01"), &BTreeSet::new(), MINUTE, &midnight())
+    }
+
+    fn midnight() -> DayBounds {
+        DayBounds::midnight(&MonitorConfig::default())
+    }
+
+    #[test]
+    fn an_entry_after_midnight_is_of_the_evening_it_began_in() {
+        let entries = [
+            entry("A", "", "2026-11-03 20:00", "2026-11-03 23:50"),
+            entry("B", "", "2026-11-04 00:20", "2026-11-04 01:30"),
+            entry("A", "", "2026-11-04 09:00", "2026-11-04 12:00"),
+        ];
+        let mut bounds = midnight();
+        bounds.hold_from(date("2026-11-01"), "03:00:00".parse().unwrap());
+        let plan = plan(&entries, date("2026-12-01"), &BTreeSet::new(), MINUTE, &bounds);
+        let days: Vec<_> = plan.days.iter().map(|day| (day.date, day.end)).collect();
+        assert_eq!(
+            days,
+            [(date("2026-11-03"), at("2026-11-04 01:30")), (date("2026-11-04"), at("2026-11-04 12:00"))]
+        );
+        assert_eq!(plan.tasks[0].rows.len(), 2, "A was worked on in both days");
     }
 
     #[test]
@@ -328,6 +352,7 @@ mod tests {
             date("2026-12-01"),
             &recorded,
             MINUTE,
+            &midnight(),
         );
         assert_eq!(plan.days.iter().map(|day| day.date).collect::<Vec<_>>(), [date("2026-11-03")]);
         assert_eq!(

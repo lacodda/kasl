@@ -324,13 +324,23 @@ fn times_are_read_the_ways_people_write_them() {
         ("13:00", "expected HH:MM-HH:MM"),
         ("13:00-", "expected HH:MM"),
         ("1300-1345", "expected HH:MM"),
-        ("13:45-13:00", "13:00 is not after 13:45"),
         ("13:00-13:00", "is not after"),
     ] {
         let complaint = stretch(text).unwrap_err();
         assert!(complaint.contains(because), "{text}: {complaint}");
     }
     assert!(clock("24:00").is_err());
+}
+
+/// Which way round two times go depends on the day: an evening has them past
+/// midnight, and this one is over by then.
+#[test]
+#[serial]
+fn a_stretch_backwards_is_refused_by_its_day() {
+    let _desk = Desk::with_a_day();
+    let (row, _) = away();
+    let complaint = timeline().place(&row, typed("13:45-13:00")).unwrap_err();
+    assert!(complaint.contains("13:00 is not after 13:45"), "{complaint}");
 }
 
 #[test]

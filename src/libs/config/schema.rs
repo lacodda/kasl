@@ -12,6 +12,7 @@
 //! functions that read them at run time, on the parts the schema passed.
 
 use super::Config;
+use crate::db::day_bounds;
 use crate::libs::calendar;
 use crate::libs::hotkey::{self, Hotkey};
 use crate::libs::inbox_filter::{InboxPreset, parse_window};
@@ -266,6 +267,15 @@ fn check_semantics(doc: &Value, problems: &mut Vec<Problem>) {
         problems.push(Problem {
             key: "productivity.workdays".to_string(),
             message: format!("the working week stays mon-fri: {error}"),
+        });
+    }
+
+    if let Some(text) = doc.pointer("/monitor/day_boundary").and_then(Value::as_str)
+        && let Err(error) = day_bounds::boundary(text)
+    {
+        problems.push(Problem {
+            key: "monitor.day_boundary".to_string(),
+            message: format!("days go on beginning when they did: {error}"),
         });
     }
 

@@ -37,8 +37,10 @@
 pub mod entries;
 pub mod plan;
 
+use crate::db::day_bounds::DayBounds;
+use crate::db::pauses::stamp;
 use anyhow::{Context, Result};
-use chrono::{Duration, Local, NaiveDate};
+use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
 use entries::Export;
 use plan::Plan;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -85,10 +87,9 @@ pub struct Imported {
 
 const MOMENT: &str = "%Y-%m-%d %H:%M:%S";
 
-/// Everything kasl holds on any date between `from` and `to`.
-const SELECT_RECORDED_DATES: &str = "SELECT date FROM workdays WHERE date BETWEEN ?1 AND ?2
-    UNION SELECT date(start) FROM pauses WHERE date(start) BETWEEN ?1 AND ?2
-    UNION SELECT date(timestamp) FROM tasks WHERE date(timestamp) BETWEEN ?1 AND ?2";
+/// Every moment something is recorded at between two others.
+const SELECT_RECORDED_MOMENTS: &str = "SELECT datetime(start) FROM pauses WHERE datetime(start) >= ?1 AND datetime(start) < ?2
+    UNION SELECT datetime(timestamp) FROM tasks WHERE datetime(timestamp) >= ?1 AND datetime(timestamp) < ?2";
 
 /// Imports an export's entries, or with `dry_run` only works out what it would import.
 ///
@@ -98,14 +99,13 @@ const SELECT_RECORDED_DATES: &str = "SELECT date FROM workdays WHERE date BETWEE
 /// it is given: the caller passes the file's name, not its path.
 pub fn import(conn: &mut Connection, export: &Export, file: &str, today: NaiveDate, pause: Duration, dry_run: bool) -> Result<Imported> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let recorded = match (
-        export.entries.iter().map(|e| e.start.date()).min(),
-        export.entries.iter().map(|e| e.start.date()).max(),
-    ) {
-        (Some(from), Some(to)) => recorded_dates(&tx, from, to)?,
+    let bounds = DayBounds::read_in(&tx)?;
+    let days = export.entries.iter().map(|entry| bounds.of(entry.start));
+    let recorded = match (days.clone().min(), days.max()) {
+        (Some(from), Some(to)) => recorded_dates(&tx, &bounds, from, to)?,
         _ => BTreeSet::new(),
     };
-    let plan = plan::plan(&export.entries, today, &recorded, pause);
+    let plan = plan::plan(&export.entries, today, &recorded, pause, &bounds);
     let new_tags = new_tags(&tx, &plan)?;
 
     let written = !dry_run && !plan.days.is_empty();
@@ -116,14 +116,18 @@ pub fn import(conn: &mut Connection, export: &Export, file: &str, today: NaiveDa
     Ok(Imported { plan, new_tags, written })
 }
 
-fn recorded_dates(tx: &Transaction, from: NaiveDate, to: NaiveDate) -> Result<BTreeSet<NaiveDate>> {
-    let mut statement = tx.prepare(SELECT_RECORDED_DATES)?;
-    let dates = statement
-        .query_map(params![from.format("%Y-%m-%d").to_string(), to.format("%Y-%m-%d").to_string()], |row| {
-            row.get::<_, NaiveDate>(0)
-        })?
+/// The dates between `from` and `to` kasl holds anything on.
+fn recorded_dates(tx: &Transaction, bounds: &DayBounds, from: NaiveDate, to: NaiveDate) -> Result<BTreeSet<NaiveDate>> {
+    let mut workdays = tx.prepare("SELECT date FROM workdays WHERE date BETWEEN ?1 AND ?2")?;
+    let mut dates = workdays
+        .query_map([from, to], |row| row.get::<_, NaiveDate>(0))?
         .collect::<rusqlite::Result<BTreeSet<_>>>()
         .context("cannot read the dates kasl already holds")?;
+    let mut recorded = tx.prepare(SELECT_RECORDED_MOMENTS)?;
+    let moments = recorded.query_map([stamp(bounds.begins(from)), stamp(bounds.ends(to))], |row| row.get::<_, NaiveDateTime>(0))?;
+    for moment in moments {
+        dates.insert(bounds.of(moment.context("cannot read what kasl already holds")?));
+    }
     Ok(dates)
 }
 

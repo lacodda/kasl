@@ -9,6 +9,7 @@
 //! daemon has no terminal to print to: a decision made from a toast has to
 //! answer on a toast.
 
+use crate::db::day_bounds;
 use crate::db::inbox::Inbox;
 use crate::db::tasks::Tasks;
 use crate::libs::by_hand;
@@ -265,8 +266,7 @@ pub fn complete(key: &str) -> Result<Applied> {
         return Ok(Applied::AlreadyDone(latest.name.clone()));
     }
 
-    let today = Local::now().format("%Y-%m-%d").to_string();
-    if latest.timestamp.as_deref().is_some_and(|stamp| stamp.starts_with(&today)) {
+    if latest.is_of(day_bounds::today()?)? {
         let mut row = latest.clone();
         row.completeness = Some(100);
         tasks.update(&row)?;

@@ -26,6 +26,7 @@
 //! saying later; the report and the week are, and come once the hours end.
 
 use crate::db::calendar::CalendarDays;
+use crate::db::day_bounds;
 use crate::db::nudges::Nudges;
 use crate::db::pauses::Pauses;
 use crate::db::report_outbox::{Report, ReportOutbox, Waiting};
@@ -137,12 +138,13 @@ impl Nudger {
         if quiet.cover(now) || self.away.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let Some(today) = Workdays::new()?.fetch(now.date())? else {
+        let date = day_bounds::day_of(now)?;
+        let Some(today) = Workdays::new()?.fetch(date)? else {
             return Ok(None);
         };
 
         // The day ended when it was taken off; what is left to say can wait.
-        if CalendarDays::new()?.off(now.date())?.is_some() {
+        if CalendarDays::new()?.off(date)?.is_some() {
             return Ok(None);
         }
 
@@ -151,11 +153,11 @@ impl Nudger {
             return Ok(Some(AWAY));
         }
         if wanted.report_unsent
-            && let Some(kind) = self.nudge_waiting(now)?
+            && let Some(kind) = self.nudge_waiting(now, date)?
         {
             return Ok(Some(kind));
         }
-        if wanted.report_unsent && self.nudge_report(&config, now.date()).await? {
+        if wanted.report_unsent && self.nudge_report(&config, date).await? {
             return Ok(Some(REPORT));
         }
         if wanted.report_unsent
@@ -164,7 +166,7 @@ impl Nudger {
         {
             return Ok(Some(kind));
         }
-        if wanted.week && nudge_week(now)? {
+        if wanted.week && nudge_week(now, date)? {
             return Ok(Some(WEEK));
         }
         if today.end.is_some() {
@@ -183,7 +185,7 @@ impl Nudger {
     ///
     /// That it went is the one worth the toast most: whoever sent it has had
     /// it on their mind since.
-    fn nudge_waiting(&mut self, now: NaiveDateTime) -> Result<Option<&'static str>> {
+    fn nudge_waiting(&mut self, now: NaiveDateTime, today: NaiveDate) -> Result<Option<&'static str>> {
         let outbox = ReportOutbox::new()?;
         // All of them in one: after a week away there is one for each day.
         let mut given = Nudges::new()?;
@@ -223,7 +225,7 @@ impl Nudger {
                 &format!(
                     "{}. `{}` sends it.",
                     waiting.why.trim_end_matches('.'),
-                    report_due::command_for(waiting.report, now.date())
+                    report_due::command_for(waiting.report, today)
                 ),
                 &[],
             )?;
@@ -245,7 +247,7 @@ impl Nudger {
         };
         let said = say_once(
             REPORT_WAITS,
-            &format!("{} {}", longest.queued_at, now.date()),
+            &format!("{} {today}", longest.queued_at),
             &title,
             &format!(
                 "SiServer cannot be reached: {}. It goes by itself once it can.",
@@ -405,7 +407,7 @@ fn unsent_day(today: NaiveDate, si: bool) -> Result<Option<NaiveDate>> {
     Ok(report_due::is_owed(last.date, si)?.then_some(last.date))
 }
 
-fn nudge_week(now: NaiveDateTime) -> Result<bool> {
+fn nudge_week(now: NaiveDateTime, today: NaiveDate) -> Result<bool> {
     let Some(friday) = week_due(now) else { return Ok(false) };
     let (monday, sunday) = week_bounds(friday);
     if Nudges::new()?.given(WEEK, &monday.to_string())? {
@@ -415,7 +417,7 @@ fn nudge_week(now: NaiveDateTime) -> Result<bool> {
     if !week.has_work() {
         return Ok(false);
     }
-    let (title, command) = if now.date() > sunday {
+    let (title, command) = if today > sunday {
         ("Last week", "kasl week --last")
     } else {
         ("This week", "kasl week")

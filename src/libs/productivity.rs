@@ -10,9 +10,10 @@
 //! - Net Work Time = Available Work Time - Short Pauses
 //! ```
 
+use crate::db::day_bounds::DayBounds;
 use crate::db::pauses::Pauses;
 use crate::db::workdays::Workday;
-use crate::libs::config::{Config, ProductivityConfig};
+use crate::libs::config::{Config, MonitorConfig, ProductivityConfig};
 use crate::libs::pause::Pause;
 use anyhow::Result;
 use chrono::Duration;
@@ -30,6 +31,8 @@ pub struct Productivity {
     pub long_pauses: Vec<Pause>,
     /// Productivity configuration settings and thresholds
     pub config: ProductivityConfig,
+    /// Where the day ends when nobody ended it.
+    bounds: DayBounds,
 }
 
 impl Productivity {
@@ -60,6 +63,7 @@ impl Productivity {
             short_pauses: Pauses::new()?.set_max_duration(monitor_config.min_pause_duration).get_workday_pauses(workday)?,
             long_pauses: Pauses::new()?.set_min_duration(monitor_config.min_pause_duration).get_workday_pauses(workday)?,
             config: productivity_config,
+            bounds: DayBounds::read()?,
         })
     }
 
@@ -93,6 +97,7 @@ impl Productivity {
             short_pauses,
             long_pauses,
             config: ProductivityConfig::default(),
+            bounds: DayBounds::midnight(&MonitorConfig::default()),
         }
     }
 
@@ -147,7 +152,7 @@ impl Productivity {
         // last long pause, an unclosed day would lose the evening worked
         // between short breaks.
         let every_pause: Vec<Pause> = self.long_pauses.iter().chain(&self.short_pauses).cloned().collect();
-        let end_time = crate::libs::report::workday_end_time(&self.workday, &every_pause);
+        let end_time = crate::libs::report::workday_end_time(&self.workday, &every_pause, &self.bounds);
         let gross_duration = end_time - self.workday.start;
 
         // Each pause counts for the part of it inside the day: a pause that

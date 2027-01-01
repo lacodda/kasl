@@ -29,6 +29,7 @@
 //! ```
 
 use crate::api::kasl_server::{AgentState, KaslServer, Pulse, UploadError, agent_token};
+use crate::db::day_bounds;
 use crate::db::server_pulse::{PulseRecord, ServerPulse};
 use crate::db::workdays::{Workday, Workdays};
 use crate::libs::config::{Config, KaslServerConfig};
@@ -307,7 +308,7 @@ impl Pulser {
 
     /// What to claim right now.
     fn claim(&mut self) -> Result<AgentState> {
-        let today = Local::now().date_naive();
+        let today = day_bounds::today()?;
         let day = match self.workdays()?.fetch(today) {
             Ok(day) => day,
             Err(error) => {

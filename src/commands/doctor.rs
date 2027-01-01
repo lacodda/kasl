@@ -35,6 +35,7 @@
 
 use crate::api::{Session, SignIn, jira::Jira, si::Si};
 use crate::commands::{plugin as plugin_command, server};
+use crate::db::day_bounds;
 use crate::db::db::DB_FILE_NAME;
 use crate::db::migrations;
 use crate::db::pauses::Pauses;
@@ -986,7 +987,7 @@ fn report_checks() -> Vec<Check> {
     if waiting.is_empty() {
         return vec![Check::ok(SI, "reports", "No report is waiting to go")];
     }
-    let today = Local::now().date_naive();
+    let today = day_bounds::today().unwrap_or_else(|_| Local::now().date_naive());
     let about = |waiting: &Waiting| {
         let since = waiting.queued_at.format("%B %-d, %H:%M");
         match waiting.held {

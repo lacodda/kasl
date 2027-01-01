@@ -13,7 +13,7 @@
 //! ```
 
 use crate::{
-    db::{pauses::Pauses, tasks::Tasks, workdays::Workdays},
+    db::{day_bounds::DayBounds, pauses::Pauses, tasks::Tasks, workdays::Workdays},
     libs::{
         config::Config,
         formatter::format_duration,
@@ -367,21 +367,15 @@ impl Exporter {
         let pauses = Pauses::new()?.get_workday_pauses(&workday)?;
 
         // Determine end time (use current time if workday is still active)
-        let end_time = report::workday_end_time(&workday, &pauses);
+        let end_time = report::workday_end_time(&workday, &pauses, &DayBounds::read()?);
 
         // Calculate work intervals by analyzing workday and pause data
         let intervals = report::calculate_work_intervals(&workday, end_time, &pauses);
 
-        // Calculate total pause duration for productivity metrics
-        let total_pause_duration = pauses
-            .iter()
-            .filter(|p| !p.work)
-            .filter_map(|p| p.duration)
-            .fold(Duration::zero(), |acc, d| acc + d);
-
-        // Calculate gross and net work durations
+        // What was worked is what the pauses leave of the day. Their lengths are
+        // not taken off it: the night after a day nobody ended is a pause too.
         let gross_duration = end_time - workday.start;
-        let net_duration = gross_duration - total_pause_duration;
+        let net_duration = intervals.iter().fold(Duration::zero(), |sum, interval| sum + interval.duration);
 
         // Calculate simplified productivity percentage for export
         // Note: This is a simplified calculation for export purposes only
@@ -679,7 +673,7 @@ impl Exporter {
         // End of the workday (now while it is still today, otherwise the last
         // observed activity - see report::workday_end_time), seen in every
         // pause rather than only in the long ones the hours are sliced at.
-        let end_time = report::workday_end_time(&workday, &Pauses::new()?.get_workday_pauses(&workday)?);
+        let end_time = report::workday_end_time(&workday, &Pauses::new()?.get_workday_pauses(&workday)?, &DayBounds::read()?);
         let intervals = report::calculate_work_intervals(&workday, end_time, &pauses);
         let tasks = Tasks::new()?.fetch(TaskFilter::Date(date))?;
 

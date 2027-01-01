@@ -9,6 +9,7 @@
 //! What is read and how it becomes days is [`crate::libs::import`]; this
 //! module reads the file, says what was done, and points at where to see it.
 
+use crate::db::day_bounds;
 use crate::db::db::Db;
 use crate::libs::config::{Config, MonitorConfig};
 use crate::libs::import::entries::{self, DateOrder, Export};
@@ -17,7 +18,7 @@ use crate::libs::import::{self, Imported};
 use crate::libs::view::View;
 use crate::{msg_info, msg_print, msg_success};
 use anyhow::{Context, Result, bail};
-use chrono::{Duration, Local, NaiveDate};
+use chrono::{Duration, NaiveDate};
 use clap::{Args, ValueEnum};
 use std::path::PathBuf;
 
@@ -88,7 +89,7 @@ pub fn cmd(args: ImportArgs) -> Result<()> {
         .ok()
         .and_then(Duration::try_seconds)
         .unwrap_or(Duration::MAX);
-    let today = Local::now().date_naive();
+    let today = day_bounds::today()?;
     let mut db = Db::new()?;
     let done = import::import(&mut db.conn, &export, &name, today, pause, args.dry_run)?;
 
@@ -137,7 +138,7 @@ fn tell(export: &Export, done: &Imported, monitor: &MonitorConfig, dry_run: bool
     let not_over: Vec<NaiveDate> = plan.skipped.iter().filter(|s| s.why == Why::NotOver).map(|s| s.date).collect();
     match not_over.as_slice() {
         [] => {}
-        [only] if *only == Local::now().date_naive() => msg_info!("Left out today: a day is imported once it is over, and today's belongs to the watcher."),
+        [only] if *only == day_bounds::today()? => msg_info!("Left out today: a day is imported once it is over, and today's belongs to the watcher."),
         _ => msg_info!(format!(
             "Left out {} from today on: a day is imported once it is over.",
             count(not_over.len(), "day", "days")

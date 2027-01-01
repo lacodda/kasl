@@ -21,6 +21,7 @@
 //! up, so there is one command that sends a month.
 
 use crate::{
+    db::day_bounds,
     libs::{
         messages::Message,
         output::{self, Format},
@@ -30,7 +31,7 @@ use crate::{
     msg_print,
 };
 use anyhow::{Result, bail};
-use chrono::{Datelike, Local, Months, NaiveDate};
+use chrono::{Datelike, Months, NaiveDate};
 use clap::Args;
 
 /// Command-line arguments for the monthly summary command.
@@ -67,7 +68,7 @@ fn first_day(args: &SumArgs, today: NaiveDate) -> Result<NaiveDate> {
 /// productivity calculations, rest day integration, and daily breakdowns.
 ///
 pub async fn cmd(args: SumArgs) -> Result<()> {
-    let first = first_day(&args, Local::now().date_naive())?;
+    let first = first_day(&args, day_bounds::today()?)?;
     let month = Summary::month(first).await?;
     if args.format.json {
         return output::print_json(&month.to_month_json());

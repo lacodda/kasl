@@ -8,6 +8,7 @@
 use crate::{
     api::si::{Posted, Si, SiConfig, daily_report_fields},
     db::{
+        day_bounds,
         report_deliveries::{SI, plugin_channel},
         report_outbox::{Report, ReportOutbox},
         tasks::Tasks,
@@ -32,7 +33,7 @@ use crate::{
     msg_error, msg_error_anyhow, msg_info, msg_print, msg_success, msg_warning,
 };
 use anyhow::{Context, Result, bail};
-use chrono::{DateTime, Duration, Local, NaiveDate};
+use chrono::{Duration, Local, NaiveDate};
 use clap::Args;
 use tracing::warn;
 
@@ -149,35 +150,26 @@ pub async fn cmd(args: ReportArgs) -> Result<()> {
     if args.show {
         show_daily_payload(date, json).await
     } else if args.withdraw {
-        let date = date.date_naive();
         withdraw(if args.month { Report::month_of(date) } else { Report::Day(date) })
     } else if args.month {
-        send_monthly_report(date.date_naive()).await
+        send_monthly_report(date).await
     } else if args.send && json {
         // Sending prints what happened to the request, not data; the payload
         // it would post is what `--send --show --json` prints.
         bail!("--json prints the day, or with --send --show the payload; sending itself has no JSON form")
     } else if args.send {
-        send_daily_report(date.date_naive()).await
+        send_daily_report(date).await
     } else {
         display_daily_report(date, json)
     }
 }
 
 /// The day the flags name: today, yesterday with `--last`, or the one `--date` gives.
-///
-/// Only the date of the moment is ever read; a day given by `--date` is
-/// taken at its noon, which every day has however its clock changes.
-fn determine_report_date(is_last_day: bool, date: Option<&str>) -> Result<DateTime<Local>> {
+fn determine_report_date(is_last_day: bool, date: Option<&str>) -> Result<NaiveDate> {
     match date {
-        Some(text) => {
-            let day = parse_date(text).with_context(|| format!("--date is a day, YYYY-MM-DD as 2026-11-03; got '{text}'"))?;
-            day.and_hms_opt(12, 0, 0)
-                .and_then(|noon| noon.and_local_timezone(Local).earliest())
-                .with_context(|| format!("{day} has no noon on this machine's clock"))
-        }
-        None if is_last_day => Ok(Local::now() - Duration::days(1)),
-        None => Ok(Local::now()),
+        Some(text) => parse_date(text).with_context(|| format!("--date is a day, YYYY-MM-DD as 2026-11-03; got '{text}'")),
+        None if is_last_day => Ok(day_bounds::today()? - Duration::days(1)),
+        None => day_bounds::today(),
     }
 }
 
@@ -198,8 +190,8 @@ async fn send_monthly_report(date: NaiveDate) -> Result<()> {
 ///
 /// This provides insight into work efficiency while accounting for
 /// legitimate breaks and focusing on actual productive activity.
-fn display_daily_report(date: DateTime<Local>, json: bool) -> Result<()> {
-    let day = DayReport::read(date.date_naive())?;
+fn display_daily_report(date: NaiveDate, json: bool) -> Result<()> {
+    let day = DayReport::read(date)?;
     if json {
         return output::print_json(&day.to_json());
     }
@@ -249,7 +241,7 @@ fn display_daily_report(date: DateTime<Local>, json: bool) -> Result<()> {
     }
 
     // Sent, and not there yet.
-    let today = Local::now().date_naive();
+    let today = day_bounds::today()?;
     if let Some(waiting) = ReportOutbox::new()?.find(Report::Day(day.date))? {
         msg_info!(report_courier::line(&waiting, today));
     }
@@ -295,10 +287,8 @@ fn away_part(away: &report::Away) -> String {
 /// With `--json` a day that cannot be sent is an error rather than a message:
 /// there is no payload to print, and an empty stdout with exit 0 would read
 /// as one that sends nothing.
-async fn show_daily_payload(date: DateTime<Local>, json: bool) -> Result<()> {
-    let naive_date = date.date_naive();
-
-    let workday = match Workdays::new()?.fetch(naive_date)? {
+async fn show_daily_payload(date: NaiveDate, json: bool) -> Result<()> {
+    let workday = match Workdays::new()?.fetch(date)? {
         Some(workday) => workday,
         None if json => return Err(msg_error_anyhow!(Message::WorkdayNotFoundForDate(date.format("%B %-d, %Y").to_string()))),
         None => {
@@ -307,7 +297,7 @@ async fn show_daily_payload(date: DateTime<Local>, json: bool) -> Result<()> {
         }
     };
 
-    let tasks = Tasks::new()?.fetch(TaskFilter::Date(naive_date))?;
+    let tasks = Tasks::new()?.fetch(TaskFilter::Date(date))?;
     if tasks.is_empty() {
         // The same stop `--send` makes, and for the same reason: there is no
         // report to describe. Reported rather than shown as an empty payload,
@@ -343,7 +333,7 @@ async fn show_daily_payload(date: DateTime<Local>, json: bool) -> Result<()> {
         if json {
             return output::print_json(&json::Payload {
                 url: None,
-                date: naive_date,
+                date,
                 fields: Vec::new(),
                 tasks: serde_json::Value::Null,
                 plugins,
@@ -352,11 +342,11 @@ async fn show_daily_payload(date: DateTime<Local>, json: bool) -> Result<()> {
         msg_info!(Message::ReportNotPostedToSiServer);
         return Ok(());
     };
-    let fields = daily_report_fields(&naive_date.format("%Y-%m-%d").to_string(), &events_json);
+    let fields = daily_report_fields(&date.format("%Y-%m-%d").to_string(), &events_json);
     if json {
         return output::print_json(&json::Payload {
             url: Some(si.daily_report_url()),
-            date: naive_date,
+            date,
             fields: fields
                 .into_iter()
                 .map(|(name, value)| json::Field {
@@ -370,7 +360,7 @@ async fn show_daily_payload(date: DateTime<Local>, json: bool) -> Result<()> {
     }
     msg_info!(Message::ReportPayloadHeading {
         url: si.daily_report_url(),
-        date: naive_date.to_string(),
+        date: date.to_string(),
     });
 
     // Every field of the form, not only the interesting one. `tasks` is where
@@ -550,7 +540,7 @@ fn left_waiting(report: Report, why: String) -> Result<anyhow::Error> {
     Ok(msg_error_anyhow!(Message::ReportWaits {
         report: report.name(),
         why,
-        command: report_due::command_for(report, now.date()),
+        command: report_due::command_for(report, day_bounds::day_of(now)?),
         watched: daemon::is_running(),
     }))
 }
@@ -567,7 +557,10 @@ fn no_longer_waits(report: Report) {
 /// SiServer takes them, and somebody is here to see it.
 async fn carry_the_rest(si: &mut Si) {
     let now = Local::now().naive_local();
-    let carried = match report_courier::carry(si, now, true).await {
+    let carried = report_courier::carry(si, now, true)
+        .await
+        .and_then(|carried| Ok((carried, day_bounds::day_of(now)?)));
+    let (carried, today) = match carried {
         Ok(carried) => carried,
         Err(error) => return warn!("The reports that wait were not looked at: {error:#}"),
     };
@@ -580,8 +573,8 @@ async fn carry_the_rest(si: &mut Si) {
             Outcome::Waits(why) | Outcome::Held(why) => msg_warning!(Message::ReportHeld {
                 report: report.name(),
                 why,
-                command: report_due::command_for(report, now.date()),
-                withdraw: report_due::withdrawing(report, now.date()),
+                command: report_due::command_for(report, today),
+                withdraw: report_due::withdrawing(report, today),
             }),
         }
     }
@@ -594,7 +587,7 @@ fn withdraw(report: Report) -> Result<()> {
     }
     msg_success!(Message::ReportWithdrawn {
         report: report.name(),
-        command: report_due::command_for(report, Local::now().date_naive()),
+        command: report_due::command_for(report, day_bounds::today()?),
     });
     Ok(())
 }

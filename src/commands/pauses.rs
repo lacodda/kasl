@@ -29,6 +29,7 @@
 //! kasl pauses remove 42
 //! ```
 
+use crate::db::day_bounds::DayBounds;
 use crate::db::pauses::{Pauses, Shown};
 use crate::db::workdays::Workdays;
 use crate::libs::by_hand::{aside, worded};
@@ -297,12 +298,14 @@ pub(crate) fn record(args: &AddArgs) -> Result<Recorded> {
     let duration = TimeDelta::minutes(i64::from(args.minutes));
     let now = Local::now().naive_local();
     let date = parse_date(&args.date)?;
+    let bounds = DayBounds::read()?;
+    let today = bounds.of(now);
     let start = match &args.start {
         Some(text) => {
             let time = NaiveTime::parse_from_str(text, "%H:%M").map_err(|_| anyhow::anyhow!("invalid start time '{}' - expected HH:MM", text))?;
-            date.and_time(time)
+            bounds.at(date, time)
         }
-        None if date == now.date() => now.with_nanosecond(0).unwrap_or(now) - duration,
+        None if date == today => now.with_nanosecond(0).unwrap_or(now) - duration,
         None => bail!("--start says when on {date} the absence began"),
     };
 
@@ -334,10 +337,11 @@ pub(crate) fn record(args: &AddArgs) -> Result<Recorded> {
 
     pauses.insert_stated(&stated)?;
     // A day that went up without this pause is put right by sending it again.
-    let queued = if start.date() == now.date() {
+    let date = bounds.of(start);
+    let queued = if date == today {
         Vec::new()
     } else {
-        day_delivery::queue_changed_days(&[start.date()], QUEUED_BECAUSE)?
+        day_delivery::queue_changed_days(&[date], QUEUED_BECAUSE)?
     };
     Ok(Recorded::New { pause: stated, queued })
 }

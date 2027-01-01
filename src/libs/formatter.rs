@@ -181,11 +181,11 @@ pub fn truncate_to_width(s: &str, max_width: usize) -> String {
 ///
 /// The shared parser behind every argument that is a day.
 pub fn parse_date(date_str: &str) -> anyhow::Result<chrono::NaiveDate> {
-    let today = chrono::Local::now().date_naive();
+    use crate::db::day_bounds::today;
     match date_str.trim().to_lowercase().as_str() {
-        "today" => Ok(today),
-        "yesterday" => Ok(today - chrono::Days::new(1)),
-        "tomorrow" => Ok(today + chrono::Days::new(1)),
+        "today" => today(),
+        "yesterday" => Ok(today()? - chrono::Days::new(1)),
+        "tomorrow" => Ok(today()? + chrono::Days::new(1)),
         text => chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
             .map_err(|_| anyhow::anyhow!("'{date_str}' is not a day; write it as 2026-11-12, or today, yesterday, tomorrow")),
     }

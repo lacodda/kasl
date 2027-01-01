@@ -22,7 +22,7 @@ mod successor;
 mod writing;
 
 use crate::commands::{doctor, inbox, pauses::DayPauses, server as team};
-use crate::db::{inbox::Include, tasks::Tasks};
+use crate::db::{day_bounds::today, inbox::Include, tasks::Tasks};
 use crate::libs::{json, messages::Message, morning::Morning, report::DayReport, summary::Summary, task::TaskFilter, week::Week};
 use crate::msg_error_anyhow;
 use anyhow::{Result, bail};
@@ -179,14 +179,17 @@ fn reading() -> Vec<Tool> {
 /// Answers one tool by name.
 async fn run_tool(call: &Call<'_>) -> Result<Answer> {
     Ok(match call.name() {
-        "day" => Answer::document(DayReport::read(date(call, "date")?.unwrap_or_else(today))?.to_json()),
-        "pauses" => {
-            let day = date(call, "date")?.unwrap_or_else(today);
-            Answer::document(DayPauses::read(day, call.count("min_minutes").map(|minutes| minutes as u64))?.to_json())
-        }
+        "day" => Answer::document(DayReport::read(day(call)?)?.to_json()),
+        "pauses" => Answer::document(DayPauses::read(day(call)?, call.count("min_minutes").map(|minutes| minutes as u64))?.to_json()),
         "morning" => Answer::document(Morning::read(Local::now().naive_local()).await?.to_json()),
-        "week" => Answer::document(Week::read(date(call, "date")?.unwrap_or_else(today)).await?.to_json()),
-        "month" => Answer::document(Summary::month(month(call, "month")?.unwrap_or_else(today)).await?.to_month_json()),
+        "week" => Answer::document(Week::read(day(call)?).await?.to_json()),
+        "month" => {
+            let month = match month(call, "month")? {
+                Some(month) => month,
+                None => today()?,
+            };
+            Answer::document(Summary::month(month).await?.to_month_json())
+        }
         "tasks" => Answer::document(tasks(call)?),
         "inbox" => {
             let include = Include {
@@ -210,8 +213,12 @@ async fn run_tool(call: &Call<'_>) -> Result<Answer> {
     }?)
 }
 
-fn today() -> NaiveDate {
-    Local::now().date_naive()
+/// The day a call names, or today.
+fn day(call: &Call<'_>) -> Result<NaiveDate> {
+    match date(call, "date")? {
+        Some(date) => Ok(date),
+        None => today(),
+    }
 }
 
 /// The tasks one call asks for: by ids, by tag, every incomplete one, all, or one day's.
@@ -237,7 +244,7 @@ fn tasks(call: &Call<'_>) -> Result<json::Tasks> {
         (None, Some(tag)) => TaskFilter::ByTag(tag.to_string()),
         (None, None) if all => TaskFilter::All,
         (None, None) if incomplete => TaskFilter::Incomplete,
-        (None, None) => TaskFilter::Date(date.unwrap_or_else(today)),
+        (None, None) => TaskFilter::Date(day(call)?),
     };
     let wanted = match &filter {
         TaskFilter::ByIds(ids) => Some(ids.clone()),

@@ -25,6 +25,7 @@
 
 use crate::api::kasl_server::{DayUpload, KaslServer, agent_token};
 use crate::db::calendar::CalendarDays;
+use crate::db::day_bounds;
 use crate::db::server_days::{Answer, ServerDays};
 use crate::db::server_outbox::ServerOutbox;
 use crate::db::workdays::{Workday, Workdays};
@@ -115,7 +116,7 @@ pub fn due(server: &KaslServerConfig, now: NaiveDateTime, just_ended: bool) -> R
     let Some(from) = server.send_days_from else {
         return Ok(Vec::new());
     };
-    let today = now.date();
+    let today = day_bounds::day_of(now)?;
     let since = today.checked_sub_days(LOOK_BACK).map_or(from, |back| back.max(from));
     let answers = ServerDays::new()?;
     let mut due = BTreeSet::new();

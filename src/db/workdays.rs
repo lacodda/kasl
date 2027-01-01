@@ -14,7 +14,11 @@
 //! # }
 //! ```
 
-use crate::{db::db::Db, libs::messages::Message, msg_error_anyhow};
+use crate::{
+    db::{db::Db, pauses::stamp},
+    libs::messages::Message,
+    msg_error_anyhow,
+};
 use anyhow::{Context, Result};
 use chrono::{NaiveDate, NaiveDateTime};
 use rusqlite::{Connection, OptionalExtension};
@@ -119,6 +123,15 @@ impl Workdays {
         if self.fetch(date)?.is_none() {
             self.conn.execute(INSERT_START, [&date_str])?;
         }
+        Ok(())
+    }
+
+    /// Starts a workday at a moment that has passed; a no-op if the date
+    /// already has one.
+    pub fn insert_start_at(&mut self, date: NaiveDate, start: NaiveDateTime) -> Result<()> {
+        self.conn
+            .execute("INSERT OR IGNORE INTO workdays (date, start) VALUES (?1, ?2)", [date.to_string(), stamp(start)])
+            .with_context(|| format!("cannot begin {date}"))?;
         Ok(())
     }
 

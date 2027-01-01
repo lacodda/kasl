@@ -267,6 +267,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "day_boundary": {
+          "default": "03:00",
+          "description": "When one day ends and the next begins, `HH:MM` and no later than\n`12:00`: work after midnight belongs to the day before until then. An\nhour you are always asleep at; `00:00` keeps to the calendar. A new one\nholds from tomorrow, and the days on record stay as they are.",
+          "type": "string"
+        },
         "min_pause_duration": {
           "default": 20,
           "description": "Minimum pause length in minutes to keep as a pause record; shorter\ninterruptions are noise, not breaks.",

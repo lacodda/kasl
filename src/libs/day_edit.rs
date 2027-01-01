@@ -22,6 +22,7 @@
 //! # }
 //! ```
 
+use crate::db::day_bounds::{self, DayBounds};
 use crate::db::pauses::{ByHand, Pauses};
 use crate::db::workdays::Workdays;
 use crate::libs::by_hand;
@@ -48,6 +49,9 @@ pub struct Timeline {
     pub worked: Duration,
     /// In order of time; time away that was work follows the stretch it is in.
     pub rows: Vec<Row>,
+    /// Whether it is the day it is now.
+    pub today: bool,
+    bounds: DayBounds,
 }
 
 /// One stretch of a day.
@@ -95,7 +99,8 @@ pub fn clock(text: &str) -> Result<NaiveTime, String> {
     NaiveTime::parse_from_str(text, "%H:%M").map_err(|_| format!("'{text}' is not a time - expected HH:MM"))
 }
 
-/// `13:00-13:45`, with or without spaces around the dash.
+/// `13:00-13:45`, with or without spaces around the dash. `23:30-00:30` reads
+/// too: which days go on past midnight is the day's to say.
 pub fn stretch(text: &str) -> Result<Typed, String> {
     let (from, to) = text
         .split_once(['-', '\u{2013}'])
@@ -104,10 +109,14 @@ pub fn stretch(text: &str) -> Result<Typed, String> {
         from: clock(from)?,
         to: clock(to)?,
     };
-    if typed.to <= typed.from {
-        return Err(format!("{} is not after {}", typed.to.format("%H:%M"), typed.from.format("%H:%M")));
+    if typed.to == typed.from {
+        return Err(not_after(typed));
     }
     Ok(typed)
+}
+
+fn not_after(typed: Typed) -> String {
+    format!("{} is not after {}", typed.to.format("%H:%M"), typed.from.format("%H:%M"))
 }
 
 impl Timeline {
@@ -117,11 +126,13 @@ impl Timeline {
             return Ok(None);
         };
         let monitor = monitor()?;
-        let until = workday_end_time(&workday, &Pauses::new()?.get_workday_pauses(&workday)?);
+        let bounds = DayBounds::read()?;
+        let until = workday_end_time(&workday, &Pauses::new()?.get_workday_pauses(&workday)?, &bounds);
         let pauses = Pauses::new()?.set_min_duration(monitor.min_pause_duration).get_workday_pauses(&workday)?;
         let on = Pauses::new()?.by_hand()?.map(|on| on.id);
 
-        let work = calculate_work_intervals(&workday, until, &pauses).into_iter().map(|interval| Row::Work {
+        let intervals = calculate_work_intervals(&workday, until, &pauses).into_iter();
+        let work = intervals.filter(|interval| interval.start < until).map(|interval| Row::Work {
             start: interval.start,
             end: interval.end,
             counted: !interval.is_short(monitor.min_work_interval),
@@ -151,6 +162,8 @@ impl Timeline {
             until,
             worked: DayWork::of(&workday, &monitor)?.work,
             rows,
+            today: date == bounds.of(by_hand::this_second()),
+            bounds,
         }))
     }
 
@@ -162,8 +175,16 @@ impl Timeline {
     ///
     /// Refused outside the day, and over another pause somebody stated.
     pub fn place(&self, row: &Row, typed: Typed) -> Result<(NaiveDateTime, NaiveDateTime), String> {
-        let from = self.edge(typed.from, row.start()).max().unwrap_or(self.date.and_time(typed.from));
-        let to = self.edge(typed.to, row.end()).min().unwrap_or(self.date.and_time(typed.to));
+        let minute = Duration::minutes(1);
+        let clock = |time: NaiveTime, after: NaiveDateTime| self.bounds.at_after(self.date, time, after);
+        let from = self
+            .edge(typed.from, row.start())
+            .max()
+            .unwrap_or_else(|| clock(typed.from, self.start - minute));
+        let to = self.edge(typed.to, row.end()).min().unwrap_or_else(|| clock(typed.to, from));
+        if to <= from {
+            return Err(not_after(typed));
+        }
         if from < self.start || to > self.until {
             return Err(format!("the day is {} - {}", self.start.format("%H:%M"), self.until.format("%H:%M")));
         }
@@ -187,7 +208,7 @@ impl Timeline {
     /// The moments in the minute `typed` where something begins or ends: only
     /// `own`, when it is one of them.
     fn edge(&self, typed: NaiveTime, own: NaiveDateTime) -> impl Iterator<Item = NaiveDateTime> {
-        let named = move |moment: &NaiveDateTime| moment.date() == self.date && same_minute(moment.time(), typed);
+        let named = move |moment: &NaiveDateTime| same_minute(moment.time(), typed);
         let is_own = named(&own);
         let others = self.rows.iter().flat_map(|row| [row.start(), row.end()]).chain([self.start, self.until]);
         others.chain([own]).filter(named).filter(move |moment| !is_own || *moment == own)
@@ -324,20 +345,21 @@ impl Times {
 /// A minute the record already has keeps its seconds.
 fn times(date: NaiveDate, start: Option<NaiveTime>, end: Option<NaiveTime>) -> Result<Times> {
     let now = by_hand::this_second();
-    let today = now.date();
+    let bounds = DayBounds::read()?;
+    let today = bounds.of(now);
     if date > today {
         bail!("{date} has not begun yet");
     }
     let known = Workdays::new()?.fetch(date)?;
-    let said = |typed: Option<NaiveTime>, known: Option<NaiveDateTime>| match (typed, known) {
+    let said = |typed: Option<NaiveTime>, known: Option<NaiveDateTime>, after: NaiveDateTime| match (typed, known) {
         (Some(typed), Some(known)) if same_minute(known.time(), typed) => Some(known),
-        (Some(typed), _) => Some(date.and_time(typed)),
+        (Some(typed), _) => Some(bounds.at_after(date, typed, after)),
         (None, known) => known,
     };
-    let anew = said(end, known.as_ref().and_then(|day| day.end));
-    let Some(start) = said(start, known.as_ref().map(|day| day.start)) else {
+    let Some(start) = said(start, known.as_ref().map(|day| day.start), NaiveDateTime::MIN) else {
         bail!("nothing was recorded on {date}: say when it began, with --start");
     };
+    let anew = said(end, known.as_ref().and_then(|day| day.end), start);
     if known.is_none() && anew.is_none() && date != today {
         bail!("nothing was recorded on {date}: say when it ended as well, with --end");
     }
@@ -348,6 +370,14 @@ fn times(date: NaiveDate, start: Option<NaiveTime>, end: Option<NaiveTime>) -> R
     }
     // An open day of the past ends where activity was last seen, wherever that is.
     if anew.is_some() && start >= last {
+        // Typed for this morning, when it was still the evening before.
+        if start.date() != date {
+            bail!(
+                "{date} begins at {}, and {} before that is the day before's",
+                bounds.begins(date).format("%H:%M"),
+                start.format("%H:%M")
+            );
+        }
         bail!("a day that begins at {} cannot end at {}", start.format("%H:%M"), last.format("%H:%M"));
     }
 
@@ -377,7 +407,7 @@ pub fn set_times(date: NaiveDate, start: Option<NaiveTime>, end: Option<NaiveTim
     workdays.update_start(date, times.start)?;
     if let Some(end) = times.end {
         // As `kasl end` has it: there is nothing left to come back to.
-        if date == by_hand::this_second().date() {
+        if date == day_bounds::today()? {
             let pauses = Pauses::new()?;
             if let Some(on) = pauses.by_hand()? {
                 pauses.end_by_hand(&on, end)?;

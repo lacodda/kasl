@@ -28,6 +28,7 @@
 
 use crate::api::kasl_server::AgentState;
 use crate::db::calendar::CalendarDays;
+use crate::db::day_bounds::DayBounds;
 use crate::db::inbox::{Inbox, InboxCounts};
 use crate::db::pauses::{ByHand, Pauses};
 use crate::db::workdays::{Workday, Workdays};
@@ -47,6 +48,8 @@ const LONGEST_REASON: usize = 24;
 pub struct Status {
     /// The moment it was read; the pause's length is measured to it.
     pub now: NaiveDateTime,
+    /// The day it is, which after midnight is still the one before.
+    date: NaiveDate,
     /// `None` until the watcher has opened today's workday.
     pub workday: Option<Workday>,
     /// Today's work so far, as the report counts it.
@@ -66,7 +69,9 @@ impl Status {
     /// Reads today: the workday and its work, the watcher and its pause, the inbox.
     pub fn read() -> Result<Status> {
         let now = Local::now().naive_local();
-        let workday = Workdays::new()?.fetch(now.date())?;
+        let bounds = DayBounds::read()?;
+        let date = bounds.of(now);
+        let workday = Workdays::new()?.fetch(date)?;
         let work = match &workday {
             Some(workday) => DayWork::of(workday, &Config::read()?.monitor.unwrap_or_default())?.work,
             None => Duration::zero(),
@@ -78,19 +83,20 @@ impl Status {
         };
         Ok(Status {
             now,
+            date,
             // One from a day before is over, whoever is left to say so.
-            by_hand: Pauses::new()?.by_hand()?.filter(|pause| pause.start.date() == now.date()),
+            by_hand: Pauses::new()?.by_hand()?.filter(|pause| bounds.of(pause.start) == date),
             workday,
             work,
             watcher_since,
             paused_since,
-            day_off: CalendarDays::new()?.off(now.date())?.map(|day| day.leave),
+            day_off: CalendarDays::new()?.off(date)?.map(|day| day.leave),
             inbox: Inbox::new()?.counts()?,
         })
     }
 
     pub fn date(&self) -> NaiveDate {
-        self.now.date()
+        self.date
     }
 
     /// What the watcher sees, in the pulse's words; `None` when no watcher runs.
@@ -197,6 +203,7 @@ mod tests {
     fn status() -> Status {
         Status {
             now: at(15, 52),
+            date: at(15, 52).date(),
             workday: Some(open_day()),
             work: Duration::minutes(6 * 60 + 40),
             watcher_since: Some(at(8, 55)),

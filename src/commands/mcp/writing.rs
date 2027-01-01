@@ -26,7 +26,7 @@ use lacodda_mcp::{Answer, Call, Tool};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{date, date_arg, flag_arg, names_arg, today};
+use super::{date_arg, day, flag_arg, names_arg, today};
 
 pub(super) const INSTRUCTIONS: &str = " These write, and each does what the person asked for and no more: \
     `add_task` and `update_task`, `start_pause` and `end_pause`, `add_pause` for an absence nobody recorded, \
@@ -112,17 +112,17 @@ pub(super) async fn run(call: &Call<'_>) -> Result<Answer> {
                 Taken::Now(on) => format!("{} {}", pause::taken_line(&taken), pause::how_it_ends(on)),
                 Taken::Restated(_) | Taken::Already(_) => pause::taken_line(&taken).to_string(),
             };
-            answer(done, &DayPauses::read(today(), None)?.to_json())
+            answer(done, &DayPauses::read(today()?, None)?.to_json())
         }
         "end_pause" => {
             let back = by_hand::come_back(this_second())?;
-            answer(pause::back_line(&back).to_string(), &DayPauses::read(today(), None)?.to_json())
+            answer(pause::back_line(&back).to_string(), &DayPauses::read(today()?, None)?.to_json())
         }
         "add_pause" => add_pause(call),
         "note_day" => note_day(call),
         "take_issue" => take_issue(call).await,
         "end_day" => {
-            let day = date(call, "date")?.unwrap_or_else(today);
+            let day = day(call)?;
             let done = end::close_unasked(day).await?;
             answer(done, &DayReport::read(day)?.to_json())
         }
@@ -146,7 +146,7 @@ fn add_task(call: &Call<'_>) -> Result<Answer> {
     // A call that is made again must not make the day longer by a task.
     if let Some(name) = &name {
         let wanted = normalize_task_name(name);
-        let todays = Tasks::new()?.fetch(TaskFilter::Date(today()))?;
+        let todays = Tasks::new()?.fetch(TaskFilter::Date(today()?))?;
         if let Some(there) = todays.iter().find(|task| normalize_task_name(&task.name) == wanted) {
             bail!(
                 "today has '{}' already, id {} at {}%; `update_task` changes it",
@@ -190,9 +190,9 @@ fn update_task(call: &Call<'_>) -> Result<Answer> {
 }
 
 fn add_pause(call: &Call<'_>) -> Result<Answer> {
-    let day = date(call, "date")?.unwrap_or_else(today);
+    let day = day(call)?;
     let start = call.text("start").map(str::to_string);
-    if start.is_none() && day != today() {
+    if start.is_none() && day != today()? {
         bail!("`start` is needed for a day that is not today: when on {day} the absence began, HH:MM");
     }
     let recorded = pauses::record(&pauses::AddArgs {
@@ -209,7 +209,7 @@ fn add_pause(call: &Call<'_>) -> Result<Answer> {
 }
 
 fn note_day(call: &Call<'_>) -> Result<Answer> {
-    let day = date(call, "date")?.unwrap_or_else(today);
+    let day = day(call)?;
     let named = day.format("%B %-d, %Y").to_string();
     let notes = DayNotes::new()?;
     let done = match call.text("text").map(collapse_whitespace) {

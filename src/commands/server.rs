@@ -29,6 +29,7 @@ use crate::api::kasl_server::{
     normalize_url,
 };
 use crate::db::calendar::{CalendarDays, first_of};
+use crate::db::day_bounds;
 use crate::db::server_days::ServerDays;
 use crate::db::server_outbox::ServerOutbox;
 use crate::db::server_pulse::ServerPulse;
@@ -317,7 +318,7 @@ async fn connect(args: ConnectArgs) -> Result<()> {
             .ca_certificate
             .or_else(|| config.kasl_server.as_ref().and_then(|s| s.ca_certificate.clone())),
         pulse: keeps_pulse(config.kasl_server.as_ref(), &url),
-        send_days_from: sends_days_from(config.kasl_server.as_ref(), &url, Local::now().date_naive()),
+        send_days_from: sends_days_from(config.kasl_server.as_ref(), &url, day_bounds::today()?),
     };
     let another = config.kasl_server.as_ref().is_some_and(|previous| previous.url != url);
 
@@ -390,7 +391,7 @@ async fn connect(args: ConnectArgs) -> Result<()> {
     }
     // Said where it is agreed to, whichever way it stands.
     match sends_from {
-        Some(from) if from == Local::now().date_naive() => say_days_enabled(url)?,
+        Some(from) if from == day_bounds::today()? => say_days_enabled(url)?,
         Some(from) => msg_info!(Message::DaysAlreadyOn(from.to_string())),
         None => msg_info!(Message::DaysGoByHand),
     }
@@ -672,7 +673,7 @@ fn days_enable() -> Result<()> {
     if agent_token().is_none() {
         return Err(msg_error_anyhow!(Message::KaslServerTokenMissing));
     }
-    server.send_days_from = Some(Local::now().date_naive());
+    server.send_days_from = Some(day_bounds::today()?);
     let url = server.url.clone();
     config.save()?;
     say_days_enabled(url)
@@ -681,7 +682,7 @@ fn days_enable() -> Result<()> {
 /// Says that days go by themselves from now on, and what does not.
 fn say_days_enabled(url: String) -> Result<()> {
     msg_success!(Message::DaysEnabled(url));
-    let today = Local::now().date_naive();
+    let today = day_bounds::today()?;
     if Workdays::new()?.first_recorded()?.is_some_and(|first| first < today) {
         msg_info!(Message::DaysBeforeStay);
     }
@@ -946,8 +947,8 @@ async fn manifest(json: bool) -> Result<()> {
 async fn push(args: PushArgs) -> Result<()> {
     let date = match args.date {
         Some(date) => date,
-        None if args.last => (Local::now() - Duration::days(1)).date_naive(),
-        None => Local::now().date_naive(),
+        None if args.last => day_bounds::today()? - Duration::days(1),
+        None => day_bounds::today()?,
     };
 
     let config = Config::read().unwrap_or_default();
@@ -1160,7 +1161,10 @@ fn queue(json: bool) -> Result<()> {
 /// and asking the employee to first find out when they started using kasl in
 /// order to say so is asking the database's own question back at them.
 async fn backfill(args: BackfillArgs) -> Result<()> {
-    let to = args.to.unwrap_or_else(|| Local::now().date_naive());
+    let to = match args.to {
+        Some(to) => to,
+        None => day_bounds::today()?,
+    };
     if let Some(from) = args.from
         && from > to
     {

@@ -535,3 +535,114 @@ fn a_pause_resumed_from_elsewhere_leaves_the_locked_one() {
     assert_eq!(desk.pauses(), [whole(300, 1000), whole(1001, 2000)]);
     assert_eq!(desk.locked(), [false, true]);
 }
+
+/// Monday's midnight and Tuesday's hours, in seconds after Monday's noon.
+const MIDNIGHT: u64 = 12 * HOUR;
+
+fn tuesday() -> NaiveDate {
+    noon().date().succ_opt().unwrap()
+}
+
+impl Desk {
+    /// Days that go on until three in the morning, as they do by default once
+    /// the database has seen its first night.
+    fn until_three(self) -> Self {
+        Workdays::new()
+            .unwrap()
+            .conn
+            .execute("INSERT INTO day_bounds (date, begins) VALUES ('2026-01-01', '03:00')", [])
+            .unwrap();
+        self
+    }
+
+    /// When Tuesday began, if it did.
+    fn tuesday_began(&self) -> Option<NaiveDateTime> {
+        Workdays::new().unwrap().fetch(tuesday()).unwrap().map(|day| day.start)
+    }
+}
+
+#[test]
+#[serial]
+fn an_evening_past_midnight_is_still_the_day_it_began_in() {
+    let mut desk = Desk::at_work().until_three();
+    desk.work(MIDNIGHT - 600, MIDNIGHT + 1800);
+    assert_eq!(desk.tuesday_began(), None);
+
+    // In the morning the night's pause is Monday's, and Tuesday begins.
+    let morning = 21 * HOUR;
+    desk.work(morning, morning + DAY_AFTER);
+    assert_eq!(desk.pauses().last().unwrap(), &whole(MIDNIGHT + 1800, morning));
+    assert!(desk.tuesday_began().is_some_and(|began| began >= after(morning)));
+    let monday = Pauses::new().unwrap().get_daily_pauses(noon().date()).unwrap();
+    assert_eq!(monday.last().unwrap().start, after(MIDNIGHT + 1800));
+}
+
+#[test]
+#[serial]
+fn a_day_still_worked_at_its_boundary_goes_on_hour_by_hour() {
+    let mut desk = Desk::at_work().until_three();
+    // From one in the morning until ten past four.
+    desk.work(MIDNIGHT + HOUR, MIDNIGHT + 4 * HOUR + 600);
+    assert_eq!(desk.tuesday_began(), None, "nobody was away between the two");
+
+    let bounds = kasl::db::day_bounds::DayBounds::read().unwrap();
+    assert_eq!(bounds.begins(tuesday()).to_string(), "2026-03-03 05:00:00");
+    assert_eq!(
+        bounds.begins(tuesday().succ_opt().unwrap()).to_string(),
+        "2026-03-04 03:00:00",
+        "one long night moves no other"
+    );
+
+    // Five o'clock finds nobody, and the day is over where the work was.
+    desk.look(MIDNIGHT + 5 * HOUR + 1);
+    let noon_again = 24 * HOUR;
+    desk.work(noon_again, noon_again + DAY_AFTER);
+    assert!(desk.tuesday_began().is_some_and(|began| began >= after(noon_again)));
+    assert_eq!(desk.pauses().last().unwrap(), &whole(MIDNIGHT + 4 * HOUR + 600, noon_again));
+}
+
+#[test]
+#[serial]
+fn an_early_riser_begins_a_day_at_the_boundary_and_not_an_hour_later() {
+    let mut desk = Desk::at_work().until_three();
+    desk.work(0, 300);
+    // Asleep by ten in the evening, up at twenty to three.
+    let up = MIDNIGHT + 2 * HOUR + 2400;
+    desk.work(up, MIDNIGHT + 3 * HOUR + 60);
+    assert_eq!(
+        desk.tuesday_began().map(|began| began.to_string()).as_deref(),
+        Some("2026-03-03 03:00:00"),
+        "what was before the boundary is the day before's"
+    );
+}
+
+#[test]
+#[serial]
+fn a_look_in_the_night_begins_no_day() {
+    let mut desk = Desk::at_work().until_three();
+    desk.work(0, 300);
+    // Two minutes at half past three, and one more half an hour later: a pause
+    // the report counts lies between, so they are no stretch of work.
+    let look = MIDNIGHT + 3 * HOUR + 1800;
+    desk.work(look, look + 120);
+    desk.work(look + 1800, look + 1860);
+    assert_eq!(desk.tuesday_began(), None);
+    desk.look(look + 4 * HOUR);
+
+    // At eight half a minute is enough, as it is by day.
+    let morning = MIDNIGHT + 8 * HOUR;
+    desk.work(morning, morning + DAY_AFTER);
+    assert!(desk.tuesday_began().is_some_and(|began| began >= after(morning)));
+}
+
+#[test]
+#[serial]
+fn a_day_begun_in_the_night_begins_where_its_work_did() {
+    let mut desk = Desk::at_work().until_three();
+    desk.work(0, 300);
+    let up = MIDNIGHT + 4 * HOUR + 360;
+    desk.work(up, up + 590);
+    assert_eq!(desk.tuesday_began(), None, "not ten minutes yet");
+    desk.work(up + 600, up + 610);
+    assert_eq!(desk.tuesday_began(), Some(after(up)));
+}

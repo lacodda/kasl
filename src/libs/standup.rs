@@ -24,6 +24,7 @@
 //! two comment markers ([`place`]), so running it again replaces what it
 //! wrote rather than adding a second copy.
 
+use crate::db::day_bounds;
 use crate::db::day_notes::DayNotes;
 use crate::db::inbox::Inbox;
 use crate::db::tasks::Tasks;
@@ -35,7 +36,7 @@ use crate::libs::report::DayWork;
 use crate::libs::summary::week_bounds;
 use crate::libs::task::{Task, TaskFilter, latest_in_chains};
 use anyhow::Result;
-use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -158,7 +159,7 @@ impl Standup {
         Ok(Standup {
             period,
             days,
-            today: Local::now().date_naive(),
+            today: day_bounds::today()?,
             links,
         })
     }

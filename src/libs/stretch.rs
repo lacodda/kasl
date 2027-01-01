@@ -8,6 +8,7 @@
 //! The break's nudge, the week's figures and the MCP `week` tool all count
 //! stretches here.
 
+use crate::db::day_bounds::DayBounds;
 use crate::db::pauses::Pauses;
 use crate::db::workdays::Workday;
 use crate::libs::pause::Pause;
@@ -25,7 +26,7 @@ pub const LONG_HOURS: i64 = 3;
 /// The stretches of a recorded day, in order.
 pub fn of_day(workday: &Workday) -> Result<Vec<WorkInterval>> {
     let pauses = Pauses::new()?.get_workday_pauses(workday)?;
-    Ok(between_breaks(workday, &pauses, workday_end_time(workday, &pauses)))
+    Ok(between_breaks(workday, &pauses, workday_end_time(workday, &pauses, &DayBounds::read()?)))
 }
 
 /// The day up to `end`, sliced at the pauses that are breaks.

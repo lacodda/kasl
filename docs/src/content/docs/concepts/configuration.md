@@ -78,10 +78,35 @@ pauses.
 | `min_work_interval` | `10` | Minutes. Work intervals shorter than this are left out of reports and of what is sent |
 | `pause_merge_gap` | `30` | Seconds. A stray keypress in the middle of a break splits it in two; pauses no further apart than this count as one, so neither half is dropped for being short. Keep it small, or genuine short work between pauses is swallowed into the break |
 | `work_reasons` | `["meeting"]` | Reasons for being away that count as work: a pause taken or recorded with one of them takes nothing off the day. Whole words, in any case - see [A meeting is work](/reference/pause/#a-meeting-is-work) |
+| `day_boundary` | `03:00` | `HH:MM`, no later than `12:00`. When one day ends and the next begins - see [Where a day ends](#where-a-day-ends) |
 
 The watcher reads these when it starts. `kasl config set monitor.…` restarts a
 running watcher so they take effect; after editing the file by hand, restart
 it with `kasl watch`, which stops the running watcher and starts a new one.
+
+### Where a day ends
+
+Work after midnight belongs to the day it was begun in. Until `day_boundary`
+it is still yesterday for kasl: [`kasl end`](/reference/end/) at half past one
+ends the evening, a task added then is the evening's, and the report of the day
+has all of it.
+
+- **Still at work at the boundary?** The day goes on, an hour at a time, for as
+  long as you do. That is for somebody who has been up: after three hours away
+  a new day begins at the boundary.
+- **A look at the machine in the night begins no day.** Until two hours past
+  the boundary it takes `min_work_interval` of work, and the day then begins
+  where that work did. Nor does it move the end of the day before.
+- **Pick an hour you are always asleep at.** On night shifts that may be as
+  late as `12:00`. With `00:00` a day ends with the calendar's.
+
+```bash
+kasl config set monitor.day_boundary 05:00
+```
+
+A new boundary holds from tomorrow, and the days on record stay as they were
+recorded. So did the ones from before kasl had a boundary: they end at
+midnight.
 
 ## Productivity
 

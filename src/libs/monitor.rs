@@ -13,6 +13,17 @@
 //! ends when the screen is unlocked: what the keyboard and the mouse do
 //! meanwhile is not work ([`crate::libs::screen_lock`]).
 //!
+//! Which day the work is of is asked of the day's bounds
+//! ([`crate::db::day_bounds`]), and three things are seen to here:
+//!
+//! - Work that is going on when its day is over keeps the day: the next one
+//!   begins an hour later, and is asked again then.
+//! - A day does not begin with a look at the machine in the night. A stretch
+//!   begun then has to last what the report counts as one, and the day begins
+//!   where the stretch did.
+//! - Such a look does not stretch the day before either, which is the reading's
+//!   part ([`crate::libs::report::workday_end_time`]).
+//!
 //! A pause can also be taken by hand (`kasl pause`): the command writes it, and
 //! the loop finds it at its next look and leaves the day to it until `kasl
 //! resume` - or until its owner is seen back at work, which is what happens
@@ -39,6 +50,7 @@
 //! ```
 
 use crate::db::calendar::CalendarDays;
+use crate::db::day_bounds::DayBounds;
 use crate::db::pauses::{ByHand, Pauses};
 use crate::db::workdays::Workdays;
 use crate::libs::clock::{Moment, since_boot};
@@ -46,6 +58,7 @@ use crate::libs::config::MonitorConfig;
 use crate::libs::messages::Message;
 use crate::{msg_error, msg_info};
 use anyhow::Result;
+use chrono::{NaiveDate, TimeDelta};
 use rdev::{EventType, listen};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -54,6 +67,16 @@ use tracing::{Level, debug, info, instrument, span, warn};
 
 /// How often the monitor notes that it is still in its pause.
 const SEEN_EVERY: Duration = Duration::from_secs(60);
+
+/// How often the loop asks anew where the days begin: a boundary changed in
+/// the configuration holds from the next day on, so nothing waits for it.
+const BOUNDS_EVERY: Duration = Duration::from_secs(60);
+
+/// Whoever was away this long has slept, and what comes after is a new day.
+const SLEPT: TimeDelta = TimeDelta::hours(3);
+
+/// Whoever has been at work this long when the day is over is still in it.
+const STILL_AT_IT: TimeDelta = TimeDelta::hours(2);
 
 /// The states the loop moves between.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -117,6 +140,19 @@ pub struct Monitor {
 
     /// The days nobody means to work.
     days_off: CalendarDays,
+
+    /// Where the days begin, as of the last time it was asked.
+    bounds: DayBounds,
+
+    /// When that was; `None` has it asked at the next look.
+    bounds_read: Option<Duration>,
+
+    /// The day it was at the last look.
+    date: Option<NaiveDate>,
+
+    /// When the stretch of work going on began, one in the report's sense: a
+    /// pause too short for the report does not end it.
+    stretch: Option<Moment>,
 
     /// The input seen; shared with the listener's thread.
     pub input: Arc<Mutex<Input>>,
@@ -202,6 +238,10 @@ impl Monitor {
         let now = Moment::now();
         Ok(Monitor {
             config,
+            bounds: DayBounds::read_in(&workdays.conn)?,
+            bounds_read: None,
+            date: None,
+            stretch: None,
             pauses,
             workdays,
             days_off: CalendarDays::new()?,
@@ -326,6 +366,7 @@ impl Monitor {
     ///
     /// What could not be written is found again by the next look.
     pub fn tick(&mut self, now: Moment) -> Result<()> {
+        self.follow_the_day(now)?;
         if self.locked.load(Ordering::Relaxed) {
             return self.tick_locked(now);
         }
@@ -336,6 +377,10 @@ impl Monitor {
         let quiet = Duration::from_secs(self.config.pause_threshold);
         let worked = self.worked;
         let last = self.last_input(now);
+        let away = TimeDelta::from_std(last.counted.saturating_sub(worked.counted)).unwrap_or(TimeDelta::MAX);
+        if last.counted > worked.counted && (self.stretch.is_none() || away >= self.bounds.least_pause()) {
+            self.stretch = Some(last);
+        }
 
         let by_hand = self.pauses.by_hand()?;
         let first_look = !std::mem::replace(&mut self.looked, true);
@@ -347,6 +392,7 @@ impl Monitor {
             // here, or a quiet from before would be a pause inside the pause.
             msg_info!(Message::PauseEnded);
             self.worked = now;
+            self.stretch = None;
             self.enter(State::Active);
             return Ok(());
         }
@@ -362,7 +408,7 @@ impl Monitor {
             // The pause goes on, and is seen to.
             State::InPause { .. } | State::ByHand { .. } => self.note_pause_seen(now),
             State::Active if last.counted.saturating_sub(worked.counted) >= quiet => {
-                if self.workdays.fetch(worked.local.date())?.is_some() {
+                if self.workdays.fetch(self.bounds.of(worked.local))?.is_some() {
                     msg_info!(Message::PauseStarted);
                     self.pauses.insert_whole(worked.local, last.local)?;
                     msg_info!(Message::PauseEnded);
@@ -385,6 +431,45 @@ impl Monitor {
                 Ok(())
             }
         }
+    }
+
+    /// Notices that a day is over, and lets one that is still being worked go
+    /// on for an hour.
+    ///
+    /// Asked at each hour, so an evening keeps its day for as long as it lasts
+    /// and no longer: the next hour finds nobody there.
+    fn follow_the_day(&mut self, now: Moment) -> Result<()> {
+        if self.bounds_read.is_none_or(|read| now.counted.saturating_sub(read) >= BOUNDS_EVERY) {
+            self.bounds = DayBounds::read_in(&self.workdays.conn)?;
+            self.bounds_read = Some(now.counted);
+        }
+        let date = self.bounds.of(now.local);
+        let Some(before) = self.date.replace(date) else {
+            return Ok(());
+        };
+        if before.succ_opt() == Some(date)
+            && self.goes_on(before, now)?
+            && let Some(begins) = self.bounds.put_off(&self.workdays.conn, date)?
+        {
+            info!("{before} is still being worked: {date} begins at {}", begins.format("%H:%M"));
+            self.date = Some(before);
+        }
+        Ok(())
+    }
+
+    /// Whether somebody is still at work on `date`, and has been since before
+    /// it could be the next morning.
+    fn goes_on(&mut self, date: NaiveDate, now: Moment) -> Result<bool> {
+        let Some(workday) = self.workdays.fetch(date)?.filter(|workday| workday.end.is_none()) else {
+            return Ok(false);
+        };
+        if now.local - self.worked.local >= self.bounds.least_pause() {
+            return Ok(false);
+        }
+        let pauses = self.pauses.get_daily_pauses(date)?;
+        let slept = pauses.iter().filter_map(|pause| pause.end.filter(|end| *end - pause.start >= SLEPT)).max();
+        let up_since = slept.map_or(workday.start, |woke| woke.max(workday.start));
+        Ok(now.local - up_since >= STILL_AT_IT)
     }
 
     /// The last input, on both clocks: the one already dealt with, or a newer
@@ -459,6 +544,9 @@ impl Monitor {
             }
             self.enter(State::Active);
         }
+        if now.local - self.worked.local >= self.bounds.least_pause() {
+            self.stretch = None;
+        }
         self.worked = now;
         let mut input = self.input.lock().unwrap();
         input.last = now.counted;
@@ -516,7 +604,7 @@ impl Monitor {
         };
         self.worked = last;
 
-        let released = !pause.held || last.local.date() != pause.start.date();
+        let released = !pause.held || self.bounds.of(last.local) != self.bounds.of(pause.start);
         if let Some(streak) = streak
             && left
             && released
@@ -569,7 +657,7 @@ impl Monitor {
     /// workday asked about is the one the work ended in: a machine that wakes
     /// the next morning looks for yesterday's.
     fn begin_pause(&mut self, locked: bool) -> Result<()> {
-        if self.workdays.fetch(self.worked.local.date())?.is_none() {
+        if self.workdays.fetch(self.bounds.of(self.worked.local))?.is_none() {
             return Ok(());
         }
         msg_info!(Message::PauseStarted);
@@ -600,11 +688,14 @@ impl Monitor {
     /// Creates today's workday once sustained activity outlasts
     /// `activity_threshold`; the streak tracker is cleared afterwards so
     /// only one workday per date is created. A day taken off gets none.
+    ///
+    /// A stretch begun in the night has to last what the report counts as one,
+    /// quiets shorter than its pauses included, and the day begins where it did.
     fn ensure_workday_started(&mut self, now: Moment) -> Result<()> {
         let Some(streak) = self.input.lock().unwrap().streak else {
             return Ok(());
         };
-        let today = now.local.date();
+        let today = self.bounds.of(now.local);
         if now.counted.saturating_sub(streak) < Duration::from_secs(self.config.activity_threshold) || self.workdays.fetch(today)?.is_some() {
             return Ok(());
         }
@@ -612,7 +703,18 @@ impl Monitor {
         if self.days_off.off(today)?.is_some() {
             return Ok(());
         }
-        match self.workdays.insert_start(today) {
+        let begun = match self.stretch.filter(|stretch| self.bounds.is_night(stretch.local)) {
+            Some(stretch) => {
+                let lasted = TimeDelta::from_std(now.counted.saturating_sub(stretch.counted)).unwrap_or(TimeDelta::MAX);
+                if lasted < self.bounds.least_work() {
+                    return Ok(());
+                }
+                // No earlier than the day itself: what was before is the day before's.
+                self.workdays.insert_start_at(today, stretch.local.max(self.bounds.begins(today)))
+            }
+            None => self.workdays.insert_start(today),
+        };
+        match begun {
             Ok(()) => {
                 msg_info!(Message::WorkdayStarting(today.to_string()));
                 self.input.lock().unwrap().streak = None;

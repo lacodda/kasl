@@ -10,6 +10,8 @@
 //! );
 //! ```
 
+use crate::db::day_bounds;
+use crate::db::pauses::read_moment;
 use crate::db::tags::Tag;
 use chrono::NaiveDate;
 
@@ -226,6 +228,12 @@ impl Task {
         self.name = other.name.clone();
         self.comment = other.comment.clone();
         self.completeness = other.completeness;
+    }
+
+    /// Whether it was written down on `date`; one not on record yet was not.
+    pub fn is_of(&self, date: NaiveDate) -> anyhow::Result<bool> {
+        let written = self.timestamp.as_deref().and_then(read_moment);
+        Ok(written.map(day_bounds::day_of).transpose()? == Some(date))
     }
 
     /// The chain it belongs to: the first task of it, which for one that

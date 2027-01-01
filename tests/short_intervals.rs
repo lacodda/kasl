@@ -1,7 +1,8 @@
 #[cfg(test)]
 mod tests {
     use chrono::{Duration, NaiveDate};
-    use kasl::db::workdays::Workday;
+    use kasl::db::{day_bounds::DayBounds, workdays::Workday};
+    use kasl::libs::config::MonitorConfig;
     use kasl::libs::report::{analyze_short_intervals, calculate_work_intervals, workday_end_time};
     use serial_test::serial;
     use tempfile::TempDir;
@@ -24,6 +25,11 @@ mod tests {
             }
             IntervalTestContext { _temp_dir: temp_dir }
         }
+    }
+
+    /// The bounds of days recorded before there was any other.
+    fn midnight() -> DayBounds {
+        DayBounds::midnight(&MonitorConfig::default())
     }
 
     #[test_context(IntervalTestContext)]
@@ -57,7 +63,7 @@ mod tests {
             ),
         ];
 
-        let intervals = calculate_work_intervals(&workday, workday_end_time(&workday, &pauses), &pauses);
+        let intervals = calculate_work_intervals(&workday, workday_end_time(&workday, &pauses, &midnight()), &pauses);
         let analysis = analyze_short_intervals(&intervals, 10);
 
         assert!(analysis.is_some());
@@ -86,7 +92,7 @@ mod tests {
             Some(Duration::hours(1)),
         )];
 
-        let intervals = calculate_work_intervals(&workday, workday_end_time(&workday, &pauses), &pauses);
+        let intervals = calculate_work_intervals(&workday, workday_end_time(&workday, &pauses, &midnight()), &pauses);
         let analysis = analyze_short_intervals(&intervals, 10);
 
         assert!(analysis.is_none());

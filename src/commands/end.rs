@@ -19,6 +19,7 @@
 
 use crate::commands::report::{self, Channels};
 use crate::commands::task::finished_issue_key;
+use crate::db::day_bounds;
 use crate::db::report_outbox::{Report, ReportOutbox};
 use crate::db::tasks::Tasks;
 use crate::db::workdays::Workdays;
@@ -34,7 +35,7 @@ use crate::libs::week::Week;
 use crate::libs::{jira_bridge, pick, report_courier, report_due};
 use crate::{msg_error_anyhow, msg_info, msg_print, msg_success, msg_warning};
 use anyhow::{Result, bail};
-use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
+use chrono::{Duration, NaiveDate, NaiveDateTime};
 use clap::Args;
 use dialoguer::{Confirm, theme::ColorfulTheme};
 use std::cell::LazyCell;
@@ -60,7 +61,7 @@ pub struct EndArgs {
 
 /// Executes the end command.
 pub async fn cmd(args: EndArgs) -> Result<()> {
-    let today = Local::now().date_naive();
+    let today = day_bounds::today()?;
     let date = parse_date(&args.date)?;
     // Finding the plugins starts each of them, which takes a second or two:
     // done beside the rest, it is not waited for before the day ends.
@@ -96,7 +97,7 @@ pub async fn cmd(args: EndArgs) -> Result<()> {
 /// What `kasl end --no-ask` does, without its words about what is left: the
 /// plugins and the team server hear of it, and the report is not sent.
 pub(crate) async fn close_unasked(date: NaiveDate) -> Result<String> {
-    let today = Local::now().date_naive();
+    let today = day_bounds::today()?;
     let closed = close(date, today)?;
     let day = DayReport::read(date)?;
     if matches!(closed, Closed::Ended(_)) {

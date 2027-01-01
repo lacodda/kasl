@@ -18,6 +18,7 @@
 //!
 //! An end newly written is a `workday_end` for the plugins that hear it.
 
+use crate::db::day_bounds::DayBounds;
 use crate::db::pauses::Pauses;
 use crate::db::workdays::Workdays;
 use crate::libs::plugin::manifest::Event;
@@ -48,7 +49,8 @@ pub fn close(date: NaiveDate) -> Result<Closed> {
         return Ok(Closed::NeverStarted);
     };
     let now = Local::now().naive_local().with_nanosecond(0).unwrap_or_else(|| Local::now().naive_local());
-    let end = if date == now.date() {
+    let bounds = DayBounds::read()?;
+    let end = if date == bounds.of(now) {
         let pauses = Pauses::new()?;
         if let Some(pause) = pauses.by_hand()? {
             pauses.end_by_hand(&pause, now)?;
@@ -59,7 +61,7 @@ pub fn close(date: NaiveDate) -> Result<Closed> {
     } else if let Some(end) = workday.end {
         return Ok(Closed::Kept(end));
     } else {
-        workday_end_time(&workday, &Pauses::new()?.get_workday_pauses(&workday)?)
+        workday_end_time(&workday, &Pauses::new()?.get_workday_pauses(&workday)?, &bounds)
     };
     workdays.update_end(date, Some(end))?;
     Ok(Closed::Ended(end))

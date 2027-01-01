@@ -17,6 +17,7 @@
 //! # }
 //! ```
 
+use crate::db::day_bounds::{self, DayBounds};
 use crate::db::pauses::{ByHand, Pauses};
 use crate::db::workdays::Workdays;
 use crate::libs::config::{Config, MonitorConfig};
@@ -80,7 +81,9 @@ pub enum Toggled {
 /// A reason in `monitor.work_reasons` counts as work, and so does any with
 /// `work`. Refused on a day that has not begun, or is over.
 pub fn take(now: NaiveDateTime, reason: Option<&str>, work: bool, hold: bool) -> Result<Taken> {
-    let Some(workday) = Workdays::new()?.fetch(now.date())? else {
+    let bounds = DayBounds::read()?;
+    let today = bounds.of(now);
+    let Some(workday) = Workdays::new()?.fetch(today)? else {
         return Err(msg_error_anyhow!(Message::PauseWithoutWorkday));
     };
     if let Some(end) = workday.end {
@@ -92,7 +95,7 @@ pub fn take(now: NaiveDateTime, reason: Option<&str>, work: bool, hold: bool) ->
     let pauses = Pauses::new()?;
 
     if let Some(on) = pauses.by_hand()? {
-        if on.start.date() == now.date() {
+        if bounds.of(on.start) == today {
             let anew = ByHand {
                 work: work || if reason.is_some() { counts } else { on.work },
                 held: hold || on.held,
@@ -129,14 +132,15 @@ pub fn come_back(now: NaiveDateTime) -> Result<Back> {
             None => Back::TooShort,
         });
     }
-    let last = pauses.get_daily_pauses(now.date())?.into_iter().rfind(|pause| pause.protected);
+    let last = pauses.get_daily_pauses(day_bounds::day_of(now)?)?.into_iter().rfind(|pause| pause.protected);
     Ok(Back::NothingOn(last))
 }
 
 /// Ends the pause that is on, or takes one when none is.
 pub fn toggle(now: NaiveDateTime, reason: Option<&str>, work: bool, hold: bool) -> Result<Toggled> {
     // One left on by an earlier day is not what the key is pressed to end.
-    let on = Pauses::new()?.by_hand()?.is_some_and(|on| on.start.date() == now.date());
+    let bounds = DayBounds::read()?;
+    let on = Pauses::new()?.by_hand()?.is_some_and(|on| bounds.of(on.start) == bounds.of(now));
     Ok(if on {
         Toggled::Back(come_back(now)?)
     } else {
@@ -188,8 +192,10 @@ pub fn name(id: i64, reason: &str) -> Result<Option<Pause>> {
     } else {
         named.id = i32::try_from(pauses.insert_stated(&named)?)?;
     }
-    if named.start.date() != Local::now().date_naive() {
-        day_delivery::queue_changed_days(&[named.start.date()], QUEUED_BECAUSE)?;
+    let bounds = DayBounds::read()?;
+    let date = bounds.of(named.start);
+    if date != bounds.of(Local::now().naive_local()) {
+        day_delivery::queue_changed_days(&[date], QUEUED_BECAUSE)?;
     }
     Ok(Some(named))
 }

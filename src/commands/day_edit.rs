@@ -7,8 +7,8 @@
 //! The day's own times can be said without a terminal, with `--start` and
 //! `--end`; pauses are `kasl pauses add` and `kasl pauses remove` there.
 
+use crate::db::day_bounds;
 use crate::db::report_deliveries::ReportDeliveries;
-use crate::libs::by_hand::this_second;
 use crate::libs::day_edit::{self, Corrected, Row, Timeline, Times, clock, said, stretch};
 use crate::libs::formatter::{format_span, parse_date};
 use crate::libs::messages::Message;
@@ -54,7 +54,8 @@ struct Edited {
 /// Executes `kasl day edit`.
 pub fn cmd(args: EditArgs) -> Result<()> {
     let date = parse_date(&args.date)?;
-    if date > this_second().date() {
+    let today = day_bounds::today()?;
+    if date > today {
         bail!("{date} has not begun yet, so there is nothing to edit");
     }
 
@@ -114,7 +115,7 @@ fn go_through(date: NaiveDate, edited: &mut Edited) -> Result<()> {
 fn lines(day: &Timeline) -> Vec<Line> {
     let mut lines = vec![Line::Began];
     lines.extend(day.rows.iter().cloned().map(Line::Stretch));
-    if day.ended.is_some() || day.date != this_second().date() {
+    if day.ended.is_some() || !day.today {
         lines.push(Line::Ended);
     }
     lines.push(Line::Done);
@@ -157,7 +158,7 @@ fn label(line: &Line, day: &Timeline) -> String {
 /// Offers to record a day nothing was recorded on; `false` when there is none.
 fn record(date: NaiveDate, edited: &mut Edited) -> Result<bool> {
     msg_print!(Message::NothingRecordedOn(date.format("%A, %B %-d").to_string()));
-    let (start, end) = if date == this_second().date() {
+    let (start, end) = if date == day_bounds::today()? {
         let Some(start) = ask("When did it begin? HH:MM, or nothing", "", clock, |start| {
             day_edit::check_times(date, Some(*start), None)
         })?
@@ -190,7 +191,7 @@ fn began(day: &Timeline, edited: &mut Edited) -> Result<()> {
 }
 
 fn ended(day: &Timeline, edited: &mut Edited) -> Result<()> {
-    if day.date == this_second().date() {
+    if day.today {
         match choose("The day has ended", &["Change the time", "It goes on"])? {
             Some(0) => {}
             Some(_) => {
@@ -358,7 +359,7 @@ fn follow(date: NaiveDate, edited: &Edited) -> Result<()> {
         msg_info!(day_courier::queued(&[date], date.to_string())?);
     }
     if !ReportDeliveries::new()?.channels(date)?.is_empty() {
-        msg_info!(Message::ReportWentBefore(report_due::command(date, this_second().date())));
+        msg_info!(Message::ReportWentBefore(report_due::command(date, day_bounds::today()?)));
     }
     Ok(())
 }

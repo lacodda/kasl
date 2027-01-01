@@ -17,6 +17,7 @@
 //! # }
 //! ```
 
+use crate::db::day_bounds::DayBounds;
 use crate::db::db::Db;
 use crate::db::trash::{self, Kind};
 use crate::db::workdays::Workday;
@@ -61,14 +62,14 @@ const SELECT_BY_HAND: &str = "SELECT id, start, reason, work, held FROM pauses W
 /// Opens a pause taken by hand.
 const INSERT_BY_HAND: &str = "INSERT INTO pauses (start, protected, reason, work, held) VALUES (?1, 1, ?2, ?3, ?4)";
 
-/// Select every pause of a date, the open ones too.
+/// Select every pause begun between two moments, the open ones too.
 ///
 /// Ordered chronologically. An open pause is read up to where it is known to
 /// last (see [`Pauses::get_daily_pauses`]), and duration filtering is
 /// performed in Rust after merging consecutive pauses, so no threshold is
 /// applied here.
 const SELECT_DAILY_PAUSES: &str = "SELECT id, start, end, duration, protected, seen, reason, work, source
-    FROM pauses WHERE date(start) = date(?1) ORDER BY start ASC, id ASC";
+    FROM pauses WHERE datetime(start) >= ?1 AND datetime(start) < ?2 ORDER BY start ASC, id ASC";
 
 /// Every pause a watcher opened and nobody closed, oldest first, with the last
 /// moment it was seen.
@@ -331,7 +332,7 @@ impl Pauses {
     /// ones become its own ([`stated_first`]). One that is not kept is held to
     /// every pause of the day.
     pub fn find_overlapping(&self, start: NaiveDateTime, end: NaiveDateTime, kept: bool) -> Result<Option<Pause>> {
-        let pauses = self.get_daily_pauses(start.date())?;
+        let pauses = self.get_daily_pauses(self.day_of(start)?)?;
         Ok(pauses
             .into_iter()
             .filter(|pause| !kept || pause.protected)
@@ -357,7 +358,7 @@ impl Pauses {
 
         // A record the day shows under another id, or not at all - part of a
         // break, or open with nobody seen in it - is only itself.
-        let day = self.get_daily_pauses(start.date())?;
+        let day = self.get_daily_pauses(self.day_of(start)?)?;
         let Some(pause) = day.into_iter().find(|pause| pause.id == id) else {
             let pause = Pause::detected(id, start, end.as_deref().and_then(read_moment), None);
             return Ok(Some(Shown { pause, records: vec![id] }));
@@ -376,6 +377,11 @@ impl Pauses {
             records.push(id);
         }
         Ok(Some(Shown { pause, records }))
+    }
+
+    /// The day a pause begun at `start` is of.
+    fn day_of(&self, start: NaiveDateTime) -> Result<NaiveDate> {
+        Ok(DayBounds::read_in(&self.conn.lock())?.of(start))
     }
 
     /// Opens a pause taken by hand, now (`kasl pause`).
@@ -456,9 +462,10 @@ impl Pauses {
         Ok(Some(length))
     }
 
-    /// Returns the date's pauses: fetched chronologically, merged across
-    /// insignificant gaps, then filtered by the configured threshold (see the
-    /// comments in the body for the exact rules).
+    /// Returns the date's pauses, which are the ones begun between its bounds
+    /// ([`DayBounds`]): fetched chronologically, merged across insignificant
+    /// gaps, then filtered by the configured threshold (see the comments in
+    /// the body for the exact rules).
     ///
     /// An open pause is read as ending where it is known to last
     /// ([`open_until`]): the running watcher's pause now, so a break counts as
@@ -486,12 +493,13 @@ impl Pauses {
         let date_str = date.format("%Y-%m-%d").to_string();
         let rows = {
             let conn_guard = self.conn.lock();
+            let bounds = DayBounds::read_in(&conn_guard)?;
             // Fetch every pause of the date, ordered chronologically.
             let mut stmt = conn_guard.prepare(SELECT_DAILY_PAUSES)?;
             // The moments go through rusqlite's own conversion, as the
             // workdays do: a fraction of a second or a `T` is read, anything
             // else is an error naming the column rather than a panic.
-            let rows = stmt.query_map([&date_str], |row| {
+            let rows = stmt.query_map([stamp(bounds.begins(date)), stamp(bounds.ends(date))], |row| {
                 Ok(Row {
                     id: row.get(0)?,
                     start: row.get(1)?,

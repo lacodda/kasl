@@ -8,6 +8,7 @@
 //! poll; only finding out whether a report has anywhere to go starts the
 //! plugins, and only when no channel has taken the day.
 
+use crate::db::day_bounds::{self, DayBounds};
 use crate::db::inbox::{Inbox, InboxItem, Include, LeftReason};
 use crate::db::pauses::Pauses;
 use crate::db::report_outbox::{Report, ReportOutbox, Waiting};
@@ -80,7 +81,7 @@ pub struct News {
 
 impl Morning {
     pub async fn read(now: NaiveDateTime) -> Result<Morning> {
-        let date = now.date();
+        let date = day_bounds::day_of(now)?;
         let config = Config::read()?;
         let last = LastDay::before(date, &config).await?;
         let since = last.as_ref().map_or_else(|| now - Duration::days(NEWS_WITHOUT_A_DAY), |last| last.end);
@@ -168,7 +169,7 @@ impl LastDay {
         };
         let end = match workday.end {
             Some(end) => end,
-            None => workday_end_time(&workday, &Pauses::new()?.get_workday_pauses(&workday)?),
+            None => workday_end_time(&workday, &Pauses::new()?.get_workday_pauses(&workday)?, &DayBounds::read()?),
         };
         Ok(Some(LastDay {
             end,

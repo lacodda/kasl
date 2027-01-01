@@ -54,6 +54,9 @@ pub mod inbox_statuses;
 /// The holidays of a calendar, and the days somebody took off.
 pub mod calendar;
 
+/// Which day a moment belongs to.
+pub mod day_bounds;
+
 /// One line about a day.
 pub mod day_notes;
 

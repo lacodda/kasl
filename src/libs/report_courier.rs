@@ -23,6 +23,7 @@
 
 use crate::api::SignIn;
 use crate::api::si::{Posted, Si};
+use crate::db::day_bounds;
 use crate::db::report_deliveries::{ReportDeliveries, SI};
 use crate::db::report_outbox::{Report, ReportOutbox, Waiting};
 use crate::libs::calendar::Calendar;
@@ -193,7 +194,7 @@ fn form(date: NaiveDate, now: NaiveDateTime) -> Result<Form> {
     let Some(workday) = &day.workday else {
         return Ok(Form::Never(Message::WorkdayNotFoundForDate(date.to_string()).to_string()));
     };
-    if workday.end.is_none() && date == now.date() {
+    if workday.end.is_none() && date == day_bounds::day_of(now)? {
         return Ok(Form::StillOpen);
     }
     Ok(match unready(&day) {

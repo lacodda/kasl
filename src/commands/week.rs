@@ -13,6 +13,7 @@
 //! is `kasl sum`.
 
 use crate::{
+    db::day_bounds,
     libs::{
         formatter::parse_date,
         messages::Message,
@@ -23,7 +24,7 @@ use crate::{
     msg_info, msg_print,
 };
 use anyhow::{Context, Result};
-use chrono::{Datelike, Duration, Local, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate};
 use clap::Args;
 
 /// Command-line arguments for the week.
@@ -52,7 +53,7 @@ fn day_in_week(args: &WeekArgs, today: NaiveDate) -> Result<NaiveDate> {
 
 /// Prints the week's days, its totals, and what it came to in one sentence.
 pub async fn cmd(args: WeekArgs) -> Result<()> {
-    let week = Week::read(day_in_week(&args, Local::now().date_naive())?).await?;
+    let week = Week::read(day_in_week(&args, day_bounds::today()?)?).await?;
     if args.format.json {
         return output::print_json(&week.to_json());
     }

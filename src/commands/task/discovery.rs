@@ -19,7 +19,7 @@ use crate::{
     msg_error, msg_print, msg_success, msg_warning,
 };
 use anyhow::Result;
-use chrono::Local;
+use chrono::NaiveDate;
 use dialoguer::{Input, MultiSelect, theme::ColorfulTheme};
 use indicatif::{ProgressBar, ProgressStyle};
 use std::collections::{HashMap, HashSet};
@@ -104,11 +104,10 @@ fn dedup_discovery_items(items: Vec<DiscoveryItem>) -> Vec<DiscoveryItem> {
 /// find in the day into a single filtered MultiSelect. Shows a spinner while fetching,
 /// deduplicates near-identical names, and prioritizes incomplete tasks above
 /// external imports.
-pub(super) async fn handle_task_discovery(date: chrono::DateTime<Local>) -> Result<()> {
+pub(super) async fn handle_task_discovery(date: NaiveDate) -> Result<()> {
     // Discovery ends in a MultiSelect of what to import.
     ensure_interactive("`kasl task find` is interactive and needs a terminal")?;
 
-    let date_naive = date.date_naive();
     let mut config = Config::read()?;
     let jira_config = config.jira.clone();
     let finders = plugin_tasks::finders()?;
@@ -116,7 +115,7 @@ pub(super) async fn handle_task_discovery(date: chrono::DateTime<Local>) -> Resu
     let day = if finders.is_empty() {
         serde_json::Value::Null
     } else {
-        serde_json::to_value(DayReport::read(date_naive)?.to_json())?
+        serde_json::to_value(DayReport::read(date)?.to_json())?
     };
     let ignore_names = config.effective_ignore_names();
 
@@ -135,7 +134,7 @@ pub(super) async fn handle_task_discovery(date: chrono::DateTime<Local>) -> Resu
     spinner.set_message(Message::TasksDiscoverySearchingIncomplete.to_string());
 
     let incomplete_tasks = Tasks::new()?.fetch(TaskFilter::Incomplete)?;
-    let today_tasks = Tasks::new()?.fetch(TaskFilter::Date(date_naive))?;
+    let today_tasks = Tasks::new()?.fetch(TaskFilter::Date(date))?;
     let today_names: HashSet<String> = today_tasks.iter().map(|t| normalize_task_name(&t.name)).collect();
 
     spinner.set_message(Message::TasksDiscoveryFetchingExternal.to_string());
@@ -144,7 +143,7 @@ pub(super) async fn handle_task_discovery(date: chrono::DateTime<Local>) -> Resu
         match jira_config {
             Some(cfg) => {
                 let mut jira = Jira::new(&cfg);
-                jira.get_completed_issues(&date_naive).await
+                jira.get_completed_issues(&date).await
             }
             None => Ok(Vec::new()),
         }

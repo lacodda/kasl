@@ -18,6 +18,7 @@
 
 use crate::commands::day_edit::{self, EditArgs};
 use crate::db::calendar::CalendarDays;
+use crate::db::day_bounds;
 use crate::db::workdays::Workdays;
 use crate::libs::calendar::{self, Calendar, Leave};
 use crate::libs::config::Config;
@@ -28,7 +29,7 @@ use crate::libs::formatter::parse_date;
 use crate::libs::messages::Message;
 use crate::{msg_error_anyhow, msg_info, msg_success};
 use anyhow::{Result, bail};
-use chrono::{Days, Local, NaiveDate};
+use chrono::{Days, NaiveDate};
 use clap::{Args, Subcommand};
 
 /// What an upload queued by these commands is explained with.
@@ -150,7 +151,7 @@ fn off(args: OffArgs) -> Result<()> {
     });
 
     // Somebody who falls ill at noon has worked until noon.
-    let today = Local::now().date_naive();
+    let today = day_bounds::today()?;
     if dates.contains(&today)
         && let Closed::Ended(end) = day_end::close_open(today)?
     {
@@ -174,7 +175,7 @@ fn on(args: OnArgs) -> Result<()> {
     });
 
     // Taking today off ended its workday; back at work, it goes on.
-    let today = Local::now().date_naive();
+    let today = day_bounds::today()?;
     if dates.contains(&today) {
         let mut workdays = Workdays::new()?;
         if workdays.fetch(today)?.is_some_and(|workday| workday.end.is_some()) {

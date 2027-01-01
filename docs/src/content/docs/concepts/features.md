@@ -9,6 +9,7 @@ An overview of what kasl does and how its pieces fit together. Command-level det
 A background daemon (`kasl watch`) watches keyboard and mouse input and turns it into workdays, work intervals and pauses - nothing to start or stop by hand.
 
 - **Workday start**: begins once continuous activity reaches `activity_threshold`.
+- **Work after midnight**: belongs to the day it was begun in, until `day_boundary` and for as long as you go on past it. A look at the machine in the night [begins no day](/concepts/configuration/#where-a-day-ends).
 - **Pause detection**: an inactivity gap of `pause_threshold` or more, the machine asleep included, opens a pause at the last input; it closes and is kept if it lasted at least `min_pause_duration`.
 - **Locking the screen**: a pause at once, until you unlock it.
 - **Background operation**: runs as a daemon; `kasl watch --foreground` runs it in the current terminal with live output instead.
@@ -20,15 +21,16 @@ A background daemon (`kasl watch`) watches keyboard and mouse input and turns it
     "pause_threshold": 60,
     "poll_interval": 500,
     "activity_threshold": 30,
-    "min_work_interval": 10
+    "min_work_interval": 10,
+    "day_boundary": "03:00"
   }
 }
 ```
 
 Minutes for the shortest break that gets recorded and the shortest interval
 kept in reports; seconds of inactivity before a pause opens and of activity
-before a workday starts; milliseconds between activity checks. `kasl config
-set monitor.pause_threshold 90` changes one of them - see
+before a workday starts; milliseconds between activity checks; the hour a day
+ends at. `kasl config set monitor.pause_threshold 90` changes one of them - see
 [Configuration](/concepts/configuration/) for the full reference.
 
 ## Pauses With A Reason

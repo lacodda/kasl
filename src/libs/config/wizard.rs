@@ -107,6 +107,7 @@ impl Config {
                         // Not asked about: `kasl config set` changes them.
                         pause_merge_gap: default.pause_merge_gap,
                         work_reasons: default.work_reasons,
+                        day_boundary: default.day_boundary,
                     });
                 }
 

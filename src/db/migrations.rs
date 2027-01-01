@@ -757,6 +757,14 @@ impl MigrationManager {
             tx.execute(crate::db::report_outbox::SCHEMA_REPORT_OUTBOX, [])?;
             Ok(())
         });
+
+        // A day ends at its boundary and not at midnight, from a date on.
+        // With no row every day is from midnight to midnight, as all that were
+        // recorded before are read.
+        self.add_migration(31, "day_bounds", |tx| {
+            tx.execute(crate::db::day_bounds::SCHEMA_DAY_BOUNDS, [])?;
+            Ok(())
+        });
     }
 
     /// Registers a single migration in the migration system.

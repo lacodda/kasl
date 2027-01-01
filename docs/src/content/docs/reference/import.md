@@ -90,8 +90,9 @@ kasl import clockify.csv --date-order dmy
 ## What an entry becomes
 
 - **A workday** for each date with entries, from the first entry's start to
-  the last one's end. An entry belongs to the date it started on, so one past
-  midnight ends its day the next morning.
+  the last one's end. An entry belongs to the day it started in, so one past
+  midnight ends its day the next morning, and one begun before
+  [the day's end](/concepts/configuration/#where-a-day-ends) is the evening's.
 - **Pauses** for the gaps between entries, as long as the pause the
   [watcher](/reference/watch/) would have noticed (`monitor.pause_threshold`,
   a minute unless changed); a shorter gap is work, as it would have been on a

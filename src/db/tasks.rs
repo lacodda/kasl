@@ -12,12 +12,15 @@
 //! # }
 //! ```
 
+use super::day_bounds::DayBounds;
 use super::db::Db;
+use super::pauses::stamp;
 use super::trash::{self, Kind};
 use crate::libs::messages::Message;
 use crate::libs::task::{Task, TaskFilter};
 use crate::msg_error_anyhow;
 use anyhow::Result;
+use chrono::{Days, Local, NaiveDate};
 use rusqlite::{Connection, Statement, ToSql, params};
 use std::vec;
 
@@ -35,18 +38,22 @@ const INSERT_TASK: &str = "INSERT INTO tasks (task_id, timestamp, name, comment,
     (?, datetime(CURRENT_TIMESTAMP, 'localtime'), ?, ?, ?, ?, ?) RETURNING id";
 const UPDATE_TASK_ID: &str = "UPDATE tasks SET task_id = ? WHERE id = ?";
 const SELECT_TASKS: &str = "SELECT * FROM tasks";
-const WHERE_DATE: &str = "WHERE date(timestamp) = date(?1)";
+// Between the day's bounds: a task written at one in the morning is the day before's.
+const WHERE_DATE: &str = "WHERE datetime(timestamp) >= ?1 AND datetime(timestamp) < ?2";
 const WHERE_ID_IN: &str = "WHERE id IN";
+
+/// How many days back a task left unfinished is still offered.
+const INCOMPLETE_FOR: Days = Days::new(15);
 
 // Incomplete = where a task got to in the last 15 days is under 100%, and it
 // was not already written down again today.
 const WHERE_INCOMPLETE: &str = "WHERE completeness < 100
-  AND date(timestamp) BETWEEN date('now', 'localtime', '-15 day') AND date('now', 'localtime', '-1 day')
+  AND datetime(timestamp) >= ?1 AND datetime(timestamp) < ?2
   AND NOT EXISTS (SELECT 1 FROM tasks later WHERE later.task_id = tasks.task_id AND (later.timestamp, later.id) > (tasks.timestamp, tasks.id))
   ORDER BY timestamp, id";
 
 // Left open = written that day, under 100%, and not carried on since.
-const WHERE_LEFT_OPEN: &str = "WHERE date(timestamp) = date(?1) AND completeness < 100
+const WHERE_LEFT_OPEN: &str = "WHERE datetime(timestamp) >= ?1 AND datetime(timestamp) < ?2 AND completeness < 100
   AND NOT EXISTS (SELECT 1 FROM tasks later WHERE later.task_id = tasks.task_id AND (later.timestamp, later.id) > (tasks.timestamp, tasks.id))
   ORDER BY timestamp, id";
 
@@ -164,11 +171,21 @@ impl Tasks {
     /// # }
     /// ```
     pub fn fetch(&mut self, filter: TaskFilter) -> Result<Vec<Task>> {
+        let bounds = || DayBounds::read_in(&self.conn);
+        // From the beginning of one day to the end of another.
+        let between = |from: NaiveDate, to: NaiveDate| -> Result<Vec<Box<dyn ToSql>>> {
+            let bounds = bounds()?;
+            Ok(vec![Box::new(stamp(bounds.begins(from))), Box::new(stamp(bounds.ends(to)))])
+        };
         let (mut stmt, params): (Statement, Vec<Box<dyn ToSql>>) = match filter {
             TaskFilter::All => (self.conn.prepare(SELECT_TASKS)?, vec![]),
-            TaskFilter::Date(date) => (self.conn.prepare(&format!("{} {}", SELECT_TASKS, WHERE_DATE))?, vec![Box::new(date)]),
-            TaskFilter::Incomplete => (self.conn.prepare(&format!("{} {}", SELECT_TASKS, WHERE_INCOMPLETE))?, vec![]),
-            TaskFilter::LeftOpen(date) => (self.conn.prepare(&format!("{} {}", SELECT_TASKS, WHERE_LEFT_OPEN))?, vec![Box::new(date)]),
+            TaskFilter::Date(date) => (self.conn.prepare(&format!("{} {}", SELECT_TASKS, WHERE_DATE))?, between(date, date)?),
+            TaskFilter::Incomplete => {
+                let today = bounds()?.of(Local::now().naive_local());
+                let lately = between(today - INCOMPLETE_FOR, today - Days::new(1))?;
+                (self.conn.prepare(&format!("{} {}", SELECT_TASKS, WHERE_INCOMPLETE))?, lately)
+            }
+            TaskFilter::LeftOpen(date) => (self.conn.prepare(&format!("{} {}", SELECT_TASKS, WHERE_LEFT_OPEN))?, between(date, date)?),
             TaskFilter::ByIds(ids) => {
                 let ids_params: Vec<Box<dyn ToSql>> = ids.clone().into_iter().map(|id| Box::new(id) as Box<dyn ToSql>).collect();
                 (self.conn.prepare(&Self::query_by_ids(&ids))?, ids_params)

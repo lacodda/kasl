@@ -71,6 +71,10 @@ $ kasl day edit yesterday --start 8:30
 7h 45m worked, 95% productive, 3 tasks (3 done).
 ```
 
+An hour is a moment of that day, which goes on [past
+midnight](/concepts/configuration/#where-a-day-ends): `--end 01:30` is half past
+one in the night after.
+
 Pauses are [`kasl pauses add` and `kasl pauses remove`](/reference/pauses/)
 there.
 

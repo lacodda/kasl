@@ -375,9 +375,12 @@ impl View {
     ///
     /// WORK is what `kasl report` will count on the day once it is written.
     pub fn import_days(plan: &crate::libs::import::plan::Plan, monitor: &crate::libs::config::MonitorConfig) -> Result<()> {
+        // A task's row is at the beginning of an entry, and the day has it.
         let mut tasks_on: HashMap<NaiveDate, usize> = HashMap::new();
         for at in plan.tasks.iter().flat_map(|task| &task.rows) {
-            *tasks_on.entry(at.date()).or_default() += 1;
+            if let Some(day) = plan.days.iter().rfind(|day| day.start <= *at) {
+                *tasks_on.entry(day.date).or_default() += 1;
+            }
         }
 
         let mut table = Table::new();

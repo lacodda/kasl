@@ -15,6 +15,7 @@
 //! two comment markers, so a second run replaces the first one's block.
 
 use crate::{
+    db::day_bounds,
     libs::{
         formatter::parse_date,
         messages::Message,
@@ -23,7 +24,7 @@ use crate::{
     msg_error_anyhow, msg_info, msg_success,
 };
 use anyhow::{Context, Result};
-use chrono::{Duration, Local};
+use chrono::Duration;
 use clap::Args;
 
 /// Command-line arguments for the standup summary.
@@ -96,7 +97,7 @@ pub fn cmd(args: StandupArgs) -> Result<()> {
 
 /// The period the flags name: the day or the week, today's or the one before, or the one a date falls in.
 fn period(args: &StandupArgs) -> Result<Period> {
-    let today = Local::now().date_naive();
+    let today = day_bounds::today()?;
     let date = match (&args.date, args.last, args.week) {
         (Some(date), _, _) => parse_date(date)?,
         (None, true, true) => today - Duration::days(7),

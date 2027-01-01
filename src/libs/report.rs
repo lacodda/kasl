@@ -3,8 +3,8 @@
 //!
 //! ```rust
 //! use kasl::libs::report::{calculate_work_intervals, filter_short_intervals, workday_end_time, WorkInterval};
-//! use kasl::db::workdays::Workday;
-//! use kasl::libs::pause::Pause;
+//! use kasl::db::{day_bounds::DayBounds, workdays::Workday};
+//! use kasl::libs::{config::MonitorConfig, pause::Pause};
 //! use chrono::Local;
 //!
 //! let workday = Workday {
@@ -15,7 +15,8 @@
 //! };
 //!
 //! let pauses: Vec<Pause> = vec![/* pause data */];
-//! let end = workday_end_time(&workday, &pauses);
+//! let bounds = DayBounds::midnight(&MonitorConfig::default());
+//! let end = workday_end_time(&workday, &pauses, &bounds);
 //! let intervals = calculate_work_intervals(&workday, end, &pauses);
 //!
 //! // Filter short intervals for cleaner reporting
@@ -23,7 +24,10 @@
 //! ```
 
 use crate::libs::pause::Pause;
-use crate::{db::workdays::Workday, libs::productivity::Productivity};
+use crate::{
+    db::{day_bounds::DayBounds, workdays::Workday},
+    libs::productivity::Productivity,
+};
 use anyhow::Result;
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 
@@ -89,12 +93,15 @@ pub struct ShortIntervalsInfo {
 /// negative); else, for an unclosed past day, the last observed pause
 /// end - falling back to the start rather than stretching to "now".
 ///
+/// A look at the machine in the small hours does not move that end: after
+/// midnight only a stretch of work the report counts does.
+///
 /// `pauses` must be every pause of the day, whatever its length. For an
 /// unclosed past day the end is the last moment activity was seen, and the
 /// end of a two-minute pause is as good a sighting as the end of a lunch:
 /// given only the long pauses, an evening worked between short breaks
 /// vanishes from the day.
-pub fn workday_end_time(workday: &Workday, pauses: &[Pause]) -> chrono::NaiveDateTime {
+pub fn workday_end_time(workday: &Workday, pauses: &[Pause], bounds: &DayBounds) -> chrono::NaiveDateTime {
     if let Some(end) = workday.end {
         return end;
     }
@@ -104,23 +111,50 @@ pub fn workday_end_time(workday: &Workday, pauses: &[Pause]) -> chrono::NaiveDat
     // passed the start: a workday timestamped slightly ahead of the clock - a
     // DST shift, a corrected system time - would otherwise yield an end before
     // the start, and every duration computed from it would go negative.
-    if workday.date == now.date() && now > workday.start {
+    if workday.date == bounds.of(now) && now > workday.start {
         return now;
     }
 
     // A past day that was never closed: fall back to the last thing we
-    // observed. A pause that runs into a later date - the watcher's night,
+    // observed. A pause that runs into the next day - the watcher's night,
     // from the last keystroke of the evening to the first of the morning -
     // was ended by the next day's activity, not this one's, so the day's last
     // sign of work is where that pause began. Work time is the same either
     // way, since a pause is no work; the end is what changes, and the end is
     // what is written down and handed to plugins.
-    pauses
+    let over = bounds.ends(workday.date);
+    let seen = pauses
         .iter()
-        .filter_map(|pause| pause.end.map(|end| if end.date() > workday.date { pause.start } else { end }))
-        .max()
-        .filter(|last| *last > workday.start)
-        .unwrap_or(workday.start)
+        .filter_map(|pause| pause.end.map(|end| if end >= over { pause.start } else { end }))
+        .max();
+    let Some(seen) = seen else { return workday.start };
+    before_the_last_looks(seen, workday, pauses, bounds).max(workday.start)
+}
+
+/// Goes back from the last moment somebody was `seen` past every look at the
+/// machine after midnight: a stretch too short for the report, with a pause it
+/// does count before it.
+///
+/// An evening that ended at six is not one that went on until two because of a
+/// message read in the night.
+fn before_the_last_looks(mut seen: NaiveDateTime, workday: &Workday, pauses: &[Pause], bounds: &DayBounds) -> NaiveDateTime {
+    let Some(midnight) = bounds.small_hours(workday.date) else {
+        return seen;
+    };
+    let mut away: Vec<(NaiveDateTime, NaiveDateTime)> = pauses
+        .iter()
+        .filter(|pause| !pause.work)
+        .filter_map(|pause| pause.end.map(|end| (pause.start, end)))
+        .filter(|(start, end)| *end - *start >= bounds.least_pause())
+        .collect();
+    away.sort_unstable();
+    for (left, back) in away.into_iter().rev().filter(|(_, back)| *back < bounds.ends(workday.date)) {
+        if back < midnight || seen - back >= bounds.least_work() {
+            break;
+        }
+        seen = left;
+    }
+    seen
 }
 
 /// Slices the workday at its completed pauses into work intervals, up to `end`.
@@ -417,7 +451,7 @@ impl DayWork {
         // The end is seen in every pause; the day is sliced at the long ones -
         // detected pauses above the threshold plus any manual pauses the user
         // recorded (protected records bypass the threshold).
-        let end = workday_end_time(workday, &Pauses::new()?.get_workday_pauses(workday)?);
+        let end = workday_end_time(workday, &Pauses::new()?.get_workday_pauses(workday)?, &DayBounds::read()?);
         let long_pauses = Pauses::new()?.set_min_duration(monitor.min_pause_duration).get_workday_pauses(workday)?;
         let all_intervals = calculate_work_intervals(workday, end, &long_pauses);
         let (intervals, dropped) = filter_short_intervals(&all_intervals, monitor.min_work_interval);
@@ -588,12 +622,16 @@ mod tests {
         Pause::detected(1, start, Some(end), Some(end - start))
     }
 
+    fn midnight() -> DayBounds {
+        DayBounds::midnight(&crate::libs::config::MonitorConfig::default())
+    }
+
     #[test]
     fn recorded_end_is_used_as_is() {
         let date = NaiveDate::from_ymd_opt(2025, 8, 22).unwrap();
         let end = at(date, 18, 0);
         let wd = workday(date, 9, Some(end));
-        assert_eq!(workday_end_time(&wd, &[]), end);
+        assert_eq!(workday_end_time(&wd, &[], &midnight()), end);
     }
 
     #[test]
@@ -604,7 +642,7 @@ mod tests {
         let wd = workday(date, 9, None);
         let pauses = [pause(date, (12, 0), (12, 30)), pause(date, (16, 0), (16, 43))];
 
-        let end = workday_end_time(&wd, &pauses);
+        let end = workday_end_time(&wd, &pauses, &midnight());
 
         assert_eq!(end, at(date, 16, 43));
         assert!(end - wd.start < Duration::hours(24));
@@ -624,19 +662,67 @@ mod tests {
         let evening = pause(date, (18, 0), (18, 20));
         let night = Pause::detected(2, at(date, 21, 51), Some(at(next, 4, 7)), Some(at(next, 4, 7) - at(date, 21, 51)));
 
-        assert_eq!(workday_end_time(&wd, &[evening.clone(), night]), at(date, 21, 51));
+        assert_eq!(workday_end_time(&wd, &[evening.clone(), night], &midnight()), at(date, 21, 51));
         assert_eq!(
-            workday_end_time(&wd, &[evening]),
+            workday_end_time(&wd, &[evening], &midnight()),
             at(date, 18, 20),
             "a pause within the day still ends where it ended"
         );
+    }
+
+    /// Days that go on until three in the morning, from `date` on.
+    fn until_three(date: NaiveDate) -> DayBounds {
+        let mut bounds = midnight();
+        assert!(bounds.hold_from(date, "03:00:00".parse().unwrap()));
+        bounds
+    }
+
+    #[test]
+    fn a_look_in_the_night_is_not_where_the_day_ended() {
+        let date = NaiveDate::from_ymd_opt(2026, 10, 26).unwrap();
+        let next = date.succ_opt().unwrap();
+        let wd = workday(date, 9, None);
+        let bounds = until_three(date);
+        let away = |from: NaiveDateTime, to: NaiveDateTime| Pause::detected(1, from, Some(to), Some(to - from));
+        let evening = at(date, 18, 0);
+
+        // Three minutes at one in the morning, a minute of quiet in them.
+        let looked = [
+            away(evening, at(next, 1, 0)),
+            away(at(next, 1, 1), at(next, 1, 2)),
+            away(at(next, 1, 3), at(next, 9, 0)),
+        ];
+        assert_eq!(workday_end_time(&wd, &looked, &bounds), evening);
+        // The machine was off by the time the watcher would have noticed.
+        assert_eq!(workday_end_time(&wd, &looked[..1], &bounds), evening);
+
+        // Back after supper, and at it until half past one.
+        let worked = [
+            away(evening, at(date, 23, 40)),
+            away(at(next, 0, 20), at(next, 0, 50)),
+            away(at(next, 1, 30), at(next, 9, 0)),
+        ];
+        assert_eq!(workday_end_time(&wd, &worked, &bounds), at(next, 1, 30));
+
+        // Short quiets do not cut a night's work into looks.
+        let typing = [
+            away(evening, at(next, 0, 10)),
+            away(at(next, 0, 15), at(next, 0, 17)),
+            away(at(next, 0, 22), at(next, 0, 24)),
+            away(at(next, 0, 29), at(next, 9, 0)),
+        ];
+        assert_eq!(workday_end_time(&wd, &typing, &bounds), at(next, 0, 29));
+
+        // And before midnight a look counts as it always has.
+        let late = [away(evening, at(date, 23, 0)), away(at(date, 23, 3), at(next, 9, 0))];
+        assert_eq!(workday_end_time(&wd, &late, &bounds), at(date, 23, 3));
     }
 
     #[test]
     fn unclosed_past_day_without_pauses_collapses_to_start() {
         let date = NaiveDate::from_ymd_opt(2025, 8, 22).unwrap();
         let wd = workday(date, 9, None);
-        assert_eq!(workday_end_time(&wd, &[]), wd.start);
+        assert_eq!(workday_end_time(&wd, &[], &midnight()), wd.start);
     }
 
     #[test]
@@ -650,7 +736,7 @@ mod tests {
             ..wd
         };
 
-        let end = workday_end_time(&wd, &[]);
+        let end = workday_end_time(&wd, &[], &midnight());
 
         assert!(end >= wd.start, "end {end} precedes start {}", wd.start);
     }
@@ -660,7 +746,7 @@ mod tests {
         let today = chrono::Local::now().naive_local();
         let wd = workday(today.date(), 0, None);
 
-        let end = workday_end_time(&wd, &[]);
+        let end = workday_end_time(&wd, &[], &midnight());
 
         // Ongoing day: end tracks the current moment rather than a past pause.
         assert!((end - today).num_seconds().abs() < 5);

@@ -93,6 +93,13 @@ pub struct MonitorConfig {
     /// any case; a pause keeps what it was recorded as when this list changes.
     #[serde(default = "default_work_reasons")]
     pub work_reasons: Vec<String>,
+
+    /// When one day ends and the next begins, `HH:MM` and no later than
+    /// `12:00`: work after midnight belongs to the day before until then. An
+    /// hour you are always asleep at; `00:00` keeps to the calendar. A new one
+    /// holds from tomorrow, and the days on record stay as they are.
+    #[serde(default = "default_day_boundary")]
+    pub day_boundary: String,
 }
 
 impl MonitorConfig {
@@ -115,6 +122,12 @@ impl MonitorConfig {
 /// The one reason for being away that is work in every trade.
 fn default_work_reasons() -> Vec<String> {
     vec!["meeting".to_string()]
+}
+
+/// An hour that is late for an evening and early for a morning. Whoever works
+/// past it is seen to, and whoever begins before it is not, so it leans early.
+fn default_day_boundary() -> String {
+    "03:00".to_string()
 }
 
 /// Default gap (in seconds) below which consecutive pauses are merged.
@@ -628,6 +641,7 @@ impl Default for MonitorConfig {
             min_work_interval: 10,
             pause_merge_gap: default_pause_merge_gap(),
             work_reasons: default_work_reasons(),
+            day_boundary: default_day_boundary(),
         }
     }
 }

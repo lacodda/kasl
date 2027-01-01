@@ -28,6 +28,7 @@
 //! ```
 
 use crate::{
+    db::day_bounds,
     db::tasks::Tasks,
     db::templates::Templates,
     libs::{
@@ -43,7 +44,6 @@ use crate::{
     msg_error, msg_error_anyhow, msg_info, msg_print, msg_success,
 };
 use anyhow::{Result, bail};
-use chrono::Local;
 use clap::{Args, Subcommand};
 use dialoguer::{Confirm, Input, theme::ColorfulTheme};
 
@@ -211,8 +211,6 @@ pub struct RemoveArgs {
 
 /// Dispatches `kasl task` subcommands; the module header shows the surface.
 pub async fn cmd(task_args: TaskArgs) -> Result<()> {
-    let date = Local::now();
-
     match task_args.command {
         Some(TaskCommand::Add(args)) => {
             // Template creation is a form of adding, so it lives here too.
@@ -230,13 +228,13 @@ pub async fn cmd(task_args: TaskArgs) -> Result<()> {
             } else if let Some(tag) = args.tag {
                 TaskFilter::ByTag(tag)
             } else {
-                TaskFilter::Date(date.date_naive())
+                TaskFilter::Date(day_bounds::today()?)
             };
             list_tasks(filter, args.format.json)
         }
         Some(TaskCommand::Show { id, format }) => {
             let ids = if id.is_empty() {
-                let today = Tasks::new()?.fetch(TaskFilter::Date(Local::now().date_naive()))?;
+                let today = Tasks::new()?.fetch(TaskFilter::Date(day_bounds::today()?))?;
                 pick::tasks(&today, "Show which tasks?")?
             } else {
                 id
@@ -258,7 +256,7 @@ pub async fn cmd(task_args: TaskArgs) -> Result<()> {
                 handle_delete_by_ids(args.id, args.yes).await
             }
         }
-        Some(TaskCommand::Find) => discovery::handle_task_discovery(date).await,
+        Some(TaskCommand::Find) => discovery::handle_task_discovery(day_bounds::today()?).await,
         // Bare `kasl task` creates a task interactively - the daily entry point.
         None => handle_task_creation(AddArgs::default()).await,
     }
@@ -376,8 +374,7 @@ pub(crate) fn write_down(entry: Entry) -> Result<Task> {
 /// edited: a second row for it would count it twice.
 fn to_carry_on(tasks: &mut Tasks, id: i32) -> Result<Task> {
     let task = found(tasks, id)?;
-    let today = Local::now().date_naive().to_string();
-    if task.timestamp.as_deref().is_some_and(|at| at.starts_with(&today)) {
+    if task.is_of(day_bounds::today()?)? {
         bail!("task {id} is today's already; `kasl task edit {id}` changes it");
     }
     Ok(task)
@@ -621,7 +618,7 @@ async fn handle_delete_by_ids(ids: Vec<i32>, assume_yes: bool) -> Result<()> {
 /// prevent accidental data loss.
 async fn handle_delete_today(assume_yes: bool) -> Result<()> {
     let mut tasks_db = Tasks::new()?;
-    let today = Local::now().date_naive();
+    let today = day_bounds::today()?;
 
     // Fetch today's tasks
     let tasks = tasks_db.fetch(TaskFilter::Date(today))?;
@@ -734,7 +731,7 @@ async fn handle_edit_interactive() -> Result<()> {
     let mut tasks_db = Tasks::new()?;
 
     // Get today's tasks for selection
-    let today = Local::now().date_naive();
+    let today = day_bounds::today()?;
     let tasks = tasks_db.fetch(TaskFilter::Date(today))?;
 
     if tasks.is_empty() {

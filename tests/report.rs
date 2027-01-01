@@ -1,7 +1,8 @@
 #[cfg(test)]
 mod tests {
     use chrono::NaiveDate;
-    use kasl::db::{pauses::Pauses, workdays::Workdays};
+    use kasl::db::{day_bounds::DayBounds, pauses::Pauses, workdays::Workdays};
+    use kasl::libs::config::MonitorConfig;
     use serial_test::serial;
     use tempfile::TempDir;
     use test_context::{TestContext, test_context};
@@ -25,6 +26,11 @@ mod tests {
             }
             ReportTestContext { _temp_dir: temp_dir }
         }
+    }
+
+    /// The bounds of days recorded before there was any other.
+    fn midnight() -> DayBounds {
+        DayBounds::midnight(&MonitorConfig::default())
     }
 
     /// Tests report generation with pauses.
@@ -71,7 +77,8 @@ mod tests {
         // tasks variable removed as it's no longer needed with new API
 
         // Calculate intervals for the test
-        let intervals = kasl::libs::report::calculate_work_intervals(&workday, kasl::libs::report::workday_end_time(&workday, &pauses_vec), &pauses_vec);
+        let intervals =
+            kasl::libs::report::calculate_work_intervals(&workday, kasl::libs::report::workday_end_time(&workday, &pauses_vec, &midnight()), &pauses_vec);
         let output = kasl::libs::report::report_with_intervals(&workday, &intervals);
         assert!(output.is_ok());
     }
@@ -103,7 +110,8 @@ mod tests {
 
         assert_eq!(pauses_vec.len(), 0);
         // Calculate intervals for the test
-        let intervals = kasl::libs::report::calculate_work_intervals(&workday, kasl::libs::report::workday_end_time(&workday, &pauses_vec), &pauses_vec);
+        let intervals =
+            kasl::libs::report::calculate_work_intervals(&workday, kasl::libs::report::workday_end_time(&workday, &pauses_vec, &midnight()), &pauses_vec);
         let output = kasl::libs::report::report_with_intervals(&workday, &intervals);
         assert!(output.is_ok());
     }
@@ -150,7 +158,8 @@ mod tests {
         // Should have both the automatic pause and the manual (protected) pause
         assert_eq!(pauses_vec.len(), 2);
 
-        let intervals = kasl::libs::report::calculate_work_intervals(&workday, kasl::libs::report::workday_end_time(&workday, &pauses_vec), &pauses_vec);
+        let intervals =
+            kasl::libs::report::calculate_work_intervals(&workday, kasl::libs::report::workday_end_time(&workday, &pauses_vec, &midnight()), &pauses_vec);
 
         // Should create 3 work intervals:
         // 1. 09:00 - 10:30 (before pause)

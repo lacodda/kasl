@@ -59,6 +59,10 @@ This week: 23h 35m worked. Norm 40h: 16h 25m to go, 7m ahead so far.
    as it stands, with no tasks or below the minimum productivity, says why
    instead.
 
+After midnight it is still the evening's day that ends, until
+[`monitor.day_boundary`](/concepts/configuration/#where-a-day-ends), three in
+the morning unless you set another hour.
+
 Ending the day again moves its end to now, says what the end was, and tells the
 plugins again. That is how a day closed too early is closed later.
 

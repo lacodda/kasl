@@ -43,7 +43,7 @@ kasl pauses add --minutes <N> [--start <HH:MM>] [OPTIONS]
 
 - `-m, --minutes <N>`: How long it lasted, in minutes, up to a day. Required.
 - `-s, --start <HH:MM>`: When the absence began. Left out, it ended just now.
-- `-d, --date <DATE>`: Date the absence belongs to (default: `today`). Another day needs `--start`.
+- `-d, --date <DATE>`: Day the absence belongs to (default: `today`). Another day needs `--start`, and `00:30` is then the night after it - see [Where a day ends](/concepts/configuration/#where-a-day-ends).
 - `--keep`: Protect the pause from filtering and merging.
 - `-r, --reason <TEXT>`: Why, in a word or a few.
 - `--work`: Count the absence as work, whatever the reason.

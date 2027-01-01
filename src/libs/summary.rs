@@ -12,6 +12,7 @@
 //! ```
 
 use crate::api::si::Si;
+use crate::db::day_bounds;
 use crate::db::workdays::Workdays;
 use crate::libs::calendar::{self, Calendar, Free};
 use crate::libs::config::Config;
@@ -21,7 +22,7 @@ use crate::libs::messages::Message;
 use crate::libs::report::DayWork;
 use crate::msg_error;
 use anyhow::Result;
-use chrono::{Datelike, Days, Duration, Local, Months, NaiveDate, Weekday};
+use chrono::{Datelike, Days, Duration, Months, NaiveDate, Weekday};
 use std::collections::{BTreeMap, HashSet};
 
 /// What a company rest day counts for: the monthly report goes to payroll,
@@ -180,7 +181,7 @@ impl Summary {
         // A rest day is hours nobody worked, so it asks for what it counts
         // for; and nothing is asked of the days before the record began, which
         // kasl knows nothing about.
-        let today = Local::now().date_naive();
+        let today = day_bounds::today()?;
         let began = Workdays::new()?.first_recorded()?.unwrap_or(today);
         let norm_of = |date| match days.get(&date) {
             Some(day) if day.rest_day => day.duration,
